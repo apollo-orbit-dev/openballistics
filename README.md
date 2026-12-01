@@ -122,7 +122,8 @@ The crate is not yet published to crates.io. Add it from the repository:
 openballistics = { git = "https://github.com/apollo-orbit-dev/openballistics" }
 ```
 
-Features: `std` (default) and `serde`.
+Features: `std` (default), `serde`, and `six-dof` (the six-degree-of-freedom
+model, off by default).
 
 ### JavaScript and TypeScript
 
