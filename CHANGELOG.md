@@ -40,6 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `estimation::spin73::pitch_damping_uncertainty` and
   `magnus_moment_uncertainty`: the report's probable errors as coefficient
   uncertainties, under a stated assumption of normality.
+- `openballistics-data`: `ReferenceProjectile::repeat_shot_scatter`
+  (`RepeatShotScatter`: pooled standard deviation of the repeat shots and
+  its degrees of freedom) and `node_scatter_uncertainty`.
 
 ### Changed
 

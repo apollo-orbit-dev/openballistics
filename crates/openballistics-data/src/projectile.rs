@@ -8,10 +8,11 @@
 use alloc::vec::Vec;
 
 use openballistics::stability::{CoefficientTable, SpinProperties, Twist};
+use openballistics::uncertainty::CoefficientUncertainty;
 use openballistics::units::{Angle, Length, Mass, MomentOfInertia};
 
 use crate::error::Error;
-use crate::node::{self, Coefficient, CoefficientNode, YawReduction};
+use crate::node::{self, Coefficient, CoefficientNode, RepeatShotScatter, YawReduction};
 use crate::round::{Note, Printed, Round, TracerDragRound, power_of_ten};
 use crate::source::{self, Source};
 use crate::tables::{PhysicalRow, RawNote, brl_mr_3476, brl_mr_3733, brl_mr_3810};
@@ -480,6 +481,82 @@ impl ReferenceProjectile {
     /// one.
     pub fn coefficient_table(&self, coefficient: Coefficient) -> Result<CoefficientTable, Error> {
         node::table(*self, coefficient)
+    }
+
+    /// The scatter of repeat shots of a coefficient: the pooled standard
+    /// deviation of the rounds about the means of their nodes,
+    ///
+    /// s_p² = Σ_nodes Σ_rounds (x − x̄_node)² / ν, ν = Σ_nodes (n − 1),
+    ///
+    /// over the [nodes](Self::nodes) of at least two rounds, with the same
+    /// round values the nodes average.
+    ///
+    /// It is a statistic of very few rounds, returned with its degrees of
+    /// freedom ν, and never applied by this crate to anything. What it
+    /// assumes and what it contains:
+    ///
+    /// - the same absolute scatter at every node, at every Mach number;
+    /// - it contains more than measurement error: the variation of the
+    ///   coefficient across the Mach numbers of a node (a node spans up to
+    ///   0.086) and between the yaw levels of its rounds is in it too;
+    /// - it is itself uncertain: for normal scatter of standard deviation
+    ///   σ, ν s_p²/σ² follows the χ² distribution with ν degrees of
+    ///   freedom, so the 95 % interval of σ/s_p is 0.45 to 31.9 for ν = 1,
+    ///   0.57 to 3.7 for ν = 3 and 0.70 to 1.75 for ν = 10. ν ranges from 1
+    ///   to 10 in the data shipped.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NotAvailable`] where no node has two rounds (so
+    /// there is no estimate at all), and for
+    /// [`ApitM20LiveTracer`](Self::ApitM20LiveTracer).
+    pub fn repeat_shot_scatter(
+        &self,
+        coefficient: Coefficient,
+    ) -> Result<RepeatShotScatter, Error> {
+        node::repeat_shot_scatter(*self, coefficient)
+    }
+
+    /// The scatter of the nodes of a coefficient as an uncertainty of its
+    /// [table](Self::coefficient_table), from a standard deviation of a
+    /// single round that **the caller gives** (in the coefficient's units):
+    /// absolute, with a normal deviate, independent from node to node, with
+    /// one knot at each node's Mach number and the standard deviation
+    /// `round_standard_deviation`/√n for a node of n rounds (the standard
+    /// deviation of a mean of n independent values).
+    ///
+    /// There is no default for the number. It can be the pooled
+    /// [`repeat_shot_scatter`](Self::repeat_shot_scatter) (with its few
+    /// degrees of freedom in mind), a figure from a similar projectile, or
+    /// the caller's own. That the errors are normal and independent from
+    /// round to round is assumed here; the reports state neither.
+    ///
+    /// What this does not contain:
+    ///
+    /// - a node of a single round has no scatter estimate of its own: its
+    ///   standard deviation is whatever number was passed;
+    /// - only the random part. A systematic error of the range or of the
+    ///   data reduction, common to all nodes, is not in it; add a term that
+    ///   is fully correlated across Mach number, with a figure of your own;
+    /// - the bias of the caliber .50 nodes from the yaw of their rounds (see
+    ///   [`YawReduction::RangeValuesBelow`]), which is one-sided and known
+    ///   only as a bound. A caller can express such a bound as a fully
+    ///   correlated absolute term with a deviate uniform on [0, 1]; that
+    ///   every value up to the bound is equally likely is then the caller's
+    ///   assumption;
+    /// - the error of the straight line between two nodes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NotAvailable`] where the coefficient has no table
+    /// (fewer than two nodes), and [`Error::Core`] unless the number is
+    /// finite and positive.
+    pub fn node_scatter_uncertainty(
+        &self,
+        coefficient: Coefficient,
+        round_standard_deviation: f64,
+    ) -> Result<CoefficientUncertainty, Error> {
+        node::node_scatter_uncertainty(*self, coefficient, round_standard_deviation)
     }
 
     /// The measured mass properties with the two coefficient tables this

@@ -1105,3 +1105,164 @@ fn nodes_agree_loosely_with_the_published_curves_for_the_same_bullet() {
     assert!((unreduced - published(2.212).0).abs() > 0.02);
     assert!((top.value() - published(2.212).0).abs() < 0.02);
 }
+
+// ---------------------------------------------------------------------
+// Repeat-shot scatter and node scatter as an uncertainty.
+// ---------------------------------------------------------------------
+
+#[test]
+fn repeat_shot_scatter_is_the_pooled_deviation_of_the_multi_round_nodes_by_hand() {
+    // Pooled within-node variance: Σ over nodes with at least two rounds of
+    // Σ (x − x̄)², divided by Σ (n − 1). For a node of two rounds
+    // Σ (x − x̄)² = (x₁ − x₂)²/2.
+    //
+    // Ball M33, C_Mα (range values as printed in the round table, rounds
+    // below the yaw limit). Multi-round nodes and their rounds:
+    //   4.42, 4.39          → 0.03²/2 = 0.00045
+    //   4.24, 4.19, 4.04    → mean 12.47/3; Σx² − (Σx)²/3
+    //                         = 51.8553 − 155.5009/3 = 0.021 666 6…
+    //   3.70, 3.69          → 0.01²/2 = 0.00005
+    //   3.39, 3.40          → 0.00005
+    //   3.07, 3.01          → 0.06²/2 = 0.0018
+    // Sum 0.024 016 6…, degrees of freedom 1 + 2 + 1 + 1 + 1 = 6.
+    let m33 = BallM33
+        .repeat_shot_scatter(Coefficient::OverturningMoment)
+        .unwrap();
+    let sum = 0.000_45 + (51.8553 - 155.5009 / 3.0) + 0.000_05 + 0.000_05 + 0.0018;
+    assert_eq!(m33.degrees_of_freedom(), 6);
+    assert_eq!(m33.nodes(), 5);
+    assert_eq!(m33.rounds(), 11);
+    let expected = (sum / 6.0_f64).sqrt();
+    assert!((expected - 0.063_27).abs() <= 5e-6);
+    assert!(
+        (m33.standard_deviation() / expected - 1.0).abs() <= 1e-11,
+        "{} vs {expected}",
+        m33.standard_deviation()
+    );
+
+    // Tracer M856, C_Lα (as printed):
+    //   2.05, 2.11, 2.10    → 13.0646 − 39.1876/3 = 0.002 066 6…
+    //   2.81, 2.73          → 0.08²/2 = 0.0032
+    // Degrees of freedom 2 + 1 = 3.
+    let m856 = TracerM856
+        .repeat_shot_scatter(Coefficient::LiftForce)
+        .unwrap();
+    let sum = (13.0646 - 39.1876 / 3.0) + 0.0032;
+    assert_eq!(m856.degrees_of_freedom(), 3);
+    assert_eq!(m856.nodes(), 2);
+    assert_eq!(m856.rounds(), 5);
+    let expected = (sum / 3.0_f64).sqrt();
+    assert!((expected - 0.041_90).abs() <= 5e-6);
+    assert!((m856.standard_deviation() / expected - 1.0).abs() <= 1e-11);
+
+    // Every projectile and coefficient: the same statistic recomputed
+    // here from the rounds each node names (for the match bullets' C_Mα,
+    // from their values reduced to zero yaw, which the nodes average).
+    for &projectile in ReferenceProjectile::all() {
+        for coefficient in [Coefficient::OverturningMoment, Coefficient::LiftForce] {
+            let Ok(nodes) = projectile.nodes(coefficient) else {
+                continue;
+            };
+            let (mut squares, mut freedom) = (0.0, 0);
+            for node in nodes.iter().filter(|node| node.count() >= 2) {
+                let values: Vec<f64> = node
+                    .rounds()
+                    .iter()
+                    .map(|round| match (coefficient, node.yaw_reduction()) {
+                        (Coefficient::OverturningMoment, YawReduction::ReducedToZeroYaw) => {
+                            round.zero_yaw_overturning_moment().unwrap()
+                        }
+                        (Coefficient::OverturningMoment, _) => {
+                            round.overturning_moment().value().unwrap()
+                        }
+                        _ => round.lift_force().value().unwrap(),
+                    })
+                    .collect();
+                let mean = values.iter().sum::<f64>() / values.len() as f64;
+                squares += values.iter().map(|x| (x - mean).powi(2)).sum::<f64>();
+                freedom += values.len() - 1;
+            }
+            match projectile.repeat_shot_scatter(coefficient) {
+                Ok(scatter) => {
+                    assert_eq!(scatter.degrees_of_freedom(), freedom);
+                    let expected = (squares / freedom as f64).sqrt();
+                    assert!(
+                        (scatter.standard_deviation() - expected).abs() <= 1e-12,
+                        "{projectile:?} {coefficient:?}"
+                    );
+                }
+                Err(error) => {
+                    assert_eq!(freedom, 0, "{projectile:?} {coefficient:?}");
+                    assert!(matches!(error, Error::NotAvailable { .. }));
+                }
+            }
+        }
+    }
+    // No node of the Ball M855 or the Tracer L110 has two rounds with a
+    // lift force coefficient, and the live-tracer projectile has no nodes.
+    for projectile in [BallM855, TracerL110, ApitM20LiveTracer] {
+        assert!(matches!(
+            projectile.repeat_shot_scatter(Coefficient::LiftForce),
+            Err(Error::NotAvailable { .. })
+        ));
+    }
+}
+
+#[test]
+fn node_scatter_uncertainty_is_the_round_deviation_over_root_n_at_the_nodes() {
+    use openballistics::stability::CoefficientKind;
+    use openballistics::uncertainty::{CoefficientScale, Deviate, MachCorrelation};
+
+    // The mean of n rounds with independent errors of standard deviation σ
+    // has the standard deviation σ/√n: one knot per node, at its Mach
+    // number, each node with an error of its own.
+    for &projectile in ReferenceProjectile::all() {
+        for coefficient in [Coefficient::OverturningMoment, Coefficient::LiftForce] {
+            let Ok(table) = projectile.coefficient_table(coefficient) else {
+                assert!(
+                    projectile
+                        .node_scatter_uncertainty(coefficient, 0.05)
+                        .is_err()
+                );
+                continue;
+            };
+            let nodes = projectile.nodes(coefficient).unwrap();
+            let uncertainty = projectile
+                .node_scatter_uncertainty(coefficient, 0.05)
+                .unwrap();
+            assert_eq!(uncertainty.scale(), CoefficientScale::Absolute);
+            assert_eq!(uncertainty.deviate(), Deviate::Normal);
+            assert_eq!(uncertainty.across_mach(), MachCorrelation::Independent);
+            let knots = uncertainty.profile().points();
+            assert_eq!(knots.len(), nodes.len());
+            for (&(mach, value), node) in knots.iter().zip(&nodes) {
+                assert_eq!(mach, node.mach());
+                assert!((value * (node.count() as f64).sqrt() - 0.05).abs() <= 1e-16);
+            }
+            // The knots are the Mach numbers of the table's nodes.
+            let table_machs: Vec<f64> = table.points().map(|(mach, _)| mach).collect();
+            let knot_machs: Vec<f64> = knots.iter().map(|&(mach, _)| mach).collect();
+            assert_eq!(table_machs, knot_machs);
+        }
+    }
+    // A node of four rounds: 0.05/2.
+    let sierra = Sierra168International
+        .node_scatter_uncertainty(Coefficient::OverturningMoment, 0.05)
+        .unwrap();
+    assert_eq!(sierra.profile().points().last().unwrap().1, 0.025);
+    // The argument must be a positive, finite number.
+    for bad in [0.0, -0.1, f64::NAN, f64::INFINITY] {
+        assert!(matches!(
+            Sierra168International.node_scatter_uncertainty(Coefficient::LiftForce, bad),
+            Err(Error::Core(openballistics::Error::InvalidParameter { .. }))
+        ));
+    }
+    assert_eq!(
+        CoefficientKind::from(Coefficient::OverturningMoment),
+        CoefficientKind::OverturningMoment
+    );
+    assert_eq!(
+        CoefficientKind::from(Coefficient::LiftForce),
+        CoefficientKind::LiftForce
+    );
+}

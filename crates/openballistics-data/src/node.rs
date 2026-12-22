@@ -9,7 +9,9 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use openballistics::drag::Interpolation;
-use openballistics::stability::CoefficientTable;
+use openballistics::stability::{CoefficientKind, CoefficientTable};
+use openballistics::statistics::{pooled_standard_deviation, standard_error_of_mean};
+use openballistics::uncertainty::{CoefficientUncertainty, MachCorrelation, MachProfile};
 use openballistics::units::Angle;
 
 use crate::ReferenceProjectile;
@@ -74,6 +76,15 @@ pub enum Coefficient {
     OverturningMoment,
     /// The lift force coefficient C_Lα.
     LiftForce,
+}
+
+impl From<Coefficient> for CoefficientKind {
+    fn from(coefficient: Coefficient) -> Self {
+        match coefficient {
+            Coefficient::OverturningMoment => Self::OverturningMoment,
+            Coefficient::LiftForce => Self::LiftForce,
+        }
+    }
 }
 
 /// How the yaw of the rounds was treated in the values of a node.
@@ -218,6 +229,9 @@ pub struct CoefficientNode {
     lowest_mach: f64,
     highest_mach: f64,
     rounds: Vec<&'static Round>,
+    /// The value of each round, in the order of `rounds`: what `value`
+    /// averages.
+    values: Vec<f64>,
     yaw_reduction: YawReduction,
     largest_effective_squared_yaw: Option<f64>,
     largest_total_yaw: Printed,
@@ -507,6 +521,7 @@ fn node(
         lowest_mach,
         highest_mach,
         rounds: group.iter().map(|usable| usable.round).collect(),
+        values: group.iter().map(|usable| usable.value.get()).collect(),
         yaw_reduction,
         largest_effective_squared_yaw,
         largest_total_yaw,
@@ -546,6 +561,105 @@ pub(crate) fn nodes(
     }
     nodes.extend(node(coefficient, yaw_reduction, &group));
     Ok(nodes)
+}
+
+/// The scatter of repeat shots about the means of their nodes: the pooled
+/// within-node standard deviation of a coefficient for a projectile. See
+/// [`ReferenceProjectile::repeat_shot_scatter`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct RepeatShotScatter {
+    standard_deviation: f64,
+    degrees_of_freedom: usize,
+    nodes: usize,
+    rounds: usize,
+}
+
+impl RepeatShotScatter {
+    /// The pooled standard deviation s_p, in the coefficient's units.
+    #[must_use]
+    pub fn standard_deviation(&self) -> f64 {
+        self.standard_deviation
+    }
+
+    /// Its degrees of freedom ν = Σ (n − 1) over the nodes of at least two
+    /// rounds.
+    #[must_use]
+    pub fn degrees_of_freedom(&self) -> usize {
+        self.degrees_of_freedom
+    }
+
+    /// The number of nodes of at least two rounds.
+    #[must_use]
+    pub fn nodes(&self) -> usize {
+        self.nodes
+    }
+
+    /// The number of rounds in those nodes.
+    #[must_use]
+    pub fn rounds(&self) -> usize {
+        self.rounds
+    }
+}
+
+pub(crate) fn repeat_shot_scatter(
+    projectile: ReferenceProjectile,
+    coefficient: Coefficient,
+) -> Result<RepeatShotScatter, Error> {
+    let nodes = nodes(projectile, coefficient)?;
+    let groups: Vec<&[f64]> = nodes
+        .iter()
+        .filter(|node| node.values.len() >= 2)
+        .map(|node| node.values.as_slice())
+        .collect();
+    if groups.is_empty() {
+        return Err(Error::NotAvailable {
+            projectile,
+            quantity: match coefficient {
+                Coefficient::OverturningMoment => {
+                    "the repeat-shot scatter of the overturning moment coefficient"
+                }
+                Coefficient::LiftForce => "the repeat-shot scatter of the lift force coefficient",
+            },
+            reason: "no node has two rounds, so the rounds give no estimate of their scatter",
+        });
+    }
+    let (standard_deviation, degrees_of_freedom) = pooled_standard_deviation(&groups)?;
+    Ok(RepeatShotScatter {
+        standard_deviation,
+        degrees_of_freedom,
+        nodes: groups.len(),
+        rounds: groups.iter().map(|group| group.len()).sum(),
+    })
+}
+
+pub(crate) fn node_scatter_uncertainty(
+    projectile: ReferenceProjectile,
+    coefficient: Coefficient,
+    round_standard_deviation: f64,
+) -> Result<CoefficientUncertainty, Error> {
+    if !(round_standard_deviation.is_finite() && round_standard_deviation > 0.0) {
+        return Err(Error::Core(openballistics::Error::InvalidParameter {
+            parameter: "round standard deviation",
+            value: round_standard_deviation,
+            expected: "a finite, positive number in the coefficient's units",
+        }));
+    }
+    // The same condition as for the table the knots belong to.
+    table(projectile, coefficient)?;
+    let knots = nodes(projectile, coefficient)?
+        .iter()
+        .map(|node| {
+            Ok((
+                node.mach,
+                standard_error_of_mean(round_standard_deviation, node.values.len())?,
+            ))
+        })
+        .collect::<Result<Vec<(f64, f64)>, Error>>()?;
+    Ok(CoefficientUncertainty::absolute_profile(
+        MachProfile::knots(&knots),
+        MachCorrelation::Independent,
+    ))
 }
 
 pub(crate) fn table(

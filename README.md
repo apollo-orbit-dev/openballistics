@@ -742,6 +742,14 @@ documentation:
   normal distribution, and whether the error is `Full` or `Independent`
   across Mach number (the caller chooses), are assumptions. They are
   statistics of the report's own comparison projectiles of 20 mm and more.
+- `openballistics-data`: `ReferenceProjectile::repeat_shot_scatter` pools
+  the scatter of the repeat shots of a measured coefficient about the
+  means of their nodes and reports its degrees of freedom, which are few
+  (1 to 10): with 3 degrees of freedom the true standard deviation lies
+  between 0.57 and 3.7 times the estimate at 95 % confidence.
+  `node_scatter_uncertainty` turns a per-round standard deviation of the
+  caller's choice into an `Independent` term at the table's own nodes,
+  each divided by the square root of the node's number of rounds.
 
 No source of an uncertainty for the spin damping, lift force or Magnus
 force of an estimate is offered: the caller supplies those figures.

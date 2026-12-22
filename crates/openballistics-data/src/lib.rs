@@ -106,7 +106,7 @@ mod tables;
 pub use error::Error;
 pub use node::{
     Coefficient, CoefficientNode, RANGE_VALUE_TOTAL_YAW_LIMIT_DEGREES, REPEAT_SHOT_MACH_WIDTH,
-    YawReduction,
+    RepeatShotScatter, YawReduction,
 };
 pub use projectile::{BySpeedRegime, PhysicalCharacteristics, ReferenceProjectile};
 pub use round::{Cell, Note, Printed, Round, TracerDragRound};
