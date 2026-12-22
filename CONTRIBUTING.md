@@ -53,9 +53,9 @@ node examples/typescript/quick-start.ts
 npm run check-bundle --workspace openballistics-examples
 ```
 
-The package's tests run the Rust example `export_reference` with `cargo`
-and compare its output with the WebAssembly build, so `cargo` must be on the
-path.
+The package's tests run the Rust examples `export_reference` and
+`export_reference_data` with `cargo` and compare their output with the
+WebAssembly build, so `cargo` must be on the path.
 
 The version in `[workspace.package]` of the root `Cargo.toml` is the only
 place the version is set. After changing it, run

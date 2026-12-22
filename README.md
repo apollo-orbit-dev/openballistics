@@ -504,6 +504,9 @@ available from `rounds`, at the yaw of the round; the yaw drag
 coefficients that BRL-MR-3476 states (`yaw_drag_coefficient`) and C_2
 (`overturning_moment_cubic_coefficient`) are available as printed.
 
+The data add about 36 kB (gzipped) to the WebAssembly module of the
+JavaScript package.
+
 ### Atmosphere
 
 The atmosphere supplies air density and speed of sound at each altitude.
@@ -620,7 +623,13 @@ projectile, atmosphere, wind, sight geometry and integrator, and
 `linearStabilityFromParameters`, `aerodynamicJump`, `fitTruing`,
 `ballisticCoefficientFromVelocities`, `monteCarlo`, `sensitivities`,
 `errorBudget` and `nominalImpact` mirror the Rust functions. `monteCarlo`
-takes a numeric seed for its ChaCha20 generator. Errors are thrown as `OpenBallisticsError` subclasses
+takes a numeric seed for its ChaCha20 generator. The reference projectile
+data are part of the package: `referenceProjectiles` lists the projectiles,
+`referenceData` returns everything held for one (report, physical
+characteristics, rounds as printed with a `status` for every cell and
+`null` where a report gives nothing, notes, measured nodes), and
+`referenceSpinProperties` returns its spin properties for a twist, ready
+to spread into a shot's `spin` together with the tables you supply. Errors are thrown as `OpenBallisticsError` subclasses
 (`InvalidInputError`, `OutOfRangeError`, `ConvergenceError`,
 `TrajectoryError`) with a stable `kind` and the error's fields in `details`.
 Unknown or misspelled fields in an input object are rejected.

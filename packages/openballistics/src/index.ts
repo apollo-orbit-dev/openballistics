@@ -43,10 +43,15 @@ import type {
   MuzzleVelocityRelation,
   Profile,
   ProjectileGeometry,
+  ReferenceData,
+  ReferenceProjectile,
+  ReferenceProjectileId,
+  ReferenceSpinProperties,
   Shot,
   SpinProperties,
   StabilityParameters,
   TrajectoryPoint,
+  Twist,
   ZeroOffset,
   ZeroSolution,
 } from "./types.js";
@@ -640,6 +645,76 @@ export function errorBudget(analysis: UncertaintyAnalysis): ErrorBudget {
  */
 export function nominalImpact(analysis: UncertaintyAnalysis): Impact {
   return call(() => wasm.nominalImpact(analysis));
+}
+
+/**
+ * The projectiles with reference data: published spark-range measurements
+ * from three reports of the US Army Ballistic Research Laboratory (see
+ * {@link ReferenceProjectileId}).
+ *
+ * @returns One entry per projectile, with its identifier, the name its
+ *   report prints and what is held for it.
+ */
+export function referenceProjectiles(): ReferenceProjectile[] {
+  return call(() => wasm.referenceProjectiles());
+}
+
+/**
+ * Everything held for one reference projectile: the report, the measured
+ * physical characteristics (SI units), every round of the report's tables
+ * as printed, notes on damaged digits and printed oddities, and the
+ * measured nodes of the overturning moment coefficient C_Mα and of the
+ * lift force coefficient C_Lα.
+ *
+ * A cell of a round has a `status`: `printed` (with its `value` and the
+ * number of `decimals` printed), `notGiven` or `illegible` (both with a
+ * `value` of `null`; nothing is filled in). Quantities a report does not
+ * give are `null`.
+ *
+ * A node is one round or the mean of repeat shots and says how many
+ * rounds it holds, which ones, their lowest and highest values, and how
+ * their yaw was treated ({@link ReferenceYawReduction}). These are
+ * measurements, with round-to-round scatter, at the Mach numbers that
+ * were fired; nothing is fitted, smoothed or estimated.
+ *
+ * @param id - The projectile's identifier.
+ * @returns The data.
+ * @throws {@link InvalidInputError} (kind `InvalidInput`) for an unknown
+ *   identifier.
+ */
+export function referenceData(id: ReferenceProjectileId): ReferenceData {
+  return call(() => wasm.referenceData(id));
+}
+
+/**
+ * The spin properties of a reference projectile for a twist: the measured
+ * mass, reference diameter and moments of inertia, with the
+ * `overturningMoment` and `liftForce` tables of measured nodes (linear
+ * interpolation, never extrapolated beyond the tested Mach numbers).
+ *
+ * The result gives the gyroscopic stability factor
+ * ({@link linearStability}) and the aerodynamic jump
+ * ({@link aerodynamicJump}) within the tables. No trajectory model runs
+ * on it alone: the reports contain no spin damping coefficient, no Magnus
+ * force and no pitch damping force, and no drag model is offered. Add
+ * your own, from another source, by spreading the result into a spin
+ * description: for the modified point-mass model with the classical yaw
+ * of repose a drag model and `spinDamping`; for `bradley` also
+ * `magnusForce`; for `lieskeReiter` also `magnusForce` and
+ * `magnusMoment`; for the six-degree-of-freedom model every table it
+ * requires. A flight that leaves the Mach numbers of the tables stops
+ * with an {@link OutOfRangeError}.
+ *
+ * @param id - The projectile's identifier.
+ * @param twist - The rifling twist.
+ * @returns The spin properties, in SI units.
+ * @throws {@link InvalidInputError}: kind `InvalidInput` for an unknown
+ *   identifier, kind `ReferenceDataNotAvailable` for a projectile without
+ *   coefficient tables (`apitM20LiveTracer`), kind `InvalidParameter` for
+ *   an invalid twist.
+ */
+export function referenceSpinProperties(id: ReferenceProjectileId, twist: Twist): ReferenceSpinProperties {
+  return call(() => wasm.referenceSpinProperties(id, twist));
 }
 
 /**

@@ -91,6 +91,7 @@ name = "openballistics-wasm"
 version = "0.8.0"
 dependencies = [
  "openballistics",
+ "openballistics-data",
  "rand_chacha",
  "serde",
  "serde-wasm-bindgen",

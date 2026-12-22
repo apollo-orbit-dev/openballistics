@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   single rounds and means of repeat shots, with linear tables that are
   not extrapolated (`coefficient_table`, `spin_properties`). `no_std`
   with `alloc`; optional `serde` serialization.
+- JavaScript `referenceProjectiles`, `referenceData` and
+  `referenceSpinProperties`, with the error kind
+  `ReferenceDataNotAvailable`; the WebAssembly bindings include the
+  reference projectile data through their default feature
+  `reference-data`.
 - `units::MomentOfInertia::from_gram_square_centimeters` and
   `gram_square_centimeters`; JavaScript `units.fromGramSquareCentimeters`
   and `toGramSquareCentimeters`.

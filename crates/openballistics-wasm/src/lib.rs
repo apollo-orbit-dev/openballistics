@@ -27,6 +27,8 @@ pub mod error;
 pub mod input;
 pub mod models;
 pub mod output;
+#[cfg(feature = "reference-data")]
+pub mod reference;
 pub mod value;
 
 use alloc::string::ToString;
@@ -436,4 +438,59 @@ pub fn nominal_impact_js(analysis: JsValue) -> Result<JsValue, JsValue> {
 #[must_use]
 pub fn version_js() -> alloc::string::String {
     openballistics::VERSION.to_string()
+}
+
+/// Converts a result of the reference projectile data to JavaScript, with
+/// `null` for what a report does not give.
+#[cfg(feature = "reference-data")]
+fn reference_to_js<T: Serialize>(result: Result<T, BindingError>) -> Result<JsValue, JsValue> {
+    let value = result.map_err(|e| error_to_js(&e))?;
+    value
+        .serialize(
+            &serde_wasm_bindgen::Serializer::new()
+                .serialize_maps_as_objects(true)
+                .serialize_missing_as_null(true),
+        )
+        .map_err(|e| error_to_js(&describe("result", &e)))
+}
+
+/// The projectiles with reference data. See
+/// `openballistics_data::ReferenceProjectile::all`.
+///
+/// # Errors
+///
+/// Throws an error object if a projectile has no representation here.
+#[cfg(feature = "reference-data")]
+#[wasm_bindgen(js_name = referenceProjectiles)]
+pub fn reference_projectiles_js() -> Result<JsValue, JsValue> {
+    reference_to_js(reference::reference_projectiles())
+}
+
+/// Everything held for one reference projectile. See
+/// `openballistics_data::ReferenceProjectile`.
+///
+/// # Errors
+///
+/// Throws an error object for an unknown identifier.
+#[cfg(feature = "reference-data")]
+#[wasm_bindgen(js_name = referenceData)]
+pub fn reference_data_js(id: JsValue) -> Result<JsValue, JsValue> {
+    let id: alloc::string::String = from_js("id", id)?;
+    reference_to_js(reference::reference_data(&id))
+}
+
+/// The spin properties of a reference projectile for a twist, as a spin
+/// input object. See
+/// `openballistics_data::ReferenceProjectile::spin_properties`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input, a projectile without
+/// coefficient tables or any core error.
+#[cfg(feature = "reference-data")]
+#[wasm_bindgen(js_name = referenceSpinProperties)]
+pub fn reference_spin_properties_js(id: JsValue, twist: JsValue) -> Result<JsValue, JsValue> {
+    let id: alloc::string::String = from_js("id", id)?;
+    let twist: crate::input::TwistInput = from_js("twist", twist)?;
+    reference_to_js(reference::reference_spin_properties(&id, &twist))
 }

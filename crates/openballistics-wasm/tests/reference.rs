@@ -1,0 +1,371 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+#![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::float_cmp)]
+
+//! The reference projectile data as plain objects, checked natively: the
+//! objects must carry exactly what the data crate returns, in the shape
+//! the JavaScript package documents, and the spin object must read back
+//! as the data crate's spin properties.
+
+use openballistics::stability::Twist;
+use openballistics::units::Length;
+use openballistics_data::{Cell, Coefficient, ReferenceProjectile};
+use openballistics_wasm::error::{BindingError, ErrorObject};
+use openballistics_wasm::input::{SpinInput, TwistDirection, TwistInput};
+use openballistics_wasm::reference::{
+    CellOutput, reference_data, reference_projectiles, reference_spin_properties,
+};
+use openballistics_wasm::value::Value;
+use serde::Deserialize;
+use serde_json::json;
+
+const IDS: [&str; 11] = [
+    "m118Match",
+    "sierra190Matchking",
+    "sierra168International",
+    "ballM33",
+    "apiM8",
+    "apitM20BurntTracer",
+    "apitM20LiveTracer",
+    "ballSs109",
+    "ballM855",
+    "tracerL110",
+    "tracerM856",
+];
+
+fn same(cell: &CellOutput, expected: Cell) {
+    match expected {
+        Cell::Printed(printed) => {
+            assert_eq!(cell.status, "printed");
+            assert_eq!(cell.value, Some(printed.value()));
+            assert_eq!(cell.decimals, Some(printed.decimals()));
+        }
+        Cell::NotGiven => {
+            assert_eq!(
+                (cell.status, cell.value, cell.decimals),
+                ("notGiven", None, None)
+            );
+        }
+        Cell::Illegible => {
+            assert_eq!(
+                (cell.status, cell.value, cell.decimals),
+                ("illegible", None, None)
+            );
+        }
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn the_list_names_every_projectile_of_the_data_crate() {
+    let list = reference_projectiles().unwrap();
+    let all = ReferenceProjectile::all();
+    assert_eq!(list.len(), all.len());
+    for ((entry, projectile), id) in list.iter().zip(all).zip(IDS) {
+        assert_eq!(entry.id, id);
+        assert_eq!(entry.name, projectile.name());
+        assert_eq!(entry.report_number, projectile.source().report_number());
+        assert_eq!(entry.rounds, projectile.rounds().len());
+        assert_eq!(
+            entry.tracer_drag_rounds,
+            projectile.tracer_drag_rounds().len()
+        );
+        assert_eq!(
+            entry.has_coefficient_tables,
+            projectile.nodes(Coefficient::LiftForce).is_ok()
+        );
+    }
+}
+
+#[test]
+fn the_data_object_carries_what_the_data_crate_returns() {
+    for (id, projectile) in IDS.iter().zip(ReferenceProjectile::all()) {
+        let data = reference_data(id).unwrap();
+        assert_eq!(data.id, *id);
+        assert_eq!(data.name, projectile.name());
+        assert_eq!(data.source.citation, projectile.source().citation());
+        assert_eq!(data.source.year, projectile.source().year());
+        let physical = projectile.physical_characteristics();
+        assert_eq!(
+            data.physical_characteristics.mass,
+            physical.mass().kilograms()
+        );
+        assert_eq!(
+            data.physical_characteristics.reference_diameter,
+            physical.reference_diameter().meters()
+        );
+        assert_eq!(
+            data.physical_characteristics.center_of_gravity_from_base,
+            physical.center_of_gravity_from_base().meters()
+        );
+        assert_eq!(
+            data.physical_characteristics.axial_moment_of_inertia,
+            physical.axial_moment_of_inertia().kilogram_square_meters()
+        );
+        assert_eq!(
+            data.physical_characteristics.transverse_moment_of_inertia,
+            physical
+                .transverse_moment_of_inertia()
+                .kilogram_square_meters()
+        );
+        assert_eq!(data.rounds.len(), projectile.rounds().len());
+        for (output, round) in data.rounds.iter().zip(projectile.rounds()) {
+            assert_eq!(output.label, round.label());
+            assert_eq!(output.number, round.number());
+            assert_eq!(output.earlier_firing, round.earlier_firing());
+            assert_eq!(output.mach, round.mach());
+            assert_eq!(output.total_yaw, round.total_yaw().radians());
+            assert_eq!(
+                output.printed_total_yaw_degrees.value,
+                round.printed_total_yaw().value()
+            );
+            same(&output.drag, round.drag());
+            same(&output.overturning_moment, round.overturning_moment());
+            same(&output.lift_force, round.lift_force());
+            same(&output.magnus_moment, round.magnus_moment());
+            same(&output.pitch_damping, round.pitch_damping());
+            same(
+                &output.normal_force_center_of_pressure,
+                round.normal_force_center_of_pressure(),
+            );
+            same(&output.gyroscopic_stability, round.gyroscopic_stability());
+            same(&output.dynamic_stability, round.dynamic_stability());
+            same(&output.fast_damping_rate, round.fast_damping_rate());
+            same(&output.slow_damping_rate, round.slow_damping_rate());
+            same(&output.fast_yaw_amplitude, round.fast_yaw_amplitude());
+            same(&output.slow_yaw_amplitude, round.slow_yaw_amplitude());
+            same(&output.fast_frequency, round.fast_frequency());
+            same(&output.slow_frequency, round.slow_frequency());
+            same(&output.spin, round.spin());
+            assert_eq!(output.mean_squared_yaw, round.mean_squared_yaw());
+            assert_eq!(output.effective_squared_yaw, round.effective_squared_yaw());
+            assert_eq!(
+                output.zero_yaw_overturning_moment,
+                round.zero_yaw_overturning_moment()
+            );
+            assert_eq!(output.notes.len(), round.notes().len());
+        }
+        assert_eq!(
+            data.tracer_drag_rounds.len(),
+            projectile.tracer_drag_rounds().len()
+        );
+        assert_eq!(data.notes.len(), projectile.notes().len());
+        for (output, note) in data.notes.iter().zip(projectile.notes()) {
+            assert_eq!(
+                (output.table, output.round, output.text),
+                (note.table(), note.round(), note.text())
+            );
+        }
+        assert_eq!(
+            data.yaw_drag_coefficient
+                .map(|c| (c.supersonic, c.subsonic)),
+            projectile
+                .yaw_drag_coefficient()
+                .map(|c| (c.supersonic(), c.subsonic()))
+        );
+        assert_eq!(
+            data.overturning_moment_cubic_coefficient
+                .map(|c| (c.supersonic, c.subsonic)),
+            projectile
+                .overturning_moment_cubic_coefficient()
+                .map(|c| (c.supersonic(), c.subsonic()))
+        );
+        assert_eq!(data.repeat_shot_mach_width, 0.05);
+        let Ok(moment) = projectile.nodes(Coefficient::OverturningMoment) else {
+            assert!(data.nodes.is_none());
+            continue;
+        };
+        let lift = projectile.nodes(Coefficient::LiftForce).unwrap();
+        let nodes = data.nodes.as_ref().unwrap();
+        assert_eq!(nodes.overturning_moment.len(), moment.len());
+        assert_eq!(nodes.lift_force.len(), lift.len());
+        for (outputs, expected) in [
+            (&nodes.overturning_moment, &moment),
+            (&nodes.lift_force, &lift),
+        ] {
+            for (output, node) in outputs.iter().zip(expected) {
+                assert_eq!(output.mach, node.mach());
+                assert_eq!(output.value, node.value());
+                assert_eq!(output.count, node.count());
+                assert_eq!(output.lowest, node.lowest());
+                assert_eq!(output.highest, node.highest());
+                assert_eq!(output.lowest_mach, node.lowest_mach());
+                assert_eq!(output.highest_mach, node.highest_mach());
+                assert_eq!(output.rounds, node.round_labels().collect::<Vec<_>>());
+                assert_eq!(
+                    output.largest_effective_squared_yaw,
+                    node.largest_effective_squared_yaw()
+                );
+            }
+        }
+    }
+}
+
+/// The shape of the object, with values typed from the reports:
+/// BRL-MR-3733 Table 4 (round 12135: Mach 2.219, 6.24 degrees, C_D .3995,
+/// C_Mα 2.61; round 12130: C_Lα dashes), BRL-MR-3476 Table 6 (round
+/// 16247: φ′_F not legible) and BRL-MR-3810 Table 8 (round 17089: yaw
+/// printed as a star).
+#[test]
+fn the_serialized_object_has_the_documented_shape() {
+    let data = serde_json::to_value(reference_data("sierra168International").unwrap()).unwrap();
+    assert_eq!(data["id"], "sierra168International");
+    assert_eq!(data["name"], "168 Grain Sierra International");
+    assert_eq!(data["source"]["reportNumber"], "BRL-MR-3733");
+    assert_eq!(data["source"]["dticAccession"], "ADA205633");
+    assert_eq!(data["physicalCharacteristics"]["mass"], 0.01089);
+    assert_eq!(data["physicalCharacteristics"]["tableName"], "168 Sierra");
+    let round = &data["rounds"][0];
+    assert_eq!(round["label"], "12135");
+    assert_eq!(round["earlierFiring"], false);
+    assert_eq!(round["mach"], 2.219);
+    assert_eq!(round["printedMach"], json!({"value": 2.219, "decimals": 3}));
+    assert_eq!(
+        round["printedTotalYawDegrees"],
+        json!({"value": 6.24, "decimals": 2})
+    );
+    assert!((round["totalYaw"].as_f64().unwrap().to_degrees() - 6.24).abs() < 1e-13);
+    assert_eq!(
+        round["drag"],
+        json!({"status": "printed", "value": 0.3995, "decimals": 4})
+    );
+    assert_eq!(
+        round["overturningMoment"],
+        json!({"status": "printed", "value": 2.61, "decimals": 2})
+    );
+    assert_eq!(round["notes"][0]["table"], 7);
+    assert_eq!(
+        data["rounds"][1]["liftForce"],
+        json!({"status": "notGiven", "value": null, "decimals": null})
+    );
+    assert_eq!(
+        data["overturningMomentCubicCoefficient"],
+        json!({"supersonic": -4.4, "subsonic": -4.3})
+    );
+    assert_eq!(data["yawDragCoefficient"], json!(null));
+    assert_eq!(data["tracerDragRounds"], json!([]));
+    let node = &data["nodes"]["overturningMoment"][0];
+    assert_eq!(node["rounds"], json!(["13941", "13936"]));
+    assert_eq!(node["yawReduction"]["kind"], "reducedToZeroYaw");
+    assert_eq!(node["yawReduction"]["totalYaw"], json!(null));
+    assert_eq!(
+        data["nodes"]["liftForce"][0]["yawReduction"]["kind"],
+        "noSignificantYawDependenceReported"
+    );
+
+    let m856 = serde_json::to_value(reference_data("tracerM856").unwrap()).unwrap();
+    let round = m856["rounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|round| round["label"] == "16247")
+        .unwrap();
+    assert_eq!(
+        round["fastFrequency"],
+        json!({"status": "illegible", "value": null, "decimals": null})
+    );
+    assert_eq!(round["effectiveSquaredYaw"], json!(null));
+    assert_eq!(
+        m856["yawDragCoefficient"],
+        json!({"supersonic": 5.7, "subsonic": 6.4})
+    );
+
+    let m33 = serde_json::to_value(reference_data("ballM33").unwrap()).unwrap();
+    let reduction = &m33["nodes"]["liftForce"][0]["yawReduction"];
+    assert_eq!(reduction["kind"], "rangeValuesBelow");
+    assert!((reduction["totalYaw"].as_f64().unwrap().to_degrees() - 6.0).abs() < 1e-13);
+
+    let live = serde_json::to_value(reference_data("apitM20LiveTracer").unwrap()).unwrap();
+    assert_eq!(live["nodes"], json!(null));
+    assert_eq!(live["rounds"], json!([]));
+    let rows = live["tracerDragRounds"].as_array().unwrap();
+    assert_eq!(rows.len(), 14);
+    assert_eq!(rows[0]["label"], "30461");
+    assert_eq!(
+        rows[0]["rangeDrag"],
+        json!({"value": 0.2748, "decimals": 4})
+    );
+    assert_eq!(
+        rows[0]["zeroYawDrag"],
+        json!({"value": 0.274, "decimals": 3})
+    );
+    let starred = rows.iter().find(|row| row["label"] == "17089").unwrap();
+    assert_eq!(starred["totalYaw"], json!(null));
+    assert_eq!(starred["printedTotalYawDegrees"], json!(null));
+}
+
+/// Reads an object the way the binding reads a JavaScript object: into a
+/// [`Value`] tree first, then into the typed input. The object is passed
+/// as a tree, not as text, so that every number arrives bit for bit (as it
+/// does from JavaScript).
+fn read<T: for<'de> Deserialize<'de>>(object: serde_json::Value) -> T {
+    let tree = Value::deserialize(object).unwrap();
+    T::deserialize(tree).unwrap()
+}
+
+#[test]
+fn the_spin_object_reads_back_as_the_spin_properties_of_the_data_crate() {
+    for (direction, name) in [
+        (TwistDirection::Right, "right"),
+        (TwistDirection::Left, "left"),
+    ] {
+        let twist = TwistInput {
+            length: 0.3048,
+            direction,
+        };
+        for (id, projectile) in IDS.iter().zip(ReferenceProjectile::all()) {
+            if *projectile == ReferenceProjectile::ApitM20LiveTracer {
+                continue;
+            }
+            let output = reference_spin_properties(id, &twist).unwrap();
+            assert_eq!(output.twist.direction, name);
+            assert_eq!(output.overturning_moment.interpolation, "linear");
+            let input: SpinInput = read(serde_json::to_value(&output).unwrap());
+            let length = Length::from_meters(0.3048);
+            let core_twist = if name == "right" {
+                Twist::right_hand(length).unwrap()
+            } else {
+                Twist::left_hand(length).unwrap()
+            };
+            assert_eq!(
+                input.build().unwrap(),
+                projectile.spin_properties(core_twist).unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn errors_keep_their_kind_and_fields() {
+    let twist = TwistInput {
+        length: 0.3048,
+        direction: TwistDirection::Right,
+    };
+    let unknown = reference_data("m118").unwrap_err();
+    assert!(matches!(unknown, BindingError::InvalidInput(_)));
+    let object = ErrorObject::from(&unknown);
+    assert_eq!(object.kind, "InvalidInput");
+    for id in IDS {
+        assert!(object.message.contains(id));
+    }
+    assert!(matches!(
+        reference_spin_properties("M118Match", &twist),
+        Err(BindingError::InvalidInput(_))
+    ));
+
+    let error = reference_spin_properties("apitM20LiveTracer", &twist).unwrap_err();
+    let object = ErrorObject::from(&error);
+    assert_eq!(object.kind, "ReferenceDataNotAvailable");
+    assert_eq!(object.projectile, Some("APIT, M20 (Live Tracer)"));
+    assert!(object.quantity.is_some() && object.reason.is_some());
+    assert!(object.message.contains("APIT, M20 (Live Tracer)"));
+
+    let flat = TwistInput {
+        length: 0.0,
+        direction: TwistDirection::Right,
+    };
+    let object = ErrorObject::from(&reference_spin_properties("ballM33", &flat).unwrap_err());
+    assert_eq!(object.kind, "InvalidParameter");
+}

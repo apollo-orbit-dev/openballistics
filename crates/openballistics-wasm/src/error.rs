@@ -23,6 +23,17 @@ pub enum BindingError {
     /// The core returned something this binding has no representation
     /// for (a kind added to the core after the binding was written).
     Unsupported(&'static str),
+    /// The reports of the reference projectile data do not give the
+    /// quantity asked for.
+    #[cfg(feature = "reference-data")]
+    ReferenceDataNotAvailable {
+        /// The projectile, as its report names it.
+        projectile: &'static str,
+        /// What was asked for.
+        quantity: &'static str,
+        /// Why the report does not give it.
+        reason: &'static str,
+    },
 }
 
 impl From<Error> for BindingError {
@@ -37,6 +48,12 @@ impl fmt::Display for BindingError {
             Self::InvalidInput(message) => write!(f, "invalid input: {message}"),
             Self::Core(error) => error.fmt(f),
             Self::Unsupported(what) => write!(f, "not supported by this binding: {what}"),
+            #[cfg(feature = "reference-data")]
+            Self::ReferenceDataNotAvailable {
+                projectile,
+                quantity,
+                reason,
+            } => write!(f, "{quantity} not available for {projectile}: {reason}"),
         }
     }
 }
@@ -134,6 +151,12 @@ pub struct ErrorObject {
     /// Axial coordinate where a region leaves the body, m.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub axial_position: Option<f64>,
+    /// The reference projectile, as its report names it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub projectile: Option<&'static str>,
+    /// The quantity that the reference data do not give.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quantity: Option<&'static str>,
 }
 
 impl From<&BindingError> for ErrorObject {
@@ -153,6 +176,20 @@ impl From<&BindingError> for ErrorObject {
             BindingError::Unsupported(_) => {
                 return Self {
                     kind: "Other",
+                    ..base
+                };
+            }
+            #[cfg(feature = "reference-data")]
+            BindingError::ReferenceDataNotAvailable {
+                projectile,
+                quantity,
+                reason,
+            } => {
+                return Self {
+                    kind: "ReferenceDataNotAvailable",
+                    projectile: Some(projectile),
+                    quantity: Some(quantity),
+                    reason: Some(reason),
                     ..base
                 };
             }

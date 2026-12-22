@@ -1286,3 +1286,323 @@ export interface MassProperties {
    */
   readonly transverseMomentOfInertia: number;
 }
+
+/**
+ * The identifier of a projectile with reference data. The projectiles are
+ * those of three reports by R. L. McCoy of the US Army Ballistic Research
+ * Laboratory, all approved for public release:
+ *
+ * - BRL-MR-3733 (1988), 7.62 mm match bullets: `m118Match`,
+ *   `sierra190Matchking`, `sierra168International`;
+ * - BRL-MR-3810 (1990), caliber .50: `ballM33`, `apiM8`,
+ *   `apitM20BurntTracer`, `apitM20LiveTracer` (drag rounds only);
+ * - BRL-MR-3476 (1985), 5.56 mm: `ballSs109`, `ballM855`, `tracerL110`,
+ *   `tracerM856`.
+ */
+export type ReferenceProjectileId =
+  | "m118Match"
+  | "sierra190Matchking"
+  | "sierra168International"
+  | "ballM33"
+  | "apiM8"
+  | "apitM20BurntTracer"
+  | "apitM20LiveTracer"
+  | "ballSs109"
+  | "ballM855"
+  | "tracerL110"
+  | "tracerM856";
+
+/** One entry of the list of projectiles with reference data. */
+export interface ReferenceProjectile {
+  /** The identifier to pass to the other functions. */
+  readonly id: ReferenceProjectileId;
+  /** The name as the report prints it. */
+  readonly name: string;
+  /** The report number, such as `BRL-MR-3733`. */
+  readonly reportNumber: string;
+  /**
+   * Number of rounds with aerodynamic coefficients and flight motion
+   * parameters.
+   */
+  readonly rounds: number;
+  /** Number of rounds of the tracer-on drag table. */
+  readonly tracerDragRounds: number;
+  /**
+   * Whether the projectile has coefficient nodes, so that
+   * `referenceSpinProperties` is available.
+   */
+  readonly hasCoefficientTables: boolean;
+}
+
+/** The report a reference projectile's data come from. */
+export interface ReferenceSource {
+  /** Report number, such as `BRL-MR-3733`. */
+  readonly reportNumber: string;
+  /** Title. */
+  readonly title: string;
+  /** Author. */
+  readonly author: string;
+  /** Month of publication. */
+  readonly month: string;
+  /** Year of publication. */
+  readonly year: number;
+  /** Accession number at the Defense Technical Information Center. */
+  readonly dticAccession: string;
+  /** The full citation. */
+  readonly citation: string;
+}
+
+/**
+ * A number as a report prints it: the value (the double nearest the
+ * printed decimal) and the number of digits printed after the decimal
+ * point, which tells how far the report resolves it (half a unit of the
+ * last place).
+ */
+export interface PrintedNumber {
+  /** The value. */
+  readonly value: number;
+  /** Digits printed after the decimal point. */
+  readonly decimals: number;
+}
+
+/**
+ * A cell of a printed table: a printed number, a cell the report leaves
+ * empty (`notGiven`: the quantity could not be determined for that
+ * round), or a cell that cannot be read with certainty in the scanned
+ * report (`illegible`). Nothing is filled in for the last two.
+ */
+export type ReferenceCell =
+  | { readonly status: "printed"; readonly value: number; readonly decimals: number }
+  | { readonly status: "notGiven" | "illegible"; readonly value: null; readonly decimals: null };
+
+/** A note on a printed table: a damaged digit or a printed oddity. */
+export interface ReferenceNote {
+  /** The table number in the report. */
+  readonly table: number;
+  /** The round label, or `null` for a note on the whole table. */
+  readonly round: string | null;
+  /** The note. */
+  readonly text: string;
+}
+
+/**
+ * One round (one flight) of a spark-range firing, as printed. The
+ * coefficients are range values: at the yaw level of the round, not
+ * reduced to zero yaw. Moment coefficients are about the centre of
+ * gravity of the projectile's physical characteristics.
+ */
+export interface ReferenceRound {
+  /** Round label as printed, without the footnote star. */
+  readonly label: string;
+  /** Round number. */
+  readonly number: number;
+  /** Whether the report marks the round as from an earlier firing. */
+  readonly earlierFiring: boolean;
+  /** Mach number. */
+  readonly mach: number;
+  /** Total angle of attack α_t, rad. */
+  readonly totalYaw: number;
+  /** Mach number as printed. */
+  readonly printedMach: PrintedNumber;
+  /** Total angle of attack as printed, degrees. */
+  readonly printedTotalYawDegrees: PrintedNumber;
+  /** Drag coefficient C_D at the yaw of the round. */
+  readonly drag: ReferenceCell;
+  /** Overturning moment coefficient C_Mα. */
+  readonly overturningMoment: ReferenceCell;
+  /** Lift force coefficient C_Lα. */
+  readonly liftForce: ReferenceCell;
+  /** Magnus moment coefficient C_Mpα. */
+  readonly magnusMoment: ReferenceCell;
+  /** Pitch damping moment coefficient sum C_Mq + C_Mα̇. */
+  readonly pitchDamping: ReferenceCell;
+  /** Normal force centre of pressure, calibres from the base. */
+  readonly normalForceCenterOfPressure: ReferenceCell;
+  /** Gyroscopic stability factor S_g. */
+  readonly gyroscopicStability: ReferenceCell;
+  /** Dynamic stability factor S_d. */
+  readonly dynamicStability: ReferenceCell;
+  /** Fast-arm damping rate λ_F, per calibre. */
+  readonly fastDampingRate: ReferenceCell;
+  /** Slow-arm damping rate λ_S, per calibre. */
+  readonly slowDampingRate: ReferenceCell;
+  /** Fast-arm yaw amplitude K_F (sine of the angle). */
+  readonly fastYawAmplitude: ReferenceCell;
+  /** Slow-arm yaw amplitude K_S (sine of the angle). */
+  readonly slowYawAmplitude: ReferenceCell;
+  /** Fast-arm frequency φ′_F, rad per calibre. */
+  readonly fastFrequency: ReferenceCell;
+  /** Slow-arm frequency φ′_S, rad per calibre. */
+  readonly slowFrequency: ReferenceCell;
+  /** Spin, rad per calibre; `notGiven` for reports without that column. */
+  readonly spin: ReferenceCell;
+  /** K_F² + K_S², or `null` where an amplitude is missing. */
+  readonly meanSquaredYaw: number | null;
+  /**
+   * Effective squared yaw δ_e² = K_F² + K_S² + (φ′_F K_F² − φ′_S K_S²) /
+   * (φ′_F − φ′_S) (BRL-MR-3733 Eq. 7; BRL-MR-3810 Eq. 8), or `null` where
+   * an amplitude or frequency is missing.
+   */
+  readonly effectiveSquaredYaw: number | null;
+  /**
+   * Overturning moment coefficient reduced to zero yaw, C_Mα − C_2 δ_e²,
+   * for the reports that state C_2 (BRL-MR-3733); otherwise `null`.
+   */
+  readonly zeroYawOverturningMoment: number | null;
+  /** Notes on the round. */
+  readonly notes: readonly ReferenceNote[];
+}
+
+/** One row of the tracer-on drag table of BRL-MR-3810 (Table 8). */
+export interface ReferenceTracerDragRound {
+  /** Round label as printed. */
+  readonly label: string;
+  /** Mach number. */
+  readonly mach: number;
+  /**
+   * Total angle of attack, rad, or `null` where the report prints a star
+   * (a very small yaw).
+   */
+  readonly totalYaw: number | null;
+  /** Mach number as printed. */
+  readonly printedMach: PrintedNumber;
+  /** Total angle of attack as printed, degrees, or `null`. */
+  readonly printedTotalYawDegrees: PrintedNumber | null;
+  /** Range value of the drag coefficient. */
+  readonly rangeDrag: PrintedNumber;
+  /** The report's own zero-yaw drag coefficient. */
+  readonly zeroYawDrag: PrintedNumber;
+}
+
+/** The measured physical characteristics of a reference projectile, SI. */
+export interface ReferencePhysicalCharacteristics {
+  /** The name in the report's table. */
+  readonly tableName: string;
+  /** Reference diameter, m. */
+  readonly referenceDiameter: number;
+  /** Mass, kg. */
+  readonly mass: number;
+  /** Centre of gravity, calibres from the base, as printed. */
+  readonly centerOfGravityCalibers: number;
+  /** Centre of gravity, m from the base. */
+  readonly centerOfGravityFromBase: number;
+  /** Axial moment of inertia, kg·m². */
+  readonly axialMomentOfInertia: number;
+  /** Transverse moment of inertia about the centre of gravity, kg·m². */
+  readonly transverseMomentOfInertia: number;
+}
+
+/** A coefficient a report states for supersonic and subsonic speeds. */
+export interface BySpeedRegime {
+  /** Above Mach 1. */
+  readonly supersonic: number;
+  /** Below Mach 1. */
+  readonly subsonic: number;
+}
+
+/**
+ * How the yaw of the rounds of a node was treated:
+ *
+ * - `reducedToZeroYaw`: each round was reduced to zero yaw with the cubic
+ *   coefficient its report states, before averaging;
+ * - `noSignificantYawDependenceReported`: the printed values are used,
+ *   the report finding no significant dependence on yaw;
+ * - `rangeValuesBelow`: the printed range values of the rounds below
+ *   `totalYaw` (rad) are used without reduction, although the report
+ *   found a dependence on yaw (it gives its cubic coefficients as plots
+ *   only); the values are biased by at most 0.16 in C_Mα (low) and about
+ *   0.2 in C_Lα (high).
+ */
+export type ReferenceYawReduction =
+  | {
+      readonly kind: "reducedToZeroYaw" | "noSignificantYawDependenceReported";
+      readonly totalYaw: null;
+    }
+  | { readonly kind: "rangeValuesBelow"; readonly totalYaw: number };
+
+/**
+ * A measured node of a coefficient: one round, or the arithmetic mean of
+ * repeat shots (rounds each within `repeatShotMachWidth` in Mach number
+ * of the next).
+ */
+export interface ReferenceNode {
+  /** Mach number: the mean of the rounds. */
+  readonly mach: number;
+  /** The coefficient: the mean of the rounds. */
+  readonly value: number;
+  /** Number of rounds. */
+  readonly count: number;
+  /** Lowest value among the rounds. */
+  readonly lowest: number;
+  /** Highest value among the rounds. */
+  readonly highest: number;
+  /** Lowest Mach number among the rounds. */
+  readonly lowestMach: number;
+  /** Highest Mach number among the rounds. */
+  readonly highestMach: number;
+  /** Labels of the rounds, in order of Mach number. */
+  readonly rounds: readonly string[];
+  /** How the yaw of the rounds was treated. */
+  readonly yawReduction: ReferenceYawReduction;
+  /**
+   * Largest effective squared yaw among the rounds, or `null` if it
+   * cannot be computed for every round.
+   */
+  readonly largestEffectiveSquaredYaw: number | null;
+}
+
+/**
+ * Everything held for one reference projectile. These are measurements:
+ * they scatter from round to round and cover only the Mach numbers that
+ * were fired.
+ */
+export interface ReferenceData {
+  /** The identifier. */
+  readonly id: ReferenceProjectileId;
+  /** The name as the report prints it. */
+  readonly name: string;
+  /** The report. */
+  readonly source: ReferenceSource;
+  /** The measured physical characteristics. */
+  readonly physicalCharacteristics: ReferencePhysicalCharacteristics;
+  /** The rounds as printed, in the order of the report's tables. */
+  readonly rounds: readonly ReferenceRound[];
+  /** The rows of the tracer-on drag table (`apitM20LiveTracer` only). */
+  readonly tracerDragRounds: readonly ReferenceTracerDragRound[];
+  /** Notes on the tables: damaged digits and printed oddities. */
+  readonly notes: readonly ReferenceNote[];
+  /**
+   * The yaw drag coefficient C_Dδ² the report states (BRL-MR-3476), or
+   * `null`. It is not applied to the printed drag coefficients.
+   */
+  readonly yawDragCoefficient: BySpeedRegime | null;
+  /**
+   * The cubic overturning moment coefficient C_2 the report states
+   * (BRL-MR-3733), or `null`.
+   */
+  readonly overturningMomentCubicCoefficient: BySpeedRegime | null;
+  /**
+   * The measured nodes of the overturning moment coefficient C_Mα and of
+   * the lift force coefficient C_Lα, in order of Mach number, or `null`
+   * for a projectile without any.
+   */
+  readonly nodes: {
+    readonly overturningMoment: readonly ReferenceNode[];
+    readonly liftForce: readonly ReferenceNode[];
+  } | null;
+  /**
+   * The largest gap in Mach number between neighbouring rounds of one
+   * node (0.05).
+   */
+  readonly repeatShotMachWidth: number;
+}
+
+/**
+ * The spin properties of a reference projectile: the measured mass
+ * properties with the `overturningMoment` and `liftForce` tables (linear
+ * interpolation between the measured nodes), and no other table.
+ */
+export type ReferenceSpinProperties = SpinProperties & {
+  readonly overturningMoment: CoefficientTable;
+  readonly liftForce: CoefficientTable;
+};

@@ -53,6 +53,9 @@
  * - `RegionNotNested`: an insert or cavity of a body is not inside it: it
  *   extends beyond the outer profile, or crosses the surface of an earlier
  *   insert or cavity that it enters (`axialPosition`, m; see `reason`).
+ * - `ReferenceDataNotAvailable`: the report of a reference projectile does
+ *   not give what was asked for (`projectile`, as the report names it;
+ *   `quantity`; `reason`). Nothing is estimated in its place.
  * - `Other`: an error kind added to the library after this package's
  *   mapping; see the message.
  */
@@ -128,6 +131,12 @@ export type ErrorDetails =
       readonly reason: string;
     }
   | { readonly kind: "FitNotConverged"; readonly iterations: number; readonly chiSquared: number }
+  | {
+      readonly kind: "ReferenceDataNotAvailable";
+      readonly projectile: string;
+      readonly quantity: string;
+      readonly reason: string;
+    }
   | { readonly kind: "Other" };
 
 /** The kind of an error: a stable name. */
@@ -155,8 +164,10 @@ export class OpenBallisticsError extends Error {
 /**
  * An input object or value is invalid (kinds `InvalidInput`,
  * `InvalidParameter`, `InvalidDragTable`, `InvalidCoefficientTable`,
- * `MissingProjectileData`, `RegionNotNested`), or a fit's observations cannot determine its
- * parameters (`ParametersNotIdentifiable`).
+ * `MissingProjectileData`, `RegionNotNested`), a fit's observations cannot determine its
+ * parameters (`ParametersNotIdentifiable`), or the reference data of a
+ * projectile do not include what was asked for
+ * (`ReferenceDataNotAvailable`).
  */
 export class InvalidInputError extends OpenBallisticsError {}
 
@@ -216,6 +227,7 @@ const CATEGORY: { readonly [K in ErrorKind]: typeof OpenBallisticsError } = {
   ParametersNotIdentifiable: InvalidInputError,
   FitNotConverged: ConvergenceError,
   RegionNotNested: InvalidInputError,
+  ReferenceDataNotAvailable: InvalidInputError,
   Other: OpenBallisticsError,
 };
 
