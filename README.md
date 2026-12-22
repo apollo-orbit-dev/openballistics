@@ -96,6 +96,11 @@ source and every numerical step under error control.
   zero-yaw drag coefficient and its components (head, skin friction,
   rotating band, boattail, base) from a projectile's dimensions, by
   McCoy's MC DRAG method, usable directly as a drag table.
+- Mass properties from geometry (`openballistics::estimation`): mass,
+  volume, centre of gravity and axial and transverse moments of inertia of
+  an axisymmetric body built from straight and circular-arc profile
+  segments, with inserts of other densities (core, penetrator, polymer
+  tip) and cavities.
 - Atmospheres (`openballistics::atmosphere`): the U.S. Standard Atmosphere,
   1976 (identical to the ICAO standard atmosphere to 32 km); a site
   atmosphere from measured station pressure, temperature and humidity (or
@@ -352,6 +357,48 @@ the band by interpolation rather than by the method;
 `drag_table_interpolating_unverified_band` accepts that explicitly. The
 estimate's uncertainty carries into the trajectory.
 
+### Mass properties from geometry
+
+The spin and stability outputs, the modified point-mass model and the
+six-degree-of-freedom model need the projectile's mass, axial and
+transverse moments of inertia and (for the aerodynamic moments) its centre
+of gravity. `estimation::Body` computes them from the shape. A `Profile`
+is the outline r(x) of a solid of revolution, built from straight lines
+(cylinders, cones, steps) and circular arcs (ogives, fillets); a `Body` is
+an outer profile with a density, plus inserts of other densities and
+cavities, each given by its own profile. `Body::mass_properties` returns
+the mass, the volume of material, the centre of gravity, and the moments
+of inertia about the axis and about a transverse axis through the centre
+of gravity, ready for `SpinProperties::new`.
+
+Parts are added from the outside in: jacket, then core, then whatever sits
+inside the core. Each insert must lie inside the outer profile and inside
+every earlier insert or cavity it enters; an insert may span several of
+them along the axis, as a polymer tip does when it fills the nose of the
+jacket and its stem reaches into the front of the core. Inserts that cross
+another part's surface are refused, so a recess the tip sits in must be
+part of the core's own profile.
+
+The integrals are evaluated exactly for the profile given: straight
+segments by closed formulas and arcs by Gauss–Legendre quadrature that has
+converged to the rounding of a double. The results are therefore as good
+as the dimensions and densities supplied, and no better. A homogeneous
+body (one density throughout) is an approximation of a jacketed bullet:
+for the three 7.62 mm match bullets measured in R. L. McCoy, *The
+Aerodynamic Characteristics of 7.62mm Match Bullets*, BRL Memorandum
+Report BRL-MR-3733 (1988), homogeneous bodies drawn from the report's
+dimensioned sketches and
+scaled to the measured mass gave the axial moment of inertia within about
+3 %, the transverse moment within about 3 to 20 % and the centre of
+gravity within 0.01 to 0.12 calibres, the worst being a hollow-point
+bullet. Model the jacket, core, tip and cavities when that matters.
+
+`Profile::from_geometry` builds the profile of the body a drag-estimator
+`ProjectileGeometry` describes (nose arc from the headshape parameter,
+cylinder, boattail or flare), and `MassProperties::scaled_to_mass` rescales
+a result to a weighed mass, which is exact when the ratios between the
+parts' densities are right.
+
 ### Atmosphere
 
 The atmosphere supplies air density and speed of sound at each altitude.
@@ -550,6 +597,14 @@ serve `examples/typescript` and open `browser.html` to run it in a browser.
   outputs of ARBRL-TR-02293 (Figs. 26–28) to the printed three decimals,
   except two points of one example that fall in the excluded band above
   Mach 1.
+- Mass properties from geometry are checked against closed forms
+  (cylinder, cone, sphere, spherical segment, tubes and nested cylinders)
+  and, for ogive bodies with and without a core and a polymer tip, against
+  the defining integrals evaluated independently in 50-digit arithmetic;
+  agreement is within 1e-14 relative. The quadrature nodes and weights are
+  checked against the tables of the NIST Digital Library of Mathematical
+  Functions, and doubling the number of nodes or panels changes nothing
+  beyond rounding.
 - The G1, Ingalls and small-sphere drag functions are integrated (by
   quadrature in the tests) into the Siacci space, time, inclination and
   altitude functions and compared with McCoy's G1 tables, the published

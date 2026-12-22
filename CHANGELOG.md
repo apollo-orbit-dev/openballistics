@@ -9,7 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Mass properties from geometry: `estimation::Profile` (with
+  `ProfileBuilder`, `ProfileSegment` and `Curvature`) describes the outline
+  of a solid of revolution from straight segments and circular arcs;
+  `estimation::Body` combines an outer profile with inserts of other
+  densities and cavities, including inserts that span several parts such
+  as a polymer tip; `Body::mass_properties` returns an
+  `estimation::MassProperties` with the mass, volume, centre of gravity
+  and axial and transverse moments of inertia. Straight segments are
+  integrated in closed form and arcs by 10-point Gauss–Legendre quadrature
+  on panels of at most π/8 of arc.
+- `estimation::Profile::from_geometry`: the profile of the body a
+  `ProjectileGeometry` describes, with the nose arc found from the
+  headshape parameter.
+- `estimation::MassProperties::scaled_to_mass`: the properties rescaled to
+  a weighed mass.
 - `units::Volume`, with cubic metres, cubic centimetres and cubic inches.
+- `Error::RegionNotNested`: an insert or cavity is not inside the body.
 
 ## [0.7.0] - 2026-11-29
 

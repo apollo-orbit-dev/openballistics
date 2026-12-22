@@ -165,3 +165,104 @@ fn projectile_geometry_round_trips_and_is_validated() {
         );
     }
 }
+
+#[test]
+fn profiles_and_bodies_round_trip_and_are_validated() {
+    use openballistics::estimation::{Body, Curvature, MassProperties, Profile};
+    use openballistics::units::{Density, Length};
+
+    let m = Length::from_meters;
+    let jacket = Profile::builder(m(0.0), m(0.0))
+        .tangent_ogive_to(m(0.02), m(0.004))
+        .line_to(m(0.03), m(0.004))
+        .build()
+        .unwrap();
+    let core = Profile::builder(m(0.005), m(0.0))
+        .arc_to(m(0.02), m(0.003), m(0.06), Curvature::Convex)
+        .line_to(m(0.03), m(0.003))
+        .build()
+        .unwrap();
+    let cavity = Profile::builder(m(0.028), m(0.001))
+        .line_to(m(0.03), m(0.002))
+        .build()
+        .unwrap();
+    let body = Body::new(
+        jacket.clone(),
+        Density::from_kilograms_per_cubic_meter(8900.0),
+    )
+    .unwrap()
+    .with_insert(core, Density::from_kilograms_per_cubic_meter(11_340.0))
+    .unwrap()
+    .with_cavity(cavity)
+    .unwrap();
+
+    // JSON numbers are compared to 1e-15 relative: the reader used here
+    // does not promise the last bit of a float.
+    let close = |a: f64, b: f64| ((a - b) / b).abs() < 1e-15;
+    let same = |a: &MassProperties, b: &MassProperties| {
+        close(a.mass().kilograms(), b.mass().kilograms())
+            && close(a.volume().cubic_meters(), b.volume().cubic_meters())
+            && close(
+                a.center_of_gravity().meters(),
+                b.center_of_gravity().meters(),
+            )
+            && close(
+                a.center_of_gravity_from_base().meters(),
+                b.center_of_gravity_from_base().meters(),
+            )
+            && close(
+                a.axial_moment_of_inertia().kilogram_square_meters(),
+                b.axial_moment_of_inertia().kilogram_square_meters(),
+            )
+            && close(
+                a.transverse_moment_of_inertia().kilogram_square_meters(),
+                b.transverse_moment_of_inertia().kilogram_square_meters(),
+            )
+    };
+    let profile: Profile = serde_json::from_str(&serde_json::to_string(&jacket).unwrap()).unwrap();
+    assert_eq!(profile.segments().len(), jacket.segments().len());
+    assert!(close(profile.end_x().meters(), jacket.end_x().meters()));
+    assert!(close(
+        profile.max_radius().meters(),
+        jacket.max_radius().meters()
+    ));
+    let round_trip: Body = serde_json::from_str(&serde_json::to_string(&body).unwrap()).unwrap();
+    assert!(same(&round_trip.mass_properties(), &body.mass_properties()));
+    let properties: MassProperties =
+        serde_json::from_str(&serde_json::to_string(&body.mass_properties()).unwrap()).unwrap();
+    assert!(same(&properties, &body.mass_properties()));
+
+    // A profile whose x decreases, one with a negative radius, and an arc
+    // shorter than its chord are refused.
+    for json in [
+        r#"{"start_x":0.0,"start_radius":0.0,"segments":[{"Line":{"x":-1.0,"radius":0.5}}]}"#,
+        r#"{"start_x":0.0,"start_radius":0.0,"segments":[{"Line":{"x":1.0,"radius":-0.5}}]}"#,
+        r#"{"start_x":0.0,"start_radius":0.0,"segments":[{"Arc":{"x":1.0,"radius":0.0,"arc_radius":0.4,"curvature":"Convex"}}]}"#,
+        r#"{"start_x":0.0,"start_radius":0.0,"segments":[]}"#,
+    ] {
+        assert!(serde_json::from_str::<Profile>(json).is_err(), "{json}");
+    }
+    let cylinder = |a: f64, b: f64, r: f64| {
+        format!(
+            r#"{{"start_x":{a:?},"start_radius":{r:?},"segments":[{{"Line":{{"x":{b:?},"radius":{r:?}}}}}]}}"#
+        )
+    };
+    let body_json = |density: f64, region: &str| {
+        format!(
+            r#"{{"outer":{},"density":{density:?},"regions":[{region}]}}"#,
+            cylinder(0.0, 4.0, 1.0)
+        )
+    };
+    let insert = |a: f64, b: f64, r: f64, density: &str| {
+        format!(r#"{{"profile":{},"density":{density}}}"#, cylinder(a, b, r))
+    };
+    // Valid: an insert and a cavity (density null).
+    assert!(serde_json::from_str::<Body>(&body_json(1.0, &insert(1.0, 2.0, 0.5, "2.0"))).is_ok());
+    assert!(serde_json::from_str::<Body>(&body_json(1.0, &insert(1.0, 2.0, 0.5, "null"))).is_ok());
+    // Invalid: a non-positive density, an insert outside the body, an
+    // insert of zero density.
+    assert!(serde_json::from_str::<Body>(&body_json(-1.0, "")).is_err());
+    assert!(serde_json::from_str::<Body>(&body_json(1.0, &insert(1.0, 5.0, 0.5, "2.0"))).is_err());
+    assert!(serde_json::from_str::<Body>(&body_json(1.0, &insert(1.0, 2.0, 1.5, "2.0"))).is_err());
+    assert!(serde_json::from_str::<Body>(&body_json(1.0, &insert(1.0, 2.0, 0.5, "0.0"))).is_err());
+}

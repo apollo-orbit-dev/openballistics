@@ -2,9 +2,22 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Estimation of the zero-yaw drag coefficient from projectile geometry.
+//! Estimation of projectile properties from geometry: the zero-yaw drag
+//! coefficient, and the mass, centre of gravity and moments of inertia.
 //!
-//! This is a port of R. L. McCoy's MC DRAG method: R. L. McCoy, *"MC DRAG" –
+//! # Mass properties
+//!
+//! [`Body`] computes the mass, centre of gravity and axial and transverse
+//! moments of inertia of an axisymmetric body made of uniform-density
+//! regions (jacket, core, tip, cavities), each bounded by a [`Profile`] of
+//! straight and circular-arc segments. The integrals are evaluated to the
+//! rounding of `f64`; the result is as good as the shape and densities
+//! given. [`Profile::from_geometry`] builds the outer profile from a
+//! [`ProjectileGeometry`].
+//!
+//! # Drag
+//!
+//! The drag estimator is a port of R. L. McCoy's MC DRAG method: R. L. McCoy, *"MC DRAG" –
 //! A Computer Program for Estimating the Drag Coefficients of Projectiles*,
 //! US Army Ballistic Research Laboratory Technical Report ARBRL-TR-02293,
 //! February 1981 (approved for public release). The report's FORTRAN listing
@@ -88,8 +101,13 @@
 //! Results are approximate simulations. Verify them independently before
 //! any real-world use.
 
+mod mass_properties;
+
 use alloc::vec::Vec;
 
+pub use self::mass_properties::{
+    Body, Curvature, MassProperties, Profile, ProfileBuilder, ProfileSegment,
+};
 use crate::drag::{DragTable, Interpolation};
 use crate::error::Error;
 use crate::units::Length;

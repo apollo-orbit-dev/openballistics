@@ -258,6 +258,16 @@ pub enum Error {
         /// Time of flight at which it happened, in seconds.
         time_s: f64,
     },
+    /// A region (an insert or a cavity) added to a
+    /// [`crate::estimation::Body`] is not inside the body: it extends
+    /// beyond the outer profile, or its surface crosses that of an earlier
+    /// insert or cavity that it enters.
+    RegionNotNested {
+        /// What is wrong.
+        reason: &'static str,
+        /// Axial coordinate where it was found, in metres.
+        axial_position_m: f64,
+    },
 }
 
 impl fmt::Display for Error {
@@ -397,6 +407,13 @@ impl fmt::Display for Error {
             } => write!(
                 f,
                 "at t = {time_s} s the projectile is held on the wind discontinuity at horizontal range {horizontal_range_m} m: it has no horizontal speed there (or one that the wind beyond stops within about 1e-13 m), and the wind on each side moves it back toward the other, so it would slide along the discontinuity; such motion is not supported; make the wind change continuously there"
+            ),
+            Self::RegionNotNested {
+                reason,
+                axial_position_m,
+            } => write!(
+                f,
+                "the region is not nested inside the body at x = {axial_position_m} m: {reason}"
             ),
         }
     }

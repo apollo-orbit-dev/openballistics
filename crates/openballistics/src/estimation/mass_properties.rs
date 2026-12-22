@@ -1,0 +1,1964 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Mass, centre of gravity and moments of inertia of a body of revolution,
+//! computed from its shape and the densities of its parts.
+//!
+//! # Model
+//!
+//! The body is axisymmetric about the x axis, with x increasing from the
+//! nose to the base. A region is the solid swept by a meridian profile
+//! r = f(x) on x_a ≤ x ≤ x_b, {(x, r, φ): 0 ≤ r ≤ f(x)}, with a uniform
+//! density ρ. With the mass element dm = ρ r dr dφ dx, integrating over r
+//! and φ gives the rigid-body integrals (first principles; ∫₀^f r dr = f²/2,
+//! ∫₀^f r³ dr = f⁴/4, ∫₀^2π sin²φ dφ = π):
+//!
+//! - volume V = π ∫ f² dx and mass m = ρ V;
+//! - first moment about x = x₀, M₁ = ρ π ∫ (x − x₀) f² dx, and centre of
+//!   gravity x_cg = x₀ + M₁/m;
+//! - axial moment of inertia I_x = ∫ r² dm = ρ (π/2) ∫ f⁴ dx;
+//! - transverse moment of inertia about an axis through the point x = c of
+//!   the axis and perpendicular to it,
+//!   I_y(c) = ∫ (r² sin²φ + (x − c)²) dm = ρ π ∫ [f⁴/4 + (x − c)² f²] dx.
+//!
+//! A [`Body`] is an outer region with inserts of other materials and
+//! cavities inside it. Every quantity is linear in the density, so the body
+//! is the sum of its regions, each weighted by the difference between its
+//! density and that of the material it displaces.
+//!
+//! # Numerical method
+//!
+//! Profiles are made of straight segments and circular arcs and are never
+//! sampled. Straight segments are integrated by exact polynomial formulas.
+//! Circular arcs are integrated in the arc angle by composite 10-point
+//! Gauss–Legendre quadrature on panels of at most π/8, where the integrands
+//! are trigonometric polynomials of degree at most 5, so the truncation
+//! error is far below the rounding error (the bound is derived at
+//! `MAX_PANEL` in the source). The transverse moment is integrated directly
+//! about the centre of gravity, found in a first pass, so that no
+//! parallel-axis term is subtracted. The floating-point error of the
+//! results is a few units in the last place of `f64` for a solid body; for
+//! a body with cavities or thin shells it grows as the ratio of the
+//! envelope to the material that is left, which is also how sensitive the
+//! exact result is to the given radii.
+//!
+//! # Limits
+//!
+//! The results are exact for the shape and densities given and no better
+//! than them: a homogeneous body is only an approximation of a jacketed
+//! bullet, and a drawing rarely shows the jacket thickness or the core's
+//! exact shape. Bodies that are not axisymmetric are not represented.
+//!
+//! Results are approximate simulations. Verify them independently before
+//! any real-world use.
+
+use alloc::vec::Vec;
+use core::f64::consts::{FRAC_PI_2, FRAC_PI_8, PI};
+
+use libm::{atan, atan2, ceil, cos, fabs, hypot, sin, sqrt};
+
+use super::ProjectileGeometry;
+use crate::error::Error;
+use crate::units::{Density, Length, Mass, MomentOfInertia, Volume};
+
+/// Number of Gauss–Legendre points per panel of an arc.
+const QUADRATURE_POINTS: usize = 10;
+
+/// Largest panel width Δθ of the composite quadrature over an arc, radians.
+///
+/// Truncation bound. On a panel of width h the n-point Gauss–Legendre rule
+/// has the error E = γ_n g^(2n)(ξ)/(2n)! with, on [−1, 1],
+/// γ_n = 2^(2n+1) (n!)⁴ / ((2n+1) ((2n)!)²) (NIST Digital Library of
+/// Mathematical Functions, Eqs. 3.5.19 and 3.5.21). Mapping [−1, 1] onto the
+/// panel multiplies the 2n-th derivative by (h/2)^(2n) and the integral by
+/// h/2, so
+///
+/// |E| ≤ h^(2n+1) (n!)⁴ / ((2n+1) ((2n)!)³) · max |g^(2n)|.
+///
+/// Every integrand here is a trigonometric polynomial g(θ) = Σ c_k e^(ikθ)
+/// with |k| ≤ 5 (the radius and the axial coordinate are of degree 1 in θ,
+/// the highest products are f⁴ cos θ and (x − c)² f² cos θ), so
+/// max |g^(20)| ≤ 5²⁰ Σ|c_k|. With n = 10 and h = π/8:
+/// (π/8)²¹ · (10!)⁴ / (21 · (20!)³) · 5²⁰ = 1.6e-25, so the error of one
+/// panel is at most 1.6e-25 Σ|c_k|. Σ|c_k| exceeds the integral by the
+/// cancellation ratio of the circle's own coefficients, of order
+/// 8 (R/r)⁵ for an arc of radius R on a body of radius r; an arc that fills
+/// a whole panel has a chord of at least 0.39 R, so R/r stays below about
+/// 26 for a nose ten radii long and the relative truncation error is below
+/// 2e-17. Arcs of larger radius span less than one panel and the bound
+/// falls as the 21st power of the span. The unit tests confirm it: a
+/// 20-point rule and halved panels change the results by a few units in
+/// the last place.
+const MAX_PANEL: f64 = FRAC_PI_8;
+
+/// Tolerance, as a fraction of the outer profile's largest radius, by which
+/// a region may protrude from the region that must contain it. Surfaces
+/// meant to coincide (a tip whose surface is the jacket's own ogive, a core
+/// seated on the base) are given by the caller as separately rounded
+/// numbers; 1e-12 of the radius is far below any physical dimension and far
+/// above the rounding of those numbers.
+const NESTING_TOLERANCE: f64 = 1e-12;
+
+/// Slack, in units of the rounding of `f64`, allowed where a condition
+/// holds with equality in exact arithmetic (a semicircular arc whose chord
+/// is exactly its diameter, a quarter circle that starts exactly
+/// perpendicular to the axis).
+const ROUNDING_SLACK: f64 = 8.0 * f64::EPSILON;
+
+/// Smallest fraction that the body's mass (and each moment of inertia) may
+/// be of the sum of the magnitudes of the terms added and subtracted to
+/// form it. The material left after the cavities are subtracted is a
+/// difference of integrals, each carrying a relative rounding error of
+/// about 1e-16; below this fraction fewer than four significant digits
+/// would be left, and a body that is all cavity would pass as one with a
+/// positive mass of rounding noise.
+const MIN_MATERIAL_FRACTION: f64 = 1e-12;
+
+fn invalid(parameter: &'static str, value: f64, expected: &'static str) -> Error {
+    Error::InvalidParameter {
+        parameter,
+        value,
+        expected,
+    }
+}
+
+/// The side to which a circular-arc segment of a [`Profile`] bulges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Curvature {
+    /// The arc bulges away from the axis, like an ogive: its centre is on
+    /// the axis side of its chord.
+    Convex,
+    /// The arc bulges toward the axis, like a flare or a fillet: its centre
+    /// is on the side of its chord away from the axis.
+    Concave,
+}
+
+/// One segment of a [`Profile`]. It starts where the previous segment ended
+/// (or at the profile's start point) and ends at the point it names.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum ProfileSegment {
+    /// A straight line to the point (`x`, `radius`): a cylinder or a cone
+    /// frustum, or, with `x` unchanged, a step (a flat annular face).
+    Line {
+        /// Axial coordinate of the end point.
+        x: Length,
+        /// Radius of the profile at the end point.
+        radius: Length,
+    },
+    /// A circular arc of radius `arc_radius` to the point (`x`, `radius`).
+    Arc {
+        /// Axial coordinate of the end point.
+        x: Length,
+        /// Radius of the profile at the end point.
+        radius: Length,
+        /// Radius of the arc itself.
+        arc_radius: Length,
+        /// The side to which the arc bulges.
+        curvature: Curvature,
+    },
+}
+
+/// A circle carrying an arc of a profile, with the point of it where the
+/// arc as given starts. The arc is parameterised by the angle θ measured at
+/// the centre from the direction perpendicular to the axis:
+///
+/// x = x_c + R sin θ,  f = y_c + s R cos θ,  dx = R cos θ dθ,
+///
+/// with s = +1 for a convex arc and −1 for a concave one, and θ within
+/// [−π/2, π/2] so that f is single-valued in x. With u = θ − θ₀ the
+/// position is evaluated from the anchor point (x₀, r₀) by the product
+/// forms
+///
+/// x − x₀ = R (sin θ − sin θ₀) = 2R cos(θ₀ + u/2) sin(u/2),
+/// f − r₀ = s R (cos θ − cos θ₀) = −2 s R sin(θ₀ + u/2) sin(u/2),
+///
+/// (sum-to-product identities), never from the centre: for a slender ogive
+/// y_c ≈ −R, and y_c + R cos θ would lose log₁₀(R/r) digits.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Circle {
+    x0: f64,
+    r0: f64,
+    theta0: f64,
+    radius: f64,
+    sign: f64,
+}
+
+impl Circle {
+    /// (x − x₀, f) at the angle θ₀ + u.
+    fn point(&self, u: f64) -> (f64, f64) {
+        let half = 0.5 * u;
+        let chord = 2.0 * self.radius * sin(half);
+        let mid = self.theta0 + half;
+        (chord * cos(mid), self.r0 - self.sign * chord * sin(mid))
+    }
+
+    /// The parameter u at the axial coordinate x, from
+    /// sin θ = sin θ₀ + (x − x₀)/R.
+    fn parameter_at(&self, x: f64) -> f64 {
+        let sine = (sin(self.theta0) + (x - self.x0) / self.radius).clamp(-1.0, 1.0);
+        libm::asin(sine) - self.theta0
+    }
+
+    /// Axial coordinate of the centre, x_c = x₀ − R sin θ₀.
+    fn center_x(&self) -> f64 {
+        self.x0 - self.radius * sin(self.theta0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Curve {
+    Line,
+    /// An arc of the circle between the parameters `u0` and `u1`.
+    Arc {
+        circle: Circle,
+        u0: f64,
+        u1: f64,
+    },
+}
+
+/// A part of a profile with positive length on which the radius is one
+/// smooth function: a line or an arc from (`xa`, `ra`) to (`xb`, `rb`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Piece {
+    xa: f64,
+    ra: f64,
+    xb: f64,
+    rb: f64,
+    curve: Curve,
+}
+
+/// The integrals of one piece about the axial reference point c:
+/// ∫ f² dx, ∫ (x − c) f² dx, ∫ f⁴ dx and ∫ (x − c)² f² dx.
+#[derive(Debug, Clone, Copy, Default)]
+struct Integrals {
+    f2: f64,
+    xf2: f64,
+    f4: f64,
+    x2f2: f64,
+}
+
+impl Piece {
+    /// The radius at x, for xa ≤ x ≤ xb. The end points are returned
+    /// exactly as given.
+    ///
+    /// Near a point where an arc is perpendicular to the axis the radius
+    /// varies as the square root of the distance to that point, so there a
+    /// rounding error ε R of x changes the result by up to R √(2ε); this is
+    /// the conditioning of the question, not of the formula.
+    #[allow(clippy::float_cmp)]
+    fn radius_at(&self, x: f64) -> f64 {
+        if x == self.xa {
+            return self.ra;
+        }
+        if x == self.xb {
+            return self.rb;
+        }
+        match self.curve {
+            Curve::Line => {
+                let t = (x - self.xa) / (self.xb - self.xa);
+                self.ra * (1.0 - t) + self.rb * t
+            }
+            Curve::Arc { circle, u0, u1 } => circle.point(circle.parameter_at(x).clamp(u0, u1)).1,
+        }
+    }
+
+    /// The part of the piece on p ≤ x ≤ q (xa ≤ p < q ≤ xb): the same line
+    /// or the same circle, between new end points.
+    #[allow(clippy::float_cmp)]
+    fn clipped(&self, p: f64, q: f64) -> Self {
+        if p == self.xa && q == self.xb {
+            return *self;
+        }
+        let curve = match self.curve {
+            Curve::Line => Curve::Line,
+            Curve::Arc { circle, u0, u1 } => {
+                let start = if p == self.xa {
+                    u0
+                } else {
+                    circle.parameter_at(p).clamp(u0, u1)
+                };
+                let end = if q == self.xb {
+                    u1
+                } else {
+                    circle.parameter_at(q).clamp(start, u1)
+                };
+                Curve::Arc {
+                    circle,
+                    u0: start,
+                    u1: end,
+                }
+            }
+        };
+        Self {
+            xa: p,
+            ra: self.radius_at(p),
+            xb: q,
+            rb: self.radius_at(q),
+            curve,
+        }
+    }
+
+    /// The largest radius on the piece.
+    fn max_radius(&self) -> f64 {
+        let ends = self.ra.max(self.rb);
+        match self.curve {
+            // A convex arc is highest where it is parallel to the axis
+            // (θ = 0), if that point is on it.
+            Curve::Arc { circle, u0, u1 }
+                if circle.sign > 0.0 && circle.theta0 + u0 < 0.0 && circle.theta0 + u1 > 0.0 =>
+            {
+                ends.max(circle.point(-circle.theta0).1)
+            }
+            _ => ends,
+        }
+    }
+
+    /// The smallest radius on the piece.
+    fn min_radius(&self) -> f64 {
+        let ends = self.ra.min(self.rb);
+        match self.curve {
+            // A concave arc is lowest where it is parallel to the axis.
+            Curve::Arc { circle, u0, u1 }
+                if circle.sign < 0.0 && circle.theta0 + u0 < 0.0 && circle.theta0 + u1 > 0.0 =>
+            {
+                ends.min(circle.point(-circle.theta0).1)
+            }
+            _ => ends,
+        }
+    }
+
+    /// The integrals of the piece about x = c.
+    fn integrals(&self, c: f64, rule: &GaussLegendre, max_panel: f64) -> Integrals {
+        match self.curve {
+            Curve::Line => self.line_integrals(c),
+            Curve::Arc { circle, u0, u1 } => arc_integrals(&circle, u0, u1, c, rule, max_panel),
+        }
+    }
+
+    /// Exact integrals of a straight segment (a cone frustum).
+    ///
+    /// With h = xb − xa, t = (x − xa)/h, p = ra, q = rb and d = xa − c:
+    /// f = p (1 − t) + q t and x − c = d + h t, so every integrand is a
+    /// polynomial in t of degree at most 4. Using
+    /// ∫₀¹ t^m (1 − t)^n dt = m! n!/(m + n + 1)!:
+    ///
+    /// - ∫₀¹ f² dt = (p² + pq + q²)/3
+    /// - ∫₀¹ t f² dt = p²/12 + 2pq/12 + q²/4 = (p² + 2pq + 3q²)/12
+    /// - ∫₀¹ t² f² dt = p²/30 + 2pq/20 + q²/5 = (p² + 3pq + 6q²)/30
+    /// - ∫₀¹ f⁴ dt = (p⁴ + p³q + p²q² + pq³ + q⁴)/5
+    ///   (the geometric sum (q⁵ − p⁵)/(5 (q − p))),
+    ///
+    /// and ∫ (x − c) f² dx = h [d ∫f² + h ∫t f²],
+    /// ∫ (x − c)² f² dx = h [d² ∫f² + 2 d h ∫t f² + h² ∫t² f²]. The offset
+    /// enters only through d, the distance from the reference point to the
+    /// segment's start, so no large coordinates are subtracted.
+    fn line_integrals(&self, c: f64) -> Integrals {
+        let h = self.xb - self.xa;
+        let d = self.xa - c;
+        let (p, q) = (self.ra, self.rb);
+        let (p2, pq, q2) = (p * p, p * q, q * q);
+        let i0 = (p2 + pq + q2) / 3.0;
+        let i1 = (p2 + 2.0 * pq + 3.0 * q2) / 12.0;
+        let i2 = (p2 + 3.0 * pq + 6.0 * q2) / 30.0;
+        let i4 = (p2 * p2 + p2 * pq + p2 * q2 + pq * q2 + q2 * q2) / 5.0;
+        Integrals {
+            f2: h * i0,
+            xf2: h * (d * i0 + h * i1),
+            f4: h * i4,
+            x2f2: h * (d * d * i0 + 2.0 * d * h * i1 + h * h * i2),
+        }
+    }
+}
+
+/// The integrals of an arc about x = c, by composite Gauss–Legendre
+/// quadrature in the arc angle on panels of width at most `max_panel`.
+///
+/// With dx = R cos θ dθ the integrands f² cos θ, (x − c) f² cos θ,
+/// f⁴ cos θ and (x − c)² f² cos θ are trigonometric polynomials in θ of
+/// degree at most 5, entire even where the profile meets the axis at a
+/// right angle (df/dx infinite). f² cos θ and f⁴ cos θ are non-negative,
+/// so those sums have no cancellation. The truncation error is bounded at
+/// [`MAX_PANEL`].
+fn arc_integrals(
+    circle: &Circle,
+    u0: f64,
+    u1: f64,
+    c: f64,
+    rule: &GaussLegendre,
+    max_panel: f64,
+) -> Integrals {
+    let span = u1 - u0;
+    if span.is_nan() || span <= 0.0 {
+        return Integrals::default();
+    }
+    let panels = ceil(span / max_panel).max(1.0);
+    let width = span / panels;
+    let offset = circle.x0 - c;
+    let mut sum = Integrals::default();
+    let mut panel = 0.0;
+    while panel < panels {
+        for &(node, weight) in &rule.points {
+            // The node's angle within the panel, from [−1, 1].
+            let u = u0 + width * (panel + 0.5 * (1.0 + node));
+            let (dx, f) = circle.point(u);
+            let x = offset + dx;
+            // dx/dθ = R cos θ, times the panel's Jacobian width/2.
+            let w = weight * 0.5 * width * circle.radius * cos(circle.theta0 + u);
+            let f2 = f * f;
+            sum.f2 += w * f2;
+            sum.xf2 += w * x * f2;
+            sum.f4 += w * f2 * f2;
+            sum.x2f2 += w * x * x * f2;
+        }
+        panel += 1.0;
+    }
+    sum
+}
+
+/// The nodes (on [−1, 1], increasing) and weights of an n-point
+/// Gauss–Legendre rule.
+#[derive(Debug, Clone, PartialEq)]
+struct GaussLegendre {
+    points: Vec<(f64, f64)>,
+}
+
+/// The orthonormal Legendre polynomial q_n at x and its derivative, with
+/// S = Σ_{j<n} q_j(x)² and dS/dx = 2 Σ_{j<n} q_j q′_j.
+struct LegendreValues {
+    value: f64,
+    derivative: f64,
+    sum_of_squares: f64,
+    sum_derivative: f64,
+}
+
+/// Evaluates the orthonormal Legendre polynomials up to degree n at x.
+///
+/// NIST Digital Library of Mathematical Functions (DLMF), Eq. 3.5.30_5:
+/// x q_j = √β_{j+1} q_{j+1} + α_j q_j + √β_j q_{j−1}, with q_{−1} = 0 and
+/// q_0 = 1/√h_0; for the Legendre polynomials α_j = 0,
+/// β_j = j²/(4j² − 1) and h_0 = 2 (DLMF Table 3.5.17_5). The derivative
+/// follows by differentiating the recurrence:
+/// √β_{j+1} q′_{j+1} = q_j + x q′_j − √β_j q′_{j−1}.
+fn orthonormal_legendre(n: usize, x: f64) -> LegendreValues {
+    let mut previous = 0.0;
+    let mut current = core::f64::consts::FRAC_1_SQRT_2;
+    let mut previous_derivative = 0.0;
+    let mut derivative = 0.0;
+    let mut sum_of_squares = 0.0;
+    let mut sum_derivative = 0.0;
+    let mut beta = 0.0;
+    let mut j = 0.0;
+    for _ in 0..n {
+        sum_of_squares += current * current;
+        sum_derivative += 2.0 * current * derivative;
+        j += 1.0;
+        let next_beta = sqrt(j * j / (4.0 * j * j - 1.0));
+        let next = (x * current - beta * previous) / next_beta;
+        let next_derivative = (current + x * derivative - beta * previous_derivative) / next_beta;
+        previous = current;
+        current = next;
+        previous_derivative = derivative;
+        derivative = next_derivative;
+        beta = next_beta;
+    }
+    LegendreValues {
+        value: current,
+        derivative,
+        sum_of_squares,
+        sum_derivative,
+    }
+}
+
+/// The n-point Gauss–Legendre rule on [−1, 1].
+///
+/// Nodes: the zeros of the Legendre polynomial of degree n (DLMF §3.5(v)),
+/// found by Newton's method on the orthonormal polynomial of
+/// [`orthonormal_legendre`], safeguarded by bisection inside the bracket of
+/// DLMF Eq. 18.16.2 with α = β = 0: the m-th zero in θ = arccos x lies in
+/// [(m − ½)π/(n + ½), mπ/(n + ½)]. These brackets do not overlap, so each
+/// holds exactly one zero. The zeros are symmetric about 0 (DLMF
+/// Eq. 18.2.21), so only the positive ones are computed.
+///
+/// Weights: DLMF Eq. 3.5.32, w_k = β_0 v_{k,1}², with β_0 = ∫ w dx = 2 and
+/// v_k the normalized eigenvector of the Jacobi matrix (Eq. 3.5.31) for the
+/// eigenvalue x_k. By the recurrence 3.5.30_5 with q_n(x_k) = 0 that
+/// eigenvector is proportional to (q_0(x_k), …, q_{n−1}(x_k)), and
+/// q_0² = 1/h_0 = 1/β_0, so w_k = 1/S(x_k) with S = Σ_{j<n} q_j²: a sum of
+/// positive terms, with no cancellation.
+///
+/// The iteration stops when a Newton step no longer changes the node. The
+/// stored node x̃ is then the zero rounded to `f64`, but near ±1 the weight
+/// varies quickly with x, and S(x̃) would carry that rounding magnified.
+/// The zero itself is x̃ + δ with δ = −q_n(x̃)/q′_n(x̃) (one more Newton
+/// step, not representable in x̃), so the weight is evaluated there to
+/// first order: w_k = 1/(S(x̃) + S′(x̃) δ). The unit tests compare the
+/// nodes and weights with DLMF Tables 3.5.2 and 3.5.3.
+fn gauss_legendre(n: usize) -> GaussLegendre {
+    #[allow(clippy::cast_precision_loss)]
+    let count = n as f64;
+    let weight_at = |x: f64| {
+        let q = orthonormal_legendre(n, x);
+        let correction = if q.derivative == 0.0 {
+            0.0
+        } else {
+            -q.value / q.derivative
+        };
+        1.0 / (q.sum_of_squares + q.sum_derivative * correction)
+    };
+    let mut positive: Vec<(f64, f64)> = Vec::with_capacity(n / 2 + 1);
+    let mut m = 0.0;
+    for _ in 0..n / 2 {
+        m += 1.0;
+        // x = cos θ decreases in θ: the bracket in x is [cos θ_high, cos θ_low].
+        let mut low = cos(m * PI / (count + 0.5));
+        let mut high = cos((m - 0.5) * PI / (count + 0.5));
+        let low_is_positive = orthonormal_legendre(n, low).value > 0.0;
+        let mut x = 0.5 * (low + high);
+        for _ in 0..100 {
+            let q = orthonormal_legendre(n, x);
+            if q.value == 0.0 {
+                break;
+            }
+            if (q.value > 0.0) == low_is_positive {
+                low = x;
+            } else {
+                high = x;
+            }
+            let newton = x - q.value / q.derivative;
+            let next = if newton > low && newton < high {
+                newton
+            } else {
+                0.5 * (low + high)
+            };
+            let step = fabs(next - x);
+            x = next;
+            if step <= f64::EPSILON * fabs(x) {
+                break;
+            }
+        }
+        positive.push((x, weight_at(x)));
+    }
+    // `positive` is in decreasing order of x (increasing θ).
+    let mut points: Vec<(f64, f64)> = positive.iter().map(|&(x, w)| (-x, w)).collect();
+    if n % 2 == 1 {
+        points.push((0.0, weight_at(0.0)));
+    }
+    points.extend(positive.iter().rev().copied());
+    GaussLegendre { points }
+}
+
+/// The meridian profile r = f(x) of a solid of revolution about the x axis.
+///
+/// A profile is a start point (x₀, r₀) and one or more segments, each
+/// running from the end of the previous one to a new point (x, r): straight
+/// lines and circular arcs. x increases from the nose to the base and never
+/// decreases; a line to the same x with a different radius is a step (a
+/// flat annular face, with no volume). Flat end faces are implied at both
+/// ends, so a profile that starts at radius 0 has a pointed or rounded
+/// nose, and one that starts at a positive radius has a flat tip (a
+/// meplat).
+///
+/// The origin of x is the caller's choice; the centre of gravity is
+/// reported in the same coordinate.
+///
+/// # Example
+///
+/// A 3-calibre tangent ogive on a 2-calibre cylinder, 7.82 mm in diameter:
+///
+/// ```
+/// use openballistics::estimation::Profile;
+/// use openballistics::units::Length;
+///
+/// let d = Length::from_millimeters(7.82);
+/// let profile = Profile::builder(Length::from_meters(0.0), Length::from_meters(0.0))
+///     .tangent_ogive_to(3.0 * d, 0.5 * d)
+///     .line_to(5.0 * d, 0.5 * d)
+///     .build()?;
+/// assert_eq!(profile.end_x(), 5.0 * d);
+/// assert_eq!(profile.max_radius(), 0.5 * d);
+/// # Ok::<(), openballistics::Error>(())
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "ProfileData", into = "ProfileData")
+)]
+pub struct Profile {
+    start_x: f64,
+    start_radius: f64,
+    end_x: f64,
+    end_radius: f64,
+    max_radius: f64,
+    segments: Vec<ProfileSegment>,
+    pieces: Vec<Piece>,
+}
+
+/// Builds a [`Profile`] segment by segment. Created by
+/// [`Profile::builder`].
+///
+/// The segments are checked by [`ProfileBuilder::build`], which reports the
+/// first invalid one.
+#[derive(Debug, Clone)]
+pub struct ProfileBuilder {
+    start_x: Length,
+    start_radius: Length,
+    last: (f64, f64),
+    segments: Vec<ProfileSegment>,
+    error: Option<Error>,
+}
+
+impl ProfileBuilder {
+    /// Adds a straight segment to the point (`x`, `radius`): a cylinder
+    /// (same radius), a cone frustum, or, with `x` equal to the previous
+    /// point's, a step in radius.
+    #[must_use]
+    pub fn line_to(mut self, x: Length, radius: Length) -> Self {
+        self.segments.push(ProfileSegment::Line { x, radius });
+        self.last = (x.meters(), radius.meters());
+        self
+    }
+
+    /// Adds a circular arc of radius `arc_radius` to the point (`x`,
+    /// `radius`), bulging to the side given by `curvature`.
+    ///
+    /// The arc is the shorter of the two arcs of that radius through the
+    /// two points on the chosen side. `x` must exceed the previous point's,
+    /// the chord between the two points must not exceed twice the arc
+    /// radius, and the arc must be single-valued in x (it may be
+    /// perpendicular to the axis at an end, as a hemispherical nose is at
+    /// its tip, but may not turn back).
+    #[must_use]
+    pub fn arc_to(
+        mut self,
+        x: Length,
+        radius: Length,
+        arc_radius: Length,
+        curvature: Curvature,
+    ) -> Self {
+        self.segments.push(ProfileSegment::Arc {
+            x,
+            radius,
+            arc_radius,
+            curvature,
+        });
+        self.last = (x.meters(), radius.meters());
+        self
+    }
+
+    /// Adds the convex arc to the point (`x`, `radius`) whose tangent there
+    /// is parallel to the axis: a tangent ogive ending at its junction with
+    /// a cylinder.
+    ///
+    /// `radius` must exceed the previous point's radius, and the rise
+    /// δ = radius − previous radius must not exceed the length
+    /// L = x − previous x (with δ = L the arc is a quarter circle, as for a
+    /// hemispherical nose).
+    ///
+    /// The arc radius is R = (L² + δ²)/(2δ): the centre lies on the
+    /// perpendicular to the axis through the end point, at (x, radius − R),
+    /// and its distance to the start point is R, so L² + (δ − R)² = R².
+    /// The segment is stored as an [`ProfileSegment::Arc`] of that radius.
+    #[must_use]
+    pub fn tangent_ogive_to(mut self, x: Length, radius: Length) -> Self {
+        let length = x.meters() - self.last.0;
+        let rise = radius.meters() - self.last.1;
+        let chord = hypot(length, rise);
+        let arc_radius = chord * (chord / (2.0 * rise));
+        if !(rise > 0.0 && arc_radius.is_finite()) && self.error.is_none() {
+            self.error = Some(invalid(
+                "tangent ogive end radius",
+                radius.meters(),
+                "an end radius (m) greater than the radius of the previous point, at a greater x",
+            ));
+        }
+        self.arc_to(
+            x,
+            radius,
+            Length::from_meters(arc_radius),
+            Curvature::Convex,
+        )
+    }
+
+    /// Checks the segments and builds the profile.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidParameter`] if a coordinate or radius is not
+    /// finite, a radius is negative (including inside a concave arc), x
+    /// decreases, a segment neither advances x nor changes the radius, an
+    /// arc's radius is not positive or is less than half its chord, an arc
+    /// is not single-valued in x, no segment has length, or the radius is
+    /// zero everywhere.
+    pub fn build(self) -> Result<Profile, Error> {
+        if let Some(error) = self.error {
+            return Err(error);
+        }
+        Profile::from_segments(self.start_x, self.start_radius, self.segments)
+    }
+}
+
+/// The arc from (xa, ra) to (xb, rb) with the given radius and side.
+///
+/// Derivation. On the circle, with θ_m = (θ_a + θ_b)/2 and
+/// Δ = θ_b − θ_a, the sum-to-product identities give
+/// x_b − x_a = 2R cos θ_m sin(Δ/2) and r_b − r_a = −2 s R sin θ_m sin(Δ/2).
+/// So the chord has the length c = 2R sin(Δ/2) and the direction angle
+/// γ = atan2(r_b − r_a, x_b − x_a) = −s θ_m. Hence θ_m = −s γ and
+/// Δ/2 = β = arcsin(c/(2R)), which is the centre lying on the
+/// perpendicular bisector of the chord at the distance
+/// √(R² − (c/2)²) = R cos β from it, on the side fixed by s. Δ ≤ π because
+/// the arc is single-valued in x, so it is the shorter arc. β is computed
+/// as atan2(c/2, √((R − c/2)(R + c/2))), which stays accurate as the chord
+/// approaches the diameter.
+fn arc_piece(
+    xa: f64,
+    ra: f64,
+    xb: f64,
+    rb: f64,
+    radius: f64,
+    curvature: Curvature,
+) -> Result<Piece, Error> {
+    if !(radius.is_finite() && radius > 0.0) {
+        return Err(invalid(
+            "arc radius",
+            radius,
+            "a finite, positive arc radius (m)",
+        ));
+    }
+    let half_chord = 0.5 * hypot(xb - xa, rb - ra);
+    if half_chord > radius * (1.0 + ROUNDING_SLACK) {
+        return Err(invalid(
+            "arc radius",
+            radius,
+            "an arc radius (m) of at least half the distance between the arc's end points",
+        ));
+    }
+    let sign = match curvature {
+        Curvature::Convex => 1.0,
+        Curvature::Concave => -1.0,
+    };
+    let reach = ((radius - half_chord) * (radius + half_chord)).max(0.0);
+    let beta = atan2(half_chord, sqrt(reach));
+    let middle = -sign * atan2(rb - ra, xb - xa);
+    if fabs(middle) + beta > FRAC_PI_2 * (1.0 + ROUNDING_SLACK) {
+        return Err(invalid(
+            "arc radius",
+            radius,
+            "an arc that is single-valued in x: with this radius (m) the arc between its end points would turn back along the axis; use a larger radius or a longer segment",
+        ));
+    }
+    let theta_a = (middle - beta).max(-FRAC_PI_2);
+    let theta_b = (middle + beta).min(FRAC_PI_2);
+    let piece = Piece {
+        xa,
+        ra,
+        xb,
+        rb,
+        curve: Curve::Arc {
+            circle: Circle {
+                x0: xa,
+                r0: ra,
+                theta0: theta_a,
+                radius,
+                sign,
+            },
+            u0: 0.0,
+            u1: theta_b - theta_a,
+        },
+    };
+    // A concave arc dips toward the axis between its ends.
+    if piece.min_radius() < -NESTING_TOLERANCE * ra.max(rb) {
+        return Err(invalid(
+            "profile radius",
+            piece.min_radius(),
+            "a radius (m) of at least 0 everywhere: this concave arc crosses the axis between its end points",
+        ));
+    }
+    Ok(piece)
+}
+
+impl Profile {
+    /// Starts a profile at the point (`x`, `radius`).
+    #[must_use]
+    pub fn builder(x: Length, radius: Length) -> ProfileBuilder {
+        ProfileBuilder {
+            start_x: x,
+            start_radius: radius,
+            last: (x.meters(), radius.meters()),
+            segments: Vec::new(),
+            error: None,
+        }
+    }
+
+    fn from_segments(
+        start_x: Length,
+        start_radius: Length,
+        segments: Vec<ProfileSegment>,
+    ) -> Result<Self, Error> {
+        let check_point = |x: f64, r: f64| -> Result<(), Error> {
+            if !x.is_finite() {
+                return Err(invalid(
+                    "profile coordinate",
+                    x,
+                    "a finite axial coordinate (m)",
+                ));
+            }
+            if !(r.is_finite() && r >= 0.0) {
+                return Err(invalid(
+                    "profile radius",
+                    r,
+                    "a finite radius (m) of at least 0",
+                ));
+            }
+            Ok(())
+        };
+        let (mut xa, mut ra) = (start_x.meters(), start_radius.meters());
+        check_point(xa, ra)?;
+        let mut pieces = Vec::with_capacity(segments.len());
+        let mut max_radius = ra;
+        for segment in &segments {
+            let (xb, rb) = match *segment {
+                ProfileSegment::Line { x, radius } | ProfileSegment::Arc { x, radius, .. } => {
+                    (x.meters(), radius.meters())
+                }
+            };
+            check_point(xb, rb)?;
+            if xb < xa {
+                return Err(invalid(
+                    "profile coordinate",
+                    xb,
+                    "an axial coordinate (m) not less than the previous point's (x increases from nose to base)",
+                ));
+            }
+            match *segment {
+                ProfileSegment::Line { .. } => {
+                    #[allow(clippy::float_cmp)]
+                    if xb == xa && rb == ra {
+                        return Err(invalid(
+                            "profile coordinate",
+                            xb,
+                            "a segment that advances x (m) or, as a step, changes the radius",
+                        ));
+                    }
+                    if xb > xa {
+                        pieces.push(Piece {
+                            xa,
+                            ra,
+                            xb,
+                            rb,
+                            curve: Curve::Line,
+                        });
+                    }
+                }
+                ProfileSegment::Arc {
+                    arc_radius,
+                    curvature,
+                    ..
+                } => {
+                    if xb <= xa {
+                        return Err(invalid(
+                            "profile coordinate",
+                            xb,
+                            "an axial coordinate (m) greater than the previous point's for an arc",
+                        ));
+                    }
+                    pieces.push(arc_piece(xa, ra, xb, rb, arc_radius.meters(), curvature)?);
+                }
+            }
+            if let Some(piece) = pieces.last() {
+                max_radius = max_radius.max(piece.max_radius());
+            }
+            max_radius = max_radius.max(rb);
+            (xa, ra) = (xb, rb);
+        }
+        if pieces.is_empty() {
+            return Err(invalid(
+                "profile length",
+                xa - start_x.meters(),
+                "at least one segment with a positive length (m)",
+            ));
+        }
+        if !(max_radius > 0.0 && pieces.iter().any(|p| p.max_radius() > 0.0)) {
+            return Err(invalid(
+                "profile radius",
+                max_radius,
+                "a radius (m) greater than 0 somewhere along the profile",
+            ));
+        }
+        Ok(Self {
+            start_x: start_x.meters(),
+            start_radius: start_radius.meters(),
+            end_x: xa,
+            end_radius: ra,
+            max_radius,
+            segments,
+            pieces,
+        })
+    }
+
+    /// The profile of the body the drag estimator describes
+    /// ([`ProjectileGeometry`]; R. L. McCoy, *"MC DRAG" – A Computer
+    /// Program for Estimating the Drag Coefficients of Projectiles*, BRL
+    /// Technical Report ARBRL-TR-02293, 1981, input description, p. 25),
+    /// with x = 0 at the nose tip.
+    ///
+    /// The nose runs from (0, d_M/2) to (L_N, 1/2) calibres, followed by a
+    /// cylinder and a conical boattail or flare ending at (L_T, d_B/2). The
+    /// headshape parameter R_T/R fixes the nose:
+    ///
+    /// - 0: a cone (a straight line);
+    /// - above 0: the convex circular arc through the two end points of the
+    ///   nose whose radius R satisfies R_T/R = headshape, where
+    ///   R_T = L̂_N² + ¼ calibres and L̂_N is the length of the nose
+    ///   extended along the same circle to a sharp point on the axis
+    ///   (ARBRL-TR-02293, Eq. 20 and p. 27). Without a meplat L̂_N = L_N and
+    ///   R = (L_N² + ¼)/headshape. With a meplat L̂_N depends on R and the
+    ///   equation is solved numerically to the resolution of `f64`.
+    ///   Headshape 1 is the tangent ogive.
+    ///
+    /// The profile is the single arc that the report's definition implies
+    /// for a nose that is one ogive cut off by its meplat. For a nose made
+    /// of several curves (a fuze of one ogive on a shell of another), the
+    /// report's inputs describe an equivalent shape for drag, and the
+    /// single arc built here is not the actual profile; build such a
+    /// profile segment by segment instead.
+    ///
+    /// The rotating band is not part of the profile.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidParameter`] if the geometry has a rotating
+    /// band (`band_diameter() != 1`), which this profile cannot represent
+    /// and does not silently drop, or if no single-valued circular arc has
+    /// the requested headshape: for a nose with L_N² < (½ − d_M/2)(½ +
+    /// d_M/2) (blunter than a hemisphere cut off by its meplat) the
+    /// headshape cannot reach 1.
+    pub fn from_geometry(geometry: &ProjectileGeometry) -> Result<Self, Error> {
+        #[allow(clippy::float_cmp)]
+        if geometry.band_diameter() != 1.0 {
+            return Err(invalid(
+                "band diameter",
+                geometry.band_diameter(),
+                "a band diameter of exactly 1 calibre (no rotating band): the band is not part of the profile; add it to the profile explicitly if its mass matters",
+            ));
+        }
+        let d = geometry.reference_diameter().meters();
+        let nose = geometry.nose_length();
+        let meplat = 0.5 * geometry.meplat_diameter();
+        let total = geometry.total_length();
+        let boattail = geometry.boattail_length();
+        let at = |calibres: f64| Length::from_meters(calibres * d);
+
+        let mut builder = Self::builder(at(0.0), at(meplat));
+        builder = if geometry.headshape() == 0.0 {
+            builder.line_to(at(nose), at(0.5))
+        } else {
+            let radius = nose_arc_radius(nose, meplat, geometry.headshape())?;
+            builder.arc_to(at(nose), at(0.5), at(radius), Curvature::Convex)
+        };
+        // `with_boattail` keeps L_BT ≤ L_T − L_N; the maximum guards the
+        // last rounding of the subtraction.
+        let shoulder = (total - boattail).max(nose);
+        if shoulder > nose {
+            builder = builder.line_to(at(shoulder), at(0.5));
+        }
+        if boattail > 0.0 && total > shoulder {
+            builder = builder.line_to(at(total), at(0.5 * geometry.base_diameter()));
+        }
+        builder.build()
+    }
+
+    /// Axial coordinate of the start (the nose end).
+    #[must_use]
+    pub fn start_x(&self) -> Length {
+        Length::from_meters(self.start_x)
+    }
+
+    /// Radius at the start point (0 for a pointed or rounded nose, the
+    /// meplat radius for a flat tip).
+    #[must_use]
+    pub fn start_radius(&self) -> Length {
+        Length::from_meters(self.start_radius)
+    }
+
+    /// Axial coordinate of the end (the base end).
+    #[must_use]
+    pub fn end_x(&self) -> Length {
+        Length::from_meters(self.end_x)
+    }
+
+    /// Radius at the end point.
+    #[must_use]
+    pub fn end_radius(&self) -> Length {
+        Length::from_meters(self.end_radius)
+    }
+
+    /// The length of the profile along the axis.
+    #[must_use]
+    pub fn length(&self) -> Length {
+        Length::from_meters(self.end_x - self.start_x)
+    }
+
+    /// The largest radius of the profile.
+    #[must_use]
+    pub fn max_radius(&self) -> Length {
+        Length::from_meters(self.max_radius)
+    }
+
+    /// The segments, in order. A tangent ogive appears as the
+    /// [`ProfileSegment::Arc`] it was built as.
+    #[must_use]
+    pub fn segments(&self) -> &[ProfileSegment] {
+        &self.segments
+    }
+
+    /// The radius of the profile at the axial coordinate `x`, or `None`
+    /// outside the profile's range.
+    ///
+    /// At a step the radius on the base side of the step is returned (the
+    /// radius of the last profile point with that x).
+    #[must_use]
+    pub fn radius_at(&self, x: Length) -> Option<Length> {
+        let x = x.meters();
+        #[allow(clippy::float_cmp)]
+        if x == self.end_x {
+            return Some(Length::from_meters(self.end_radius));
+        }
+        self.pieces
+            .iter()
+            .rev()
+            .find(|p| p.xa <= x && x <= p.xb)
+            .map(|p| Length::from_meters(p.radius_at(x)))
+    }
+
+    /// The piece covering a ≤ x ≤ b (a < b, between two breakpoints).
+    fn piece_over(&self, a: f64, b: f64) -> Option<&Piece> {
+        self.pieces.iter().find(|p| p.xa <= a && b <= p.xb)
+    }
+}
+
+/// The radius R (calibres) of the convex arc through (0, m) and (L, ½)
+/// with headshape h = R_T/R > 0, R_T = L̂² + ¼ (ARBRL-TR-02293, Eq. 20),
+/// L̂ being the nose length extended along the circle to the axis.
+///
+/// Without a meplat (m = 0) the circle already starts on the axis, L̂ = L
+/// and R = (L² + ¼)/h.
+///
+/// With a meplat, in terms of the curvature k = 1/R: let δ = ½ − m,
+/// c = √(L² + δ²) the chord and γ = atan2(δ, L) its direction. The arc
+/// starts at the angle θ_a = −γ − arcsin(c k/2) (see [`arc_piece`]). The
+/// extension reaches the axis at the angle θ_p, a distance e ahead of the
+/// meplat: sin θ_p = sin θ_a − e k and cos θ_p = cos θ_a − m k (the
+/// parameterisation of [`Circle`] with f = 0). Squaring and adding,
+/// k e² + 2σ e − m (2 cos θ_a − k m) = 0 with σ = −sin θ_a > 0, whose
+/// positive root, written without cancellation, is
+///
+/// e = m (2 cos θ_a − k m)/(σ + √(σ² + k m (2 cos θ_a − k m))),
+///
+/// which tends to the cone's m/tan γ as k → 0. Then L̂ = L + e and the
+/// equation is G(k) = (L̂(k)² + ¼) k − h = 0.
+///
+/// Bracket. G(0) = −h < 0. The largest admissible curvature is that of the
+/// tangent ogive, R_tan = c²/(2δ), whose extension has R_T = R exactly
+/// (its centre is (L, ½ − R), so L̂² + (½ − R)² = R²), giving
+/// G = 1 − h ≥ 0, unless the extension stops being single-valued first:
+/// cos θ_p ≥ 0 requires the centre to be on or below the axis, and the
+/// circle through both points centred on the axis has
+/// x_c = (L² + ¼ − m²)/(2L), R_c = √(x_c² + m²). That limit applies when
+/// L² < δ (½ + m), where R_c > R_tan; G may then be negative at it and the
+/// headshape is not attainable.
+///
+/// G increases with k over the bracket: this was established numerically
+/// (R_T/R strictly increasing in k on 400 steps of the bracket for each of
+/// 99 combinations of L from 0.2 to 12 calibres and m from 0 to 0.49,
+/// evaluated from the circle's centre in 30-digit arithmetic), so the root
+/// is unique. It is found by bisection continued until the interval can no
+/// longer be halved in `f64`, so the root of the computed G is located to
+/// one unit in the last place; G itself carries a relative rounding error
+/// of a few 1e-16.
+fn nose_arc_radius(length: f64, meplat: f64, headshape: f64) -> Result<f64, Error> {
+    let unattainable = || {
+        invalid(
+            "headshape parameter",
+            headshape,
+            "a headshape parameter R_T/R that a circular-arc nose of this length and meplat can have while staying single-valued when extended to a point; lower the headshape, lengthen the nose or narrow the meplat",
+        )
+    };
+    let rise = 0.5 - meplat;
+    let chord = hypot(length, rise);
+    let tangent_radius = chord * (chord / (2.0 * rise));
+    let limit_radius = if length * length >= rise * (0.5 + meplat) {
+        tangent_radius
+    } else {
+        let center = (length * length + 0.25 - meplat * meplat) / (2.0 * length);
+        hypot(center, meplat)
+    };
+    if meplat == 0.0 {
+        let radius = (length * length + 0.25) / headshape;
+        return if radius >= limit_radius * (1.0 - ROUNDING_SLACK) {
+            Ok(radius.max(limit_radius))
+        } else {
+            Err(unattainable())
+        };
+    }
+    let direction = atan2(rise, length);
+    let residual = |k: f64| -> f64 {
+        let half = 0.5 * chord * k;
+        let beta = atan2(half, sqrt(((1.0 - half) * (1.0 + half)).max(0.0)));
+        let theta_a = -direction - beta;
+        let sigma = -sin(theta_a);
+        let drop = meplat * (2.0 * cos(theta_a) - k * meplat);
+        let extension = drop / (sigma + sqrt((sigma * sigma + k * drop).max(0.0)));
+        let extended = length + extension;
+        (extended * extended + 0.25) * k - headshape
+    };
+    let mut high = 1.0 / limit_radius;
+    if limit_radius <= tangent_radius {
+        // The tangent ogive: R_T = R exactly, whatever the rounding of G.
+        #[allow(clippy::float_cmp)]
+        if headshape == 1.0 {
+            return Ok(tangent_radius);
+        }
+    } else if residual(high) < 0.0 {
+        return Err(unattainable());
+    }
+    let mut low = 0.0;
+    loop {
+        let middle = 0.5 * (low + high);
+        if !(middle > low && middle < high) {
+            break;
+        }
+        if residual(middle) < 0.0 {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    Ok((1.0 / high).max(limit_radius))
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Region {
+    profile: Profile,
+    /// kg/m³; 0 for a cavity.
+    density: f64,
+}
+
+/// A body of revolution made of uniform-density regions: an outer body
+/// with inserts of other materials (a lead core in a jacket, a steel
+/// penetrator, a polymer tip) and cavities (a hollow point, a hollow base).
+///
+/// # Nesting rule
+///
+/// Regions are added in order, and each new region replaces whatever
+/// earlier material it occupies. A new region must lie inside the outer
+/// profile, and wherever it shares a stretch of the axis with an earlier
+/// insert or cavity it must lie wholly inside that one too (its radius not
+/// greater, anywhere on the shared stretch): regions may be nested or
+/// separate along the axis, but their surfaces may not cross. A region may
+/// span several earlier ones along the axis, as a polymer tip does when it
+/// fills the nose of the jacket and its stem continues into the front of
+/// the core; it is split internally where the earlier regions start and
+/// end, and on each stretch it displaces the innermost earlier region
+/// there. Surfaces may touch (a tolerance of 1e-12 of the outer profile's
+/// largest radius is allowed).
+///
+/// So add the parts from the outside in: jacket (the outer body), then
+/// core, then whatever sits inside the core.
+///
+/// # Example
+///
+/// A jacketed, polymer-tipped boattail bullet, and its spin properties:
+///
+/// ```
+/// use openballistics::estimation::{Body, Curvature, Profile};
+/// use openballistics::stability::{SpinProperties, Twist};
+/// use openballistics::units::{Density, Length};
+///
+/// let mm = Length::from_millimeters;
+/// let density = Density::from_kilograms_per_cubic_meter;
+/// // Outer shape: a secant ogive, a cylinder and a boattail.
+/// let jacket = Profile::builder(mm(0.0), mm(0.0))
+///     .arc_to(mm(21.0), mm(3.91), mm(110.0), Curvature::Convex)
+///     .line_to(mm(29.0), mm(3.91))
+///     .line_to(mm(33.5), mm(3.2))
+///     .build()?;
+/// // Lead core with a flat front face, seated on the base.
+/// let core = Profile::builder(mm(6.5), mm(1.0))
+///     .arc_to(mm(21.0), mm(3.2), mm(140.0), Curvature::Convex)
+///     .line_to(mm(29.0), mm(3.2))
+///     .line_to(mm(33.5), mm(2.5))
+///     .build()?;
+/// // Polymer tip: the first 5 mm of the nose, then a stem that reaches
+/// // into the front of the core.
+/// let tip_base = jacket.radius_at(mm(5.0)).expect("inside the profile");
+/// let tip = Profile::builder(mm(0.0), mm(0.0))
+///     .arc_to(mm(5.0), tip_base, mm(110.0), Curvature::Convex)
+///     .line_to(mm(5.0), mm(0.6))
+///     .line_to(mm(8.0), mm(0.6))
+///     .build()?;
+/// let body = Body::new(jacket, density(8900.0))?
+///     .with_insert(core, density(11_340.0))?
+///     .with_insert(tip, density(1100.0))?;
+/// let properties = body.mass_properties();
+///
+/// let spin = SpinProperties::new(
+///     properties.mass(),
+///     mm(7.82),
+///     properties.axial_moment_of_inertia(),
+///     properties.transverse_moment_of_inertia(),
+///     Twist::right_hand(Length::from_inches(10.0))?,
+/// )?;
+/// # let _ = spin;
+/// # Ok::<(), openballistics::Error>(())
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "BodyData", into = "BodyData")
+)]
+pub struct Body {
+    outer: Region,
+    inclusions: Vec<Region>,
+    properties: MassProperties,
+}
+
+impl Body {
+    /// A homogeneous body with the given outer profile and density.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidParameter`] unless the density is finite
+    /// and positive.
+    pub fn new(outer: Profile, density: Density) -> Result<Self, Error> {
+        let outer = Region {
+            profile: outer,
+            density: checked_density(density)?,
+        };
+        let properties = mass_properties_of(&[&outer], QUADRATURE_POINTS, MAX_PANEL)?;
+        Ok(Self {
+            outer,
+            inclusions: Vec::new(),
+            properties,
+        })
+    }
+
+    /// Adds a region of another material, replacing whatever the body has
+    /// there: a core inside a jacket, a penetrator, a polymer tip.
+    ///
+    /// The region must obey the [nesting rule](Body#nesting-rule). In
+    /// particular an insert that enters an earlier insert must fit inside
+    /// it there: a tip whose stem is wider than the front of the core it
+    /// enters is refused, because it is not contained in the core. Model
+    /// the recess explicitly in that case (give the core the shape it has
+    /// around the stem, or add the recess to the body as a region of its
+    /// own before the tip).
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::InvalidParameter`] unless the density is finite and
+    ///   positive.
+    /// - [`Error::RegionNotNested`] if the region breaks the nesting rule.
+    pub fn with_insert(self, profile: Profile, density: Density) -> Result<Self, Error> {
+        let density = checked_density(density)?;
+        self.with_region(profile, density)
+    }
+
+    /// Adds a cavity (a region of zero density): a hollow point, a hollow
+    /// base, an air space under a tip.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::RegionNotNested`] if the cavity breaks the
+    ///   [nesting rule](Body#nesting-rule).
+    /// - [`Error::InvalidParameter`] if the cavities leave no material:
+    ///   the mass and both moments of inertia must stay above 1e-12 of the
+    ///   sum of the magnitudes of the terms that form them.
+    pub fn with_cavity(self, profile: Profile) -> Result<Self, Error> {
+        self.with_region(profile, 0.0)
+    }
+
+    fn with_region(mut self, profile: Profile, density: f64) -> Result<Self, Error> {
+        check_nesting(&self.regions(), &profile)?;
+        self.inclusions.push(Region { profile, density });
+        self.properties = mass_properties_of(&self.regions(), QUADRATURE_POINTS, MAX_PANEL)?;
+        Ok(self)
+    }
+
+    /// The regions in the order they were added, the outer body first.
+    fn regions(&self) -> Vec<&Region> {
+        core::iter::once(&self.outer)
+            .chain(self.inclusions.iter())
+            .collect()
+    }
+
+    /// The outer profile.
+    #[must_use]
+    pub fn outer(&self) -> &Profile {
+        &self.outer.profile
+    }
+
+    /// The density of the outer body.
+    #[must_use]
+    pub fn density(&self) -> Density {
+        Density::from_kilograms_per_cubic_meter(self.outer.density)
+    }
+
+    /// The mass, centre of gravity and moments of inertia of the body.
+    ///
+    /// The values were computed and checked when the body was built, so
+    /// this cannot fail.
+    #[must_use]
+    pub fn mass_properties(&self) -> MassProperties {
+        self.properties
+    }
+}
+
+fn checked_density(density: Density) -> Result<f64, Error> {
+    let value = density.kilograms_per_cubic_meter();
+    if value.is_finite() && value > 0.0 {
+        Ok(value)
+    } else {
+        Err(invalid(
+            "density",
+            value,
+            "a finite, positive density (kg/m³); a cavity is added with `with_cavity`",
+        ))
+    }
+}
+
+fn not_nested(reason: &'static str, x: f64) -> Error {
+    Error::RegionNotNested {
+        reason,
+        axial_position_m: x,
+    }
+}
+
+/// The stretches of the axis into which the earlier regions divide a new
+/// profile: its own range cut at every start and end of an earlier region
+/// inside it. On each stretch (a, b) every earlier region either covers the
+/// whole stretch or none of it.
+fn stretches(earlier: &[&Region], profile: &Profile) -> Vec<(f64, f64)> {
+    let (start, end) = (profile.start_x, profile.end_x);
+    let mut cuts: Vec<f64> = alloc::vec![start, end];
+    for region in earlier {
+        for x in [region.profile.start_x, region.profile.end_x] {
+            if x > start && x < end {
+                cuts.push(x);
+            }
+        }
+    }
+    intervals(cuts)
+}
+
+/// The intervals of positive length between consecutive distinct values.
+fn intervals(mut cuts: Vec<f64>) -> Vec<(f64, f64)> {
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup();
+    cuts.iter()
+        .zip(cuts.iter().skip(1))
+        .map(|(&a, &b)| (a, b))
+        .collect()
+}
+
+/// Whether a region covers the stretch a ≤ x ≤ b.
+fn covers(region: &Region, a: f64, b: f64) -> bool {
+    region.profile.start_x <= a && b <= region.profile.end_x
+}
+
+/// Checks the nesting rule for a new profile against the earlier regions
+/// (the outer body first).
+///
+/// On each stretch the new profile must be covered by the outer body and
+/// must not rise above any earlier region covering the stretch by more
+/// than the tolerance. The comparison is exact, not sampled: the stretch
+/// is cut where either profile changes segment, and on each part
+/// g = f_earlier − f_new is a smooth function, whose minimum is at an end
+/// or at an interior stationary point; g is evaluated at all of them (see
+/// [`stationary_points`]).
+fn check_nesting(earlier: &[&Region], profile: &Profile) -> Result<(), Error> {
+    let Some(outer) = earlier.first() else {
+        return Ok(());
+    };
+    let tolerance = NESTING_TOLERANCE * outer.profile.max_radius;
+    for (a, b) in stretches(earlier, profile) {
+        if !covers(outer, a, b) {
+            return Err(not_nested(
+                "the region extends beyond the ends of the outer profile",
+                if a < outer.profile.start_x { a } else { b },
+            ));
+        }
+        for region in earlier.iter().filter(|r| covers(r, a, b)) {
+            let mut cuts: Vec<f64> = alloc::vec![a, b];
+            for piece in profile.pieces.iter().chain(region.profile.pieces.iter()) {
+                for x in [piece.xa, piece.xb] {
+                    if x > a && x < b {
+                        cuts.push(x);
+                    }
+                }
+            }
+            for (p, q) in intervals(cuts) {
+                let (Some(inner), Some(outside)) =
+                    (profile.piece_over(p, q), region.profile.piece_over(p, q))
+                else {
+                    return Err(not_nested(
+                        "the region's profile could not be compared with an earlier region here",
+                        p,
+                    ));
+                };
+                let mut points: Vec<f64> = alloc::vec![p, q];
+                points.extend(
+                    stationary_points(inner, outside)
+                        .into_iter()
+                        .flatten()
+                        .filter(|&x| x > p && x < q),
+                );
+                for x in points {
+                    if outside.radius_at(x) - inner.radius_at(x) < -tolerance {
+                        return Err(not_nested(
+                            "the region's radius exceeds that of the outer profile or of an earlier insert or cavity that it enters; a region must lie inside every earlier region wherever they share a stretch of the axis",
+                            x,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Candidate axial positions of the interior stationary points of the
+/// difference of the radii of two pieces, where their slopes are equal.
+/// The list may hold points that are not stationary or lie outside the
+/// pieces; the caller keeps those in its interval and evaluates the
+/// difference there, which is harmless.
+///
+/// - Line and line: the difference is linear; none.
+/// - Arc and line: the arc's slope is df/dx = −s tan θ (from
+///   f = y_c + s R cos θ, x = x_c + R sin θ); it equals the line's slope m
+///   at θ = atan(−s m), one point.
+/// - Arc and arc: with u_i = x − x_ci, the slope of arc i is
+///   −s_i u_i/√(R_i² − u_i²). Equating the squares,
+///   u_1² (R_2² − u_2²) = u_2² (R_1² − u_1²), that is u_1 R_2 = ± u_2 R_1:
+///   two linear equations, x = (x_c1 R_2 ∓ x_c2 R_1)/(R_2 ∓ R_1).
+fn stationary_points(first: &Piece, second: &Piece) -> [Option<f64>; 2] {
+    let line_slope = |p: &Piece| (p.rb - p.ra) / (p.xb - p.xa);
+    let arc_line = |circle: &Circle, slope: f64| {
+        let theta = atan(-circle.sign * slope);
+        Some(circle.x0 + circle.point(theta - circle.theta0).0)
+    };
+    match (first.curve, second.curve) {
+        (Curve::Line, Curve::Line) => [None, None],
+        (Curve::Arc { circle, .. }, Curve::Line) => [arc_line(&circle, line_slope(second)), None],
+        (Curve::Line, Curve::Arc { circle, .. }) => [arc_line(&circle, line_slope(first)), None],
+        (Curve::Arc { circle: c1, .. }, Curve::Arc { circle: c2, .. }) => {
+            let (x1, x2) = (c1.center_x(), c2.center_x());
+            let solve = |sign: f64| {
+                let denominator = c2.radius - sign * c1.radius;
+                let x = (x1 * c2.radius - sign * x2 * c1.radius) / denominator;
+                x.is_finite().then_some(x)
+            };
+            [solve(1.0), solve(-1.0)]
+        }
+    }
+}
+
+/// One term of the sum over regions: a piece of a region's profile on one
+/// stretch, with the density it adds there (the region's density minus
+/// that of the innermost earlier region covering the stretch) and the
+/// change it makes to the material indicator (1 where there is material,
+/// 0 in a cavity).
+struct Term {
+    piece: Piece,
+    density_increment: f64,
+    material_increment: f64,
+}
+
+fn terms(regions: &[&Region]) -> Vec<Term> {
+    let mut terms = Vec::new();
+    for (index, region) in regions.iter().enumerate() {
+        let earlier = regions.get(..index).unwrap_or(&[]);
+        let material = |density: f64| if density > 0.0 { 1.0 } else { 0.0 };
+        for (a, b) in stretches(earlier, &region.profile) {
+            // The earlier regions covering a stretch are nested in the
+            // order they were added, so the innermost is the last.
+            let displaced = earlier
+                .iter()
+                .rev()
+                .find(|r| covers(r, a, b))
+                .map_or(0.0, |r| r.density);
+            for piece in &region.profile.pieces {
+                let (p, q) = (piece.xa.max(a), piece.xb.min(b));
+                if q > p {
+                    terms.push(Term {
+                        piece: piece.clipped(p, q),
+                        density_increment: region.density - displaced,
+                        material_increment: material(region.density) - material(displaced),
+                    });
+                }
+            }
+        }
+    }
+    terms
+}
+
+/// The mass properties of the regions (the outer body first, already
+/// checked for nesting), with an n-point rule on panels of at most
+/// `max_panel` for the arcs.
+///
+/// Two passes: the mass and the first moment about the nose of the outer
+/// profile give the centre of gravity; the transverse moment is then
+/// integrated about the centre of gravity itself.
+fn mass_properties_of(
+    regions: &[&Region],
+    points: usize,
+    max_panel: f64,
+) -> Result<MassProperties, Error> {
+    let rule = gauss_legendre(points);
+    let terms = terms(regions);
+    let (nose, base) = regions.first().map_or((0.0, 0.0), |outer| {
+        (outer.profile.start_x, outer.profile.end_x)
+    });
+
+    let (mut mass, mut moment, mut axial, mut volume) = (0.0, 0.0, 0.0, 0.0);
+    let (mut mass_scale, mut axial_scale) = (0.0, 0.0);
+    for term in &terms {
+        let i = term.piece.integrals(nose, &rule, max_panel);
+        let rho = term.density_increment;
+        mass += rho * PI * i.f2;
+        moment += rho * PI * i.xf2;
+        axial += rho * FRAC_PI_2 * i.f4;
+        volume += term.material_increment * PI * i.f2;
+        mass_scale += fabs(rho) * PI * i.f2;
+        axial_scale += fabs(rho) * FRAC_PI_2 * i.f4;
+    }
+    let no_material = |value: f64| {
+        invalid(
+            "body mass",
+            value,
+            "material left after the cavities are subtracted: a mass (kg) and moments of inertia above 1e-12 of the sum of the magnitudes of the terms that form them",
+        )
+    };
+    if !(mass.is_finite() && mass > MIN_MATERIAL_FRACTION * mass_scale) {
+        return Err(no_material(mass));
+    }
+    if !(axial.is_finite() && axial > MIN_MATERIAL_FRACTION * axial_scale) {
+        return Err(no_material(mass));
+    }
+    let from_nose = moment / mass;
+    let center = nose + from_nose;
+
+    let (mut transverse, mut transverse_scale) = (0.0, 0.0);
+    for term in &terms {
+        let i = term.piece.integrals(center, &rule, max_panel);
+        let rho = term.density_increment;
+        transverse += rho * PI * (0.25 * i.f4 + i.x2f2);
+        transverse_scale += fabs(rho) * PI * (0.25 * i.f4 + i.x2f2);
+    }
+    if !(transverse.is_finite() && transverse > MIN_MATERIAL_FRACTION * transverse_scale) {
+        return Err(no_material(mass));
+    }
+    Ok(MassProperties {
+        mass: Mass::from_kilograms(mass),
+        volume: Volume::from_cubic_meters(volume),
+        center_of_gravity: Length::from_meters(center),
+        center_of_gravity_from_base: Length::from_meters((base - nose) - from_nose),
+        axial_moment_of_inertia: MomentOfInertia::from_kilogram_square_meters(axial),
+        transverse_moment_of_inertia: MomentOfInertia::from_kilogram_square_meters(transverse),
+    })
+}
+
+/// The mass properties of a [`Body`], from [`Body::mass_properties`].
+///
+/// The moments of inertia are those [`SpinProperties::new`] takes: the
+/// axial one about the axis of symmetry and the transverse one about an
+/// axis through the centre of gravity perpendicular to it.
+///
+/// [`SpinProperties::new`]: crate::stability::SpinProperties::new
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct MassProperties {
+    mass: Mass,
+    volume: Volume,
+    center_of_gravity: Length,
+    center_of_gravity_from_base: Length,
+    axial_moment_of_inertia: MomentOfInertia,
+    transverse_moment_of_inertia: MomentOfInertia,
+}
+
+impl MassProperties {
+    /// The mass.
+    #[must_use]
+    pub fn mass(&self) -> Mass {
+        self.mass
+    }
+
+    /// The volume of material: the outer body less its cavities.
+    #[must_use]
+    pub fn volume(&self) -> Volume {
+        self.volume
+    }
+
+    /// The axial coordinate of the centre of gravity, in the coordinate of
+    /// the profiles.
+    #[must_use]
+    pub fn center_of_gravity(&self) -> Length {
+        self.center_of_gravity
+    }
+
+    /// The distance of the centre of gravity ahead of the base (the end of
+    /// the outer profile).
+    #[must_use]
+    pub fn center_of_gravity_from_base(&self) -> Length {
+        self.center_of_gravity_from_base
+    }
+
+    /// The moment of inertia about the axis of symmetry, I_x.
+    #[must_use]
+    pub fn axial_moment_of_inertia(&self) -> MomentOfInertia {
+        self.axial_moment_of_inertia
+    }
+
+    /// The moment of inertia about an axis through the centre of gravity
+    /// perpendicular to the axis of symmetry, I_y.
+    #[must_use]
+    pub fn transverse_moment_of_inertia(&self) -> MomentOfInertia {
+        self.transverse_moment_of_inertia
+    }
+
+    /// The properties of the same body with every density multiplied by
+    /// one factor so that the mass is `mass`.
+    ///
+    /// The mass and both moments of inertia scale by the factor; the
+    /// volume and the centre of gravity do not change. This is the way to
+    /// use a weighed mass. It is exact when the ratios between the
+    /// densities of the parts are right (in particular for a homogeneous
+    /// body); wrong ratios leave the centre of gravity and the ratios of
+    /// the moments to the mass as they were.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidParameter`] unless the mass is finite and
+    /// positive.
+    pub fn scaled_to_mass(&self, mass: Mass) -> Result<Self, Error> {
+        let kilograms = mass.kilograms();
+        if !(kilograms.is_finite() && kilograms > 0.0) {
+            return Err(invalid("mass", kilograms, "a finite, positive mass (kg)"));
+        }
+        let factor = mass / self.mass;
+        Ok(Self {
+            mass,
+            axial_moment_of_inertia: self.axial_moment_of_inertia * factor,
+            transverse_moment_of_inertia: self.transverse_moment_of_inertia * factor,
+            ..*self
+        })
+    }
+}
+
+/// Serialized form of a [`Profile`]; validated on deserialization.
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ProfileData {
+    start_x: Length,
+    start_radius: Length,
+    segments: Vec<ProfileSegment>,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<ProfileData> for Profile {
+    type Error = Error;
+    fn try_from(data: ProfileData) -> Result<Self, Error> {
+        Self::from_segments(data.start_x, data.start_radius, data.segments)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl From<Profile> for ProfileData {
+    fn from(profile: Profile) -> Self {
+        Self {
+            start_x: Length::from_meters(profile.start_x),
+            start_radius: Length::from_meters(profile.start_radius),
+            segments: profile.segments,
+        }
+    }
+}
+
+/// Serialized form of an insert (`density` given) or cavity (`None`).
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RegionData {
+    profile: Profile,
+    density: Option<Density>,
+}
+
+/// Serialized form of a [`Body`]; validated on deserialization.
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct BodyData {
+    outer: Profile,
+    density: Density,
+    regions: Vec<RegionData>,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<BodyData> for Body {
+    type Error = Error;
+    fn try_from(data: BodyData) -> Result<Self, Error> {
+        let mut body = Self::new(data.outer, data.density)?;
+        for region in data.regions {
+            body = match region.density {
+                Some(density) => body.with_insert(region.profile, density)?,
+                None => body.with_cavity(region.profile)?,
+            };
+        }
+        Ok(body)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl From<Body> for BodyData {
+    fn from(body: Body) -> Self {
+        Self {
+            outer: body.outer.profile,
+            density: Density::from_kilograms_per_cubic_meter(body.outer.density),
+            regions: body
+                .inclusions
+                .into_iter()
+                .map(|region| RegionData {
+                    profile: region.profile,
+                    density: (region.density > 0.0)
+                        .then(|| Density::from_kilograms_per_cubic_meter(region.density)),
+                })
+                .collect(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec;
+
+    use super::*;
+
+    fn rel(a: f64, b: f64) -> f64 {
+        ((a - b) / b).abs()
+    }
+
+    /// NIST Digital Library of Mathematical Functions, Table 3.5.2: nodes
+    /// ±x_k and weights w_k of the 10-point Gauss–Legendre formula.
+    #[allow(clippy::excessive_precision)]
+    const DLMF_TABLE_3_5_2: [(f64, f64); 5] = [
+        (0.148_874_338_981_631_211, 0.295_524_224_714_752_870),
+        (0.433_395_394_129_247_191, 0.269_266_719_309_996_355),
+        (0.679_409_568_299_024_406, 0.219_086_362_515_982_044),
+        (0.865_063_366_688_984_511, 0.149_451_349_150_580_593),
+        (0.973_906_528_517_171_720, 0.066_671_344_308_688_138),
+    ];
+
+    /// DLMF Table 3.5.3: the 20-point formula (printed to 21 digits, given
+    /// here to the 18 an `f64` literal can use).
+    #[allow(clippy::excessive_precision)]
+    const DLMF_TABLE_3_5_3: [(f64, f64); 10] = [
+        (0.076_526_521_133_497_333_8, 0.152_753_387_130_725_850_7),
+        (0.227_785_851_141_645_078_1, 0.149_172_986_472_603_746_8),
+        (0.373_706_088_715_419_560_7, 0.142_096_109_318_382_051_3),
+        (0.510_867_001_950_827_098_0, 0.131_688_638_449_176_626_9),
+        (0.636_053_680_726_515_025_5, 0.118_194_531_961_518_417_3),
+        (0.746_331_906_460_150_792_6, 0.101_930_119_817_240_435_0),
+        (0.839_116_971_822_218_823_4, 0.083_276_741_576_704_748_7),
+        (0.912_234_428_251_325_905_9, 0.062_672_048_334_109_063_6),
+        (0.963_971_927_277_913_791_3, 0.040_601_429_800_386_941_3),
+        (0.993_128_599_185_094_924_8, 0.017_614_007_139_152_118_3),
+    ];
+
+    fn check_rule(n: usize, table: &[(f64, f64)]) {
+        let rule = gauss_legendre(n);
+        assert_eq!(rule.points.len(), n);
+        let half = n / 2;
+        for (k, &(x, w)) in table.iter().enumerate() {
+            let (positive_x, positive_w) = rule.points[half + k];
+            let (negative_x, negative_w) = rule.points[half - 1 - k];
+            // Two units in the last place of a number below 1.
+            assert!((positive_x - x).abs() <= 2.0 * f64::EPSILON, "node {k}");
+            assert!((positive_w - w).abs() <= f64::EPSILON, "weight {k}");
+            assert_eq!(negative_x, -positive_x);
+            assert_eq!(negative_w, positive_w);
+        }
+        let total: f64 = rule.points.iter().map(|p| p.1).sum();
+        assert!((total - 2.0).abs() <= 4.0 * f64::EPSILON);
+    }
+
+    #[test]
+    fn ten_point_rule_matches_the_dlmf_table() {
+        check_rule(10, &DLMF_TABLE_3_5_2);
+    }
+
+    #[test]
+    fn twenty_point_rule_matches_the_dlmf_table() {
+        check_rule(20, &DLMF_TABLE_3_5_3);
+    }
+
+    #[test]
+    fn odd_rule_has_a_node_at_zero_and_integrates_polynomials() {
+        // The 3-point rule is exact to degree 5: ∫ x⁴ dx over [−1, 1] = 2/5.
+        let rule = gauss_legendre(3);
+        assert_eq!(rule.points.len(), 3);
+        assert_eq!(rule.points[1].0, 0.0);
+        let integral: f64 = rule.points.iter().map(|&(x, w)| w * x.powi(4)).sum();
+        assert!(rel(integral, 0.4) < 4.0 * f64::EPSILON);
+    }
+
+    fn line(xa: f64, ra: f64, xb: f64, rb: f64) -> Piece {
+        Piece {
+            xa,
+            ra,
+            xb,
+            rb,
+            curve: Curve::Line,
+        }
+    }
+
+    #[test]
+    fn line_formulas_reduce_to_the_cylinder() {
+        // Cylinder of radius r on [a, b] about c: ∫f² = r²h,
+        // ∫(x−c)f² = r²[(b−c)² − (a−c)²]/2, ∫f⁴ = r⁴h,
+        // ∫(x−c)²f² = r²[(b−c)³ − (a−c)³]/3.
+        let (a, b, r, c) = (0.3, 1.7, 0.45, -0.2);
+        let rule = gauss_legendre(10);
+        let i = line(a, r, b, r).integrals(c, &rule, MAX_PANEL);
+        let h = b - a;
+        assert!(rel(i.f2, r * r * h) < 1e-15);
+        assert!(rel(i.xf2, r * r * ((b - c).powi(2) - (a - c).powi(2)) / 2.0) < 1e-15);
+        assert!(rel(i.f4, r.powi(4) * h) < 1e-15);
+        assert!(rel(i.x2f2, r * r * ((b - c).powi(3) - (a - c).powi(3)) / 3.0) < 1e-15);
+    }
+
+    #[test]
+    fn line_formulas_reduce_to_the_cone() {
+        // Cone with apex at a, f = r (x − a)/h, about c = a:
+        // ∫f² = r²h/3, ∫(x−a)f² = r²h²/4, ∫f⁴ = r⁴h/5, ∫(x−a)²f² = r²h³/5.
+        let (a, h, r) = (0.25, 1.9, 0.6);
+        let rule = gauss_legendre(10);
+        let i = line(a, 0.0, a + h, r).integrals(a, &rule, MAX_PANEL);
+        assert!(rel(i.f2, r * r * h / 3.0) < 1e-15);
+        assert!(rel(i.xf2, r * r * h * h / 4.0) < 1e-15);
+        assert!(rel(i.f4, r.powi(4) * h / 5.0) < 1e-15);
+        assert!(rel(i.x2f2, r * r * h.powi(3) / 5.0) < 1e-15);
+        // The same cone reversed (apex at the far end), about its base
+        // plane c = a: ∫(x−a)f² = r²h²/12, ∫(x−a)²f² = r²h³/30.
+        let i = line(a, r, a + h, 0.0).integrals(a, &rule, MAX_PANEL);
+        assert!(rel(i.xf2, r * r * h * h / 12.0) < 1e-15);
+        assert!(rel(i.x2f2, r * r * h.powi(3) / 30.0) < 1e-15);
+    }
+
+    fn meters(value: f64) -> Length {
+        Length::from_meters(value)
+    }
+
+    fn region(profile: Profile, density: f64) -> Region {
+        Region { profile, density }
+    }
+
+    /// The bodies with arcs used to check the quadrature.
+    fn arc_bodies() -> Vec<Vec<Region>> {
+        let ogive = Profile::builder(meters(0.0), meters(0.0))
+            .tangent_ogive_to(meters(3.0), meters(0.5))
+            .build()
+            .unwrap();
+        let secant = Profile::builder(meters(0.0), meters(0.0))
+            .arc_to(meters(3.0), meters(0.5), meters(18.5), Curvature::Convex)
+            .line_to(meters(4.48), meters(0.5))
+            .line_to(meters(5.48), meters(0.377))
+            .build()
+            .unwrap();
+        let core = Profile::builder(meters(0.4), meters(0.0))
+            .arc_to(meters(3.0), meters(0.44), meters(20.0), Curvature::Convex)
+            .line_to(meters(4.48), meters(0.44))
+            .line_to(meters(5.3), meters(0.34))
+            .build()
+            .unwrap();
+        let sphere = Profile::builder(meters(0.0), meters(0.0))
+            .arc_to(meters(2.0), meters(0.0), meters(1.0), Curvature::Convex)
+            .build()
+            .unwrap();
+        let concave = Profile::builder(meters(0.0), meters(0.2))
+            .arc_to(meters(1.5), meters(0.5), meters(2.0), Curvature::Concave)
+            .line_to(meters(2.0), meters(0.5))
+            .build()
+            .unwrap();
+        vec![
+            vec![region(ogive, 1.0)],
+            vec![region(secant.clone(), 1.0)],
+            vec![region(secant, 8900.0), region(core, 11_340.0)],
+            vec![region(sphere, 1.0)],
+            vec![region(concave, 1.0)],
+        ]
+    }
+
+    #[test]
+    fn more_points_and_smaller_panels_change_nothing() {
+        // The truncation error of the 10-point rule on π/8 panels is below
+        // the rounding error: a 20-point rule, and panels half as wide,
+        // agree to a few units in the last place (4e-15 allows 18).
+        for body in arc_bodies() {
+            let regions: Vec<&Region> = body.iter().collect();
+            let base = mass_properties_of(&regions, 10, MAX_PANEL).unwrap();
+            for (points, panel) in [
+                (20, MAX_PANEL),
+                (10, 0.5 * MAX_PANEL),
+                (20, 0.25 * MAX_PANEL),
+            ] {
+                let other = mass_properties_of(&regions, points, panel).unwrap();
+                let pairs = [
+                    (base.mass.kilograms(), other.mass.kilograms()),
+                    (base.volume.cubic_meters(), other.volume.cubic_meters()),
+                    (
+                        base.center_of_gravity.meters(),
+                        other.center_of_gravity.meters(),
+                    ),
+                    (
+                        base.axial_moment_of_inertia.kilogram_square_meters(),
+                        other.axial_moment_of_inertia.kilogram_square_meters(),
+                    ),
+                    (
+                        base.transverse_moment_of_inertia.kilogram_square_meters(),
+                        other.transverse_moment_of_inertia.kilogram_square_meters(),
+                    ),
+                ];
+                for (a, b) in pairs {
+                    assert!(
+                        rel(a, b) < 4e-15,
+                        "{points} points, panel {panel}: {a} vs {b}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn arc_points_use_the_given_end_points() {
+        // The product forms reproduce the arc's far end point from its
+        // near one.
+        let profile = Profile::builder(meters(0.0), meters(0.0))
+            .arc_to(meters(3.0), meters(0.5), meters(18.5), Curvature::Convex)
+            .build()
+            .unwrap();
+        let Curve::Arc { circle, u1, .. } = profile.pieces[0].curve else {
+            panic!("expected an arc");
+        };
+        let (dx, r) = circle.point(u1);
+        assert!((dx - 3.0).abs() < 4e-15);
+        assert!((r - 0.5).abs() < 4e-15);
+        // The centre is at distance R from both ends.
+        let xc = circle.center_x();
+        let yc = -circle.radius * libm::cos(circle.theta0);
+        assert!(rel(libm::hypot(xc, yc), 18.5) < 1e-15);
+        assert!(rel(libm::hypot(3.0 - xc, 0.5 - yc), 18.5) < 1e-15);
+    }
+}
