@@ -343,6 +343,21 @@ pub enum Error {
         /// The lowest and highest Mach number of the second table.
         second: (f64, f64),
     },
+    /// A fit of a shift of the centre of gravity
+    /// ([`crate::truing::LiftMomentCorrection::CenterOfGravityShift`]) was
+    /// stopped by a value of the overturning moment table at a Mach number
+    /// that the shots do not fly: the shift that the observations ask for
+    /// takes that value to zero or through it. The shift must leave every
+    /// value of the table with its sign, over the whole table and not only
+    /// over the Mach numbers flown.
+    CorrectionLimitedByTable {
+        /// The parameter concerned.
+        parameter: &'static str,
+        /// Its index in the list of fitted parameters.
+        index: usize,
+        /// The Mach number of the value of the table that stops the shift.
+        mach: f64,
+    },
 }
 
 impl fmt::Display for Error {
@@ -468,6 +483,14 @@ impl fmt::Display for Error {
             } => write!(
                 f,
                 "the fitted parameter {index} ({parameter}) cannot be determined from the observations: {reason}"
+            ),
+            Self::CorrectionLimitedByTable {
+                parameter,
+                index,
+                mach,
+            } => write!(
+                f,
+                "the fitted parameter {index} ({parameter}) cannot be determined from the observations: the shift of the centre of gravity that they ask for takes the overturning moment coefficient to zero or through it at Mach {mach}, a Mach number outside those of the shots between the muzzle and the observations; the shift must leave every value of the overturning moment table with its sign, over the whole table and not only over the Mach numbers flown, so this table cannot carry the correction; a scale factor (LiftMomentCorrection::LiftForceScale or LiftMomentCorrection::OverturningMomentScale) has no such limit"
             ),
             Self::FitNotConverged {
                 iterations,

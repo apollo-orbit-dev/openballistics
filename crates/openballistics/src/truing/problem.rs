@@ -10,7 +10,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::correction::shifted_within_domain;
+use super::correction::{shift_limit, shifted_within_domain};
 use super::{
     Configuration, Estimate, ExpectedPrecision, LiftMomentCorrection, ObservationUncertainty,
     Parameter, Truing, TruingResult,
@@ -22,7 +22,7 @@ use crate::stability::{CoefficientKind, shifted_overturning_moment};
 use crate::statistics::{
     SingularValueDecomposition, check_level, dot, normal_quantile, student_t_quantile,
 };
-use crate::trajectory::{Shot, Variation, Wind, WindModel, is_domain_error};
+use crate::trajectory::{Shot, TrajectoryPoint, Variation, Wind, WindModel, is_domain_error};
 use crate::units::{Angle, Length, Velocity};
 
 /// Relative size of the central-difference steps.
@@ -57,7 +57,7 @@ const REASON_EDGE: &str = "the observations drive the correction to a coefficien
 /// Why a correction of the overturning moment that the iteration has
 /// driven to the limit of gyroscopic stability refuses the fit.
 const REASON_STABILITY: &str = "the correction that the observations ask for makes the \
-     projectile gyroscopically unstable (a smaller overturning moment coefficient would be \
+     projectile gyroscopically unstable (a larger overturning moment coefficient would be \
      needed than a gyroscopic stability factor above 1 allows), and the model has no yaw of \
      repose there: the overturning moment table cannot carry this correction; a factor on the \
      lift force table (LiftMomentCorrection::LiftForceScale) leaves the stability as it is and \
@@ -473,16 +473,54 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
         })
     }
 
-    /// Whether a trajectory error of a trial step is the correction leaving
-    /// the domain of the model: a corrected projectile that is not
-    /// gyroscopically stable, or a corrected table that cannot be built.
-    fn correction_edge(&self, e: &Error) -> Option<Edge> {
+    /// Whether the trajectory error `e` at the parameters `theta` is the
+    /// correction leaving the domain of the model: a corrected table that
+    /// cannot be built, or a projectile that the correction makes
+    /// gyroscopically unstable.
+    ///
+    /// The instability is the correction's only if the correction is
+    /// carried by the overturning moment (a factor on the lift force does
+    /// not enter the stability factor) and the projectile is stable at
+    /// the same parameters with the correction at its neutral value (the
+    /// factor 1, the shift 0). That covers a projectile which the
+    /// correction and another parameter make unstable together and neither
+    /// alone: without the correction it is stable. A projectile that is
+    /// unstable with the neutral correction too is made so by the other
+    /// parameters (the muzzle velocity, say, where the moment coefficient
+    /// rises with the Mach number), and its error is not an edge of the
+    /// correction.
+    fn correction_edge(&self, e: &Error, theta: &[f64]) -> Option<Edge> {
         self.truing.correction.as_ref()?;
         match e {
-            Error::GyroscopicallyUnstable { .. } => Some(Edge::Stability),
+            Error::GyroscopicallyUnstable { .. } => {
+                let neutral = self.with_neutral_moment_correction(theta)?;
+                self.predict(&neutral).is_ok().then_some(Edge::Stability)
+            }
             Error::CoefficientPerturbationInvalid { .. } => Some(Edge::Coefficient),
             _ => None,
         }
+    }
+
+    /// The parameters `theta` with a correction of the overturning moment
+    /// (its scale factor, or the shift of the centre of gravity) at its
+    /// neutral value. `None` if no such correction is fitted.
+    fn with_neutral_moment_correction(&self, theta: &[f64]) -> Option<Vec<f64>> {
+        let mut neutral = theta.to_vec();
+        let mut found = false;
+        for (p, t) in self.parameters.iter().zip(neutral.iter_mut()) {
+            match p {
+                Parameter::OverturningMomentScale => {
+                    *t = 1.0;
+                    found = true;
+                }
+                Parameter::CenterOfGravityShift => {
+                    *t = 0.0;
+                    found = true;
+                }
+                _ => {}
+            }
+        }
+        found.then_some(neutral)
     }
 
     /// Whether the correction at these parameters has arrived at an end of
@@ -513,7 +551,7 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
             // A model evaluated outside its domain is the trial step's
             // fault: shorten it.
             Err(e) if is_domain_error(&e) => Trial::Shorten { edge: None },
-            Err(e) => match self.correction_edge(&e) {
+            Err(e) => match self.correction_edge(&e, theta) {
                 Some(edge) => Trial::Shorten { edge: Some(edge) },
                 None => Trial::Failed(e),
             },
@@ -528,6 +566,44 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
 
     /// The predictions with `parameters` in place of the fitted ones.
     fn predict_with(&self, parameters: &[Parameter], theta: &[f64]) -> Result<Vec<f64>, Error> {
+        let mut predictions = Vec::with_capacity(self.observed.len());
+        let mut crosswinds: Vec<f64> = Vec::new();
+        for (p, &t) in parameters.iter().zip(theta) {
+            if matches!(p, Parameter::Crosswind { .. }) {
+                crosswinds.push(t);
+            }
+        }
+        for (c, prepared) in self.prepared.iter().enumerate() {
+            let table = self.flight(parameters, theta, c, prepared, &prepared.distances)?;
+            for (o, &i) in prepared
+                .configuration
+                .observations
+                .iter()
+                .zip(&prepared.index)
+            {
+                let point = table.get(i).ok_or(Error::InvalidParameter {
+                    parameter: "observation distance",
+                    value: o.distance.meters(),
+                    expected: "a distance reached by the trajectory",
+                })?;
+                predictions.push(o.measurement.predicted(point));
+            }
+        }
+        // The prediction of the observation "w = 0" is w itself.
+        predictions.extend(crosswinds);
+        Ok(predictions)
+    }
+
+    /// The trajectory of configuration `c` at `distances`, with the
+    /// values `theta` of `parameters`.
+    fn flight(
+        &self,
+        parameters: &[Parameter],
+        theta: &[f64],
+        c: usize,
+        prepared: &Prepared<'c, 'a, D, A, W>,
+        distances: &[Length],
+    ) -> Result<Vec<TrajectoryPoint>, Error> {
         let mut velocity = None;
         let mut scale = 1.0;
         let mut corrections = Vec::new();
@@ -551,8 +627,7 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
                 Parameter::Crosswind { configuration } => crosswinds.push((*configuration, t)),
             }
         }
-        let mut predictions = Vec::with_capacity(self.observed.len());
-        for (c, prepared) in self.prepared.iter().enumerate() {
+        {
             let shot = prepared.configuration.shot;
             let mut variation = Variation::nominal(shot);
             if let Some(v) = velocity {
@@ -592,24 +667,8 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
                     Velocity::from_meters_per_second(*w),
                 );
             }
-            let table = shot.varied(&variation)?.trajectory(&prepared.distances)?;
-            for (o, &i) in prepared
-                .configuration
-                .observations
-                .iter()
-                .zip(&prepared.index)
-            {
-                let point = table.get(i).ok_or(Error::InvalidParameter {
-                    parameter: "observation distance",
-                    value: o.distance.meters(),
-                    expected: "a distance reached by the trajectory",
-                })?;
-                predictions.push(o.measurement.predicted(point));
-            }
+            shot.varied(&variation)?.trajectory(distances)
         }
-        // The prediction of the observation "w = 0" is w itself.
-        predictions.extend(crosswinds.iter().map(|(_, w)| *w));
-        Ok(predictions)
     }
 
     /// Weighted residuals and χ².
@@ -641,6 +700,18 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
         theta: &[f64],
         step: f64,
     ) -> Result<Vec<Vec<f64>>, Error> {
+        self.jacobian_at(parameters, theta, step)
+            .map_err(|(e, _)| e)
+    }
+
+    /// As [`Self::jacobian_with`]; an error comes with the parameters of
+    /// the difference step at which the model failed.
+    fn jacobian_at(
+        &self,
+        parameters: &[Parameter],
+        theta: &[f64],
+        step: f64,
+    ) -> Result<Vec<Vec<f64>>, (Error, Vec<f64>)> {
         let scales = Self::scales_of(parameters, theta);
         let mut columns: Vec<Vec<f64>> = Vec::with_capacity(theta.len());
         for (j, &s) in scales.iter().enumerate() {
@@ -654,8 +725,14 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
             *tp = t + h;
             *tm = t - h;
             let width = *tp - *tm;
-            let fp = self.predict_with(parameters, &plus)?;
-            let fm = self.predict_with(parameters, &minus)?;
+            let fp = match self.predict_with(parameters, &plus) {
+                Ok(f) => f,
+                Err(e) => return Err((e, plus)),
+            };
+            let fm = match self.predict_with(parameters, &minus) {
+                Ok(f) => f,
+                Err(e) => return Err((e, minus)),
+            };
             columns.push(
                 fp.iter()
                     .zip(&fm)
@@ -778,12 +855,26 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
     }
 
     /// The refusal of a fit whose correction is held at the edge of its
-    /// domain.
-    fn edge_refusal(&self, edge: Edge) -> Option<Error> {
+    /// domain. `shortened` is the estimate and the last trial step from it
+    /// that left the domain of the correction, if there was one.
+    fn edge_refusal(&self, edge: Edge, shortened: Option<(&[f64], &[f64])>) -> Option<Error> {
         let index = self
             .parameters
             .iter()
             .position(Parameter::is_lift_moment_correction)?;
+        let name = self
+            .parameters
+            .get(index)
+            .map_or("fitted parameter", Parameter::name);
+        if let (Edge::Coefficient, Some((theta, trial))) = (edge, shortened) {
+            if let Some(mach) = self.unflown_limit(index, theta, trial) {
+                return Some(Error::CorrectionLimitedByTable {
+                    parameter: name,
+                    index,
+                    mach,
+                });
+            }
+        }
         // At the limit of stability the drift of the model is still of its
         // own sign. Observations of the other sign end there too (they ask
         // for an ever larger moment coefficient), and are told apart from
@@ -797,13 +888,94 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
             },
         };
         Some(Error::ParametersNotIdentifiable {
-            parameter: self
-                .parameters
-                .get(index)
-                .map_or("fitted parameter", Parameter::name),
+            parameter: name,
             index,
             reason,
         })
+    }
+
+    /// The Mach number of the value of the overturning moment table that
+    /// stops the shift of the centre of gravity (parameter `index`) on its
+    /// way from the estimate `theta` to the trial step `trial`, if the
+    /// trial left the domain of the correction only at Mach numbers that
+    /// the shots do not fly.
+    ///
+    /// The Mach numbers flown by a configuration are taken as the interval
+    /// spanned by the Mach numbers of its trajectory at the muzzle and at
+    /// the observation distances, at the estimate. The table shifted by
+    /// the trial keeps the sign of the table over that interval if it
+    /// does at the two ends of the interval and at every node inside it
+    /// (between nodes neither interpolation passes beyond the values at
+    /// the nodes). If it does for every configuration, the trial would
+    /// have been a projectile of the same kind over the whole of every
+    /// flight, and was refused for values of the table that no flight
+    /// reads; the one named is the first to reach zero ([`shift_limit`]).
+    ///
+    /// `None` for another correction, for a trial inside the domain, when
+    /// the shifted table reaches zero or changes sign at a Mach number
+    /// flown (the observations then ask for a moment coefficient of zero
+    /// in the flight itself, a drift without bound), and when a flight
+    /// cannot be computed.
+    fn unflown_limit(&self, index: usize, theta: &[f64], trial: &[f64]) -> Option<f64> {
+        let Some(LiftMomentCorrection::CenterOfGravityShift { normal_force }) =
+            &self.truing.correction
+        else {
+            return None;
+        };
+        if !matches!(
+            self.parameters.get(index),
+            Some(Parameter::CenterOfGravityShift)
+        ) {
+            return None;
+        }
+        let (from, to) = (*theta.get(index)?, *trial.get(index)?);
+        // The nearest limit among the tables of the configurations.
+        let mut nearest: Option<(f64, f64)> = None;
+        for (c, prepared) in self.prepared.iter().enumerate() {
+            let Some(moment) = prepared
+                .configuration
+                .shot
+                .projectile()
+                .spin()
+                .and_then(|spin| spin.overturning_moment())
+            else {
+                continue;
+            };
+            let Some((mach, distance)) = shift_limit(moment, normal_force, from, to).ok()? else {
+                continue;
+            };
+            if nearest.is_none_or(|(_, least)| distance < least) {
+                nearest = Some((mach, distance));
+            }
+            // The muzzle, then the observation distances (sorted, distinct).
+            let mut distances = Vec::with_capacity(prepared.distances.len() + 1);
+            if prepared.distances.first().is_none_or(|d| d.meters() > 0.0) {
+                distances.push(Length::from_meters(0.0));
+            }
+            distances.extend_from_slice(&prepared.distances);
+            let flight = self
+                .flight(self.parameters, theta, c, prepared, &distances)
+                .ok()?;
+            let lowest = flight.iter().map(|p| p.mach).fold(f64::INFINITY, f64::min);
+            let highest = flight
+                .iter()
+                .map(|p| p.mach)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let shifted = shifted_overturning_moment(moment, normal_force, to).ok()?;
+            let inside = shifted
+                .points()
+                .map(|(mach, _)| mach)
+                .filter(|mach| *mach > lowest && *mach < highest);
+            for mach in [lowest, highest].into_iter().chain(inside) {
+                let old = moment.coefficient(mach).ok()?;
+                let new = shifted.coefficient(mach).ok()?;
+                let same_sign = (old > 0.0 && new > 0.0) || (old < 0.0 && new < 0.0);
+                if !same_sign {
+                    return None;
+                }
+            }
+        }
+        nearest.map(|(mach, _)| mach)
     }
 
     /// The factor on the lift force table that the observations ask for,
@@ -852,6 +1024,9 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
         // The edge at which, in the last iteration, a trial step was last
         // shortened because the correction left its domain.
         let mut at_edge: Option<Edge> = None;
+        // The last trial step of that iteration that left the domain of
+        // the correction itself (a coefficient of zero or beyond).
+        let mut outside: Option<Vec<f64>> = None;
         while iterations < self.truing.max_iterations {
             iterations += 1;
             // A correction that the iteration has moved to an end of its
@@ -860,20 +1035,21 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
             // observations want without limit, which is a drift of zero).
             // No correction of the table reproduces the observations.
             if iterations > 1 && self.correction_at_end(&theta) {
-                if let Some(refusal) = self.edge_refusal(Edge::Coefficient) {
+                if let Some(refusal) = self.edge_refusal(Edge::Coefficient, None) {
                     return Err(refusal);
                 }
             }
-            let columns = match self.jacobian(&theta, DIFFERENCE_STEP) {
+            let columns = match self.jacobian_at(self.parameters, &theta, DIFFERENCE_STEP) {
+                Ok(columns) => columns,
                 // The difference steps about an estimate that the iteration
                 // has moved to the edge of the correction's domain leave
                 // it. (At the starting point that is an error of the shot
                 // as given, and is returned as it is.)
-                Err(e) if iterations > 1 => match self.correction_edge(&e) {
-                    Some(edge) => return Err(self.edge_refusal(edge).unwrap_or(e)),
+                Err((e, at)) if iterations > 1 => match self.correction_edge(&e, &at) {
+                    Some(edge) => return Err(self.edge_refusal(edge, None).unwrap_or(e)),
                     None => return Err(e),
                 },
-                other => other?,
+                Err((e, _)) => return Err(e),
             };
             let linearization = self.linearize(columns)?;
             let scales = self.scales(&theta);
@@ -921,6 +1097,7 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
             let mut accepted = false;
             let mut last_error = None;
             at_edge = None;
+            outside = None;
             for _ in 0..DAMPING_INCREASES {
                 let delta = Self::step(&linearization, &residuals, damping);
                 let trial: Vec<f64> = theta.iter().zip(&delta).map(|(t, d)| t + d).collect();
@@ -936,6 +1113,9 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
                     Trial::Evaluated(..) => damping *= 10.0,
                     Trial::Shorten { edge } => {
                         at_edge = edge.or(at_edge);
+                        if edge == Some(Edge::Coefficient) {
+                            outside = Some(trial);
+                        }
                         damping *= 10.0;
                     }
                     Trial::Failed(e) => {
@@ -949,7 +1129,8 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
                 if let Some(e) = last_error {
                     return Err(e);
                 }
-                if let Some(refusal) = at_edge.and_then(|edge| self.edge_refusal(edge)) {
+                let shortened = outside.as_deref().map(|trial| (theta.as_slice(), trial));
+                if let Some(refusal) = at_edge.and_then(|edge| self.edge_refusal(edge, shortened)) {
                     return Err(refusal);
                 }
                 return Err(Error::FitNotConverged {
@@ -960,7 +1141,8 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
         }
         if !converged {
             let edge = at_edge.or(self.correction_at_end(&theta).then_some(Edge::Coefficient));
-            if let Some(refusal) = edge.and_then(|edge| self.edge_refusal(edge)) {
+            let shortened = outside.as_deref().map(|trial| (theta.as_slice(), trial));
+            if let Some(refusal) = edge.and_then(|edge| self.edge_refusal(edge, shortened)) {
                 return Err(refusal);
             }
             return Err(Error::FitNotConverged {
@@ -1219,6 +1401,58 @@ mod tests {
                     parameters[0]
                 );
             }
+        }
+    }
+
+    /// A trial shift of the centre of gravity that leaves the domain of
+    /// the correction is stopped by a value that is not flown only if the
+    /// shifted table keeps its sign over the Mach numbers of the flight.
+    /// The flight here is from Mach 800/340.3 = 2.35 down (speed of sound
+    /// of the standard atmosphere at sea level) and stays supersonic over
+    /// 400 m, so above Mach 1.2. With C_Nα = 2.5:
+    ///
+    /// - C_Mα = 3 up to Mach 4 and 0.2 at Mach 5: the value at Mach 5 is
+    ///   zero at Δ = −0.08; a trial of −0.2 leaves 2.5 over the flight, so
+    ///   the limit is the value at Mach 5; a trial of −0.05 is inside the
+    ///   domain; a trial of −1.3 takes the flight through zero too;
+    /// - constant C_Mα = 3 (nodes at Mach 0 and 5, neither flown): a trial
+    ///   of −1.3 takes the whole table through zero, the flight with it;
+    /// - C_Mα = 3 with 0.2 at Mach 2, which is flown: a trial of −0.2 is
+    ///   stopped in the flight.
+    ///
+    /// A scale factor has no such limit.
+    #[test]
+    fn a_shift_is_limited_by_an_unflown_value_only_if_the_flight_keeps_its_sign() {
+        let table = |points: &[(f64, f64)]| CoefficientTable::new(points).unwrap();
+        let observations = [windage(200.0, 0.0), windage(400.0, 0.0)];
+        let limit = |moment: CoefficientTable, correction: usize, from: f64, to: f64| {
+            let shot = shot(spin().with_overturning_moment(moment));
+            let configurations = [Configuration::new(&shot, &observations)];
+            let truing = Truing::new()
+                .with_lift_moment_correction(carriers()[correction].clone())
+                .with_earth_rotation_required(false);
+            let parameters = truing.parameters();
+            let problem = Problem::new(&truing, &parameters, &configurations).unwrap();
+            problem.unflown_limit(0, &[from], &[to])
+        };
+        let far = table(&[(0.0, 3.0), (4.0, 3.0), (5.0, 0.2)]);
+        assert_eq!(limit(far.clone(), 2, 0.0, -0.2), Some(5.0));
+        assert_eq!(limit(far.clone(), 2, -0.07, -0.2), Some(5.0));
+        assert_eq!(limit(far.clone(), 2, 0.0, -0.05), None);
+        assert_eq!(limit(far.clone(), 2, 0.0, -1.3), None);
+        assert_eq!(limit(far.clone(), 2, 0.0, f64::NAN), None);
+        assert_eq!(limit(constant(3.0), 2, 0.0, -1.3), None);
+        assert_eq!(limit(constant(3.0), 2, -1.19, -1.3), None);
+        let flown = table(&[(0.0, 3.0), (1.9, 3.0), (2.0, 0.2), (2.1, 3.0), (5.0, 3.0)]);
+        // (Its flight can be computed: the answer is not for want of one.)
+        assert!(
+            shot(spin().with_overturning_moment(flown.clone()))
+                .trajectory(&[Length::from_meters(0.0), Length::from_meters(400.0)])
+                .is_ok_and(|points| points.iter().all(|p| p.mach > 1.2 && p.mach < 2.36))
+        );
+        assert_eq!(limit(flown, 2, 0.0, -0.2), None);
+        for scale in [0, 1] {
+            assert_eq!(limit(far.clone(), scale, 1.0, -0.2), None);
         }
     }
 

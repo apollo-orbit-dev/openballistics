@@ -406,6 +406,17 @@ impl From<&BindingError> for ErrorObject {
                 reason: Some(reason),
                 ..base
             },
+            Error::CorrectionLimitedByTable {
+                parameter,
+                index,
+                mach,
+            } => Self {
+                kind: "CorrectionLimitedByTable",
+                parameter: Some(parameter),
+                index: Some(index),
+                mach: Some(mach),
+                ..base
+            },
             Error::FitNotConverged {
                 iterations,
                 chi_squared,

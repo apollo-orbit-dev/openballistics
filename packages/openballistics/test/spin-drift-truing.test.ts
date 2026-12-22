@@ -196,6 +196,48 @@ describe("truing the lift-to-moment ratio", () => {
     refused(() => truedCoefficientUncertainties(plain), "InvalidInput");
   });
 
+  it("names the Mach number of a value that stops a shift and is not flown", () => {
+    // The overturning moment is 3 up to Mach 4 and 0.2 at Mach 5; the shot
+    // flies below Mach 2.4. The truth has the moment divided by 1.25 over
+    // the flight (2.4 = 3 + 2.5 Δ, Δ = -0.24), but the value at Mach 5 is
+    // zero at Δ = -0.08 already.
+    const far: CoefficientTable = {
+      points: [
+        [0, 3.0],
+        [4, 3.0],
+        [5, 0.2],
+      ],
+      interpolation: "linear",
+    };
+    const model = shotWith({ ...spin, overturningMoment: far });
+    const truth = shotWith({ ...spin, overturningMoment: constant(2.4) });
+    const observations = windages(truth, 1e-3);
+    let thrown: unknown;
+    try {
+      fitTruing([{ shot: model, observations }], {
+        liftMomentCorrection: { kind: "centerOfGravityShift", normalForce: constant(2.5) },
+      });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(InvalidInputError);
+    const details = (thrown as InvalidInputError).details;
+    expect(details).toEqual({
+      kind: "CorrectionLimitedByTable",
+      parameter: "centre of gravity shift",
+      index: 0,
+      mach: 5,
+    });
+    expect((thrown as InvalidInputError).message).toContain("over the whole table");
+    // The table that ends at Mach 4 is the same over the flight and
+    // carries the shift.
+    const shorter = shotWith({ ...spin, overturningMoment: { ...far, points: far.points.slice(0, 2) } });
+    const fit = fitTruing([{ shot: shorter, observations }], {
+      liftMomentCorrection: { kind: "centerOfGravityShift", normalForce: constant(2.5) },
+    });
+    expect(Math.abs(fit.estimates[0]!.value + 0.24)).toBeLessThan(1e-6);
+  });
+
   it("does not apply a correction outside its domain", () => {
     // A result that was stored and altered, or built by hand: a scale
     // factor must be finite and positive, and a shift must leave the

@@ -1478,9 +1478,21 @@ flagged result, in four cases, each with its own reason in the error:
   gyroscopically unstable (a carrier on the overturning moment and a
   drift below 1/S_g of the model's). The observations may determine the
   factor well; it is the carrier that cannot hold it, and the reason
-  names the lift force table, which can;
+  names the lift force table, which can. This reason is given only when
+  the correction is what makes the projectile unstable: with the
+  correction at its neutral value and the other fitted parameters as
+  they are, the projectile is stable. A projectile that another fitted
+  parameter makes unstable (a muzzle velocity, say) is reported as
+  `GyroscopicallyUnstable`, whatever carries the correction;
 - as for every fit, parameters that cannot be told apart, such as a
   correction and a zero offset from windages at one distance.
+
+A shift of the centre of gravity must leave every value of the
+overturning moment table with its sign, over the whole table and not only
+where the shots fly. A shift that the observations ask for and that is
+stopped by a value at a Mach number that is not flown is refused with
+`CorrectionLimitedByTable`, which gives that Mach number. A scale factor
+has no such limit.
 
 There is no prior on the correction.
 

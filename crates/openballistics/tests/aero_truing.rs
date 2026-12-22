@@ -1043,6 +1043,288 @@ fn a_smaller_drift_is_carried_by_the_moment_only_while_the_projectile_is_stable(
     }
 }
 
+/// The closed-form case at another muzzle velocity (m/s).
+fn shot_at(spin: SpinProperties, model: Model, muzzle_velocity: f64) -> TestShot {
+    Shot::new(
+        Projectile::from_mass_and_diameter(
+            ConstantDrag::new(DRAG).unwrap(),
+            Mass::from_grains(168.0),
+            Length::from_inches(0.308),
+            1.0,
+        )
+        .unwrap()
+        .with_spin(spin),
+        UniformAtmosphere::new(
+            Density::from_kilograms_per_cubic_meter(DENSITY),
+            Velocity::from_meters_per_second(340.0),
+            Temperature::from_kelvin(288.15),
+        )
+        .unwrap(),
+        Velocity::from_meters_per_second(muzzle_velocity),
+    )
+    .with_model(model)
+    .with_integrator(tight())
+}
+
+/// An overturning moment coefficient that is MOMENT up to Mach 2.36 and
+/// rises linearly to 7 at Mach 2.5 (illustrative, chosen so that a
+/// muzzle velocity a little above V0 makes the projectile unstable).
+fn rising_moment(mach: f64) -> f64 {
+    if mach <= 2.36 {
+        MOMENT
+    } else {
+        MOMENT + (7.0 - MOMENT) * (mach - 2.36) / (2.5 - 2.36)
+    }
+}
+
+/// `spin` with Magnus tables of zero, which the Lieske–Reiter form of the
+/// yaw of repose asks for (it is then the classical form but for its
+/// iteration).
+fn without_magnus(spin: SpinProperties) -> SpinProperties {
+    spin.with_magnus_force(constant(0.0))
+        .with_magnus_moment(constant(0.0))
+}
+
+fn rising_moment_table() -> CoefficientTable {
+    CoefficientTable::with_interpolation(
+        &[(0.0, MOMENT), (2.36, MOMENT), (2.5, 7.0)],
+        Interpolation::Linear,
+    )
+    .unwrap()
+}
+
+/// Windages `fraction` times those of `truth`, and its heights above the
+/// line of sight, at RANGES, each to 1 mm.
+fn windages_and_heights(truth: &TestShot, fraction: f64) -> Vec<Observation> {
+    let table = truth.trajectory(&meters(&RANGES)).unwrap();
+    let mut observations = Vec::new();
+    for (&x, point) in RANGES.iter().zip(&table) {
+        observations.push(Observation::windage(
+            Length::from_meters(x),
+            Length::from_meters(fraction * point.windage.meters()),
+            Length::from_meters(1e-3),
+        ));
+        observations.push(Observation::height(
+            Length::from_meters(x),
+            point.height_above_line_of_sight,
+            Length::from_meters(1e-3),
+        ));
+    }
+    observations
+}
+
+/// A projectile that another fitted parameter makes unstable is reported
+/// as unstable, whatever carries the correction: the correction is not
+/// blamed for it.
+///
+/// The moment coefficient of the model rises above Mach 2.36, and the
+/// observations (heights and windages) are those of a shot at 840 m/s
+/// whose drift is the model's own (a flat moment coefficient, factor 1).
+/// The muzzle velocity is fitted with the correction. At 840 m/s the
+/// model's projectile has S_g < 1 at the muzzle with the correction at
+/// its neutral value (McCoy (10.85), computed here; S_g does not depend
+/// on the velocity but through the coefficient), so the iteration is
+/// stopped by the muzzle velocity on its way there. Each carrier returns
+/// the error of the trajectory, as the fit without a correction does; no
+/// carrier is told that its correction makes the projectile unstable or
+/// that another carrier would do.
+#[test]
+fn an_instability_that_the_correction_does_not_cause_is_reported_as_it_is() {
+    assert!(muzzle_stability(rising_moment(V0 / 340.0)) > 1.0);
+    assert!(muzzle_stability(rising_moment(840.0 / 340.0)) < 1.0);
+    for model in [CLASSICAL, LIESKE_REITER] {
+        let shot = test_shot(
+            without_magnus(spin_with(constant(LIFT), rising_moment_table())),
+            model,
+        );
+        let truth = shot_at(without_magnus(test_spin()), model, 840.0);
+        let observations = windages_and_heights(&truth, 1.0);
+        let configurations = [Configuration::new(&shot, &observations)];
+        let mut fits = vec![Truing::new().with_muzzle_velocity(true)];
+        for correction in [
+            LiftMomentCorrection::LiftForceScale,
+            LiftMomentCorrection::OverturningMomentScale,
+            shift_carrier(),
+        ] {
+            fits.push(truing(correction).with_muzzle_velocity(true));
+        }
+        for fit in fits {
+            let result = fit.fit(&configurations);
+            assert!(
+                matches!(
+                    result,
+                    Err(Error::GyroscopicallyUnstable { stability_factor })
+                        if stability_factor <= 1.0
+                ),
+                "{model:?}, {fit:?}: {result:?}"
+            );
+        }
+    }
+}
+
+/// A projectile that the correction and another fitted parameter make
+/// unstable together, and neither alone, is refused for the correction:
+/// with the correction at its neutral value and the other parameters as
+/// they are in the trial, the projectile is stable.
+///
+/// The observations are those of a shot at 815 m/s with 0.8 times the
+/// drift. On the overturning moment that needs the factor 1.25 (drift as
+/// 1/C_Mα), or the shift Δ = 0.25 C_Mα/C_Nα = 0.3 calibres. By McCoy
+/// (10.85), computed here: the model at 815 m/s without a correction is
+/// stable, the model at V0 with either correction is stable, and at
+/// 815 m/s with either correction it is not. So the two moment carriers
+/// refuse with the reason of stability, which says that a larger moment
+/// coefficient would be needed than stability allows and that a factor
+/// on the lift force table can carry the correction; and it can: that fit
+/// returns 815 m/s and the factor 0.8.
+///
+/// Tolerance of the factor: the model's moment coefficient is larger than
+/// the truth's above Mach 2.36 only, which the shot at 815 m/s leaves
+/// within ln(815/802.4)/k = 19.2 m (k the drag rate, 802.4 m/s being Mach
+/// 2.36); there the sideways acceleration of the model is smaller by at
+/// most 1 − 3/C_Mα(815 m/s) = 26 %. A windage at range X is the sideways
+/// acceleration integrated twice, in which the first 19.2 m have a weight
+/// below 2 × 19.2/X, so the model's windage is that of the truth less at
+/// most 2 × 0.192 × 26.2 % = 10.1 % at 100 m (less farther out), and the
+/// factor lies between 0.8 and 0.8/0.89.
+#[test]
+fn an_instability_that_needs_the_correction_is_the_corrections() {
+    let fraction = 0.8;
+    let at_muzzle = rising_moment(815.0 / 340.0);
+    let shift = (1.0 / fraction - 1.0) * MOMENT / NORMAL_FORCE;
+    assert!(muzzle_stability(at_muzzle) > 1.0);
+    assert!(muzzle_stability(MOMENT / fraction) > 1.0);
+    assert!(muzzle_stability(MOMENT + shift * NORMAL_FORCE) > 1.0);
+    assert!(muzzle_stability(at_muzzle / fraction) < 1.0);
+    assert!(muzzle_stability(at_muzzle + shift * NORMAL_FORCE) < 1.0);
+    let leaves = (815.0_f64 / (2.36 * 340.0)).ln() / drag_rate();
+    assert!(leaves < 19.3 && 2.0 * leaves / RANGES[0] * (1.0 - MOMENT / at_muzzle) < 0.11);
+    for model in [CLASSICAL, LIESKE_REITER] {
+        let shot = test_shot(
+            without_magnus(spin_with(constant(LIFT), rising_moment_table())),
+            model,
+        );
+        let truth = shot_at(without_magnus(test_spin()), model, 815.0);
+        let observations = windages_and_heights(&truth, fraction);
+        let configurations = [Configuration::new(&shot, &observations)];
+        let fit = truing(LiftMomentCorrection::LiftForceScale)
+            .with_muzzle_velocity(true)
+            .fit(&configurations)
+            .unwrap();
+        let velocity = fit.muzzle_velocity().unwrap().value.meters_per_second();
+        assert!((velocity - 815.0).abs() < 1.0, "{velocity}");
+        let k = fit.lift_force_scale().unwrap().value;
+        assert!(
+            k > fraction * (1.0 - 1e-3) && k < fraction / 0.89,
+            "k = {k}"
+        );
+        for (name, correction) in [
+            (
+                "overturning moment scale",
+                LiftMomentCorrection::OverturningMomentScale,
+            ),
+            ("centre of gravity shift", shift_carrier()),
+        ] {
+            let (parameter, reason) = refused(
+                truing(correction)
+                    .with_muzzle_velocity(true)
+                    .fit(&configurations),
+            );
+            assert_eq!(parameter, name);
+            assert!(reason.contains("gyroscopically unstable"), "{reason}");
+            // The direction: drift and stability both go as 1/C_Mα, so a
+            // smaller drift needs a larger coefficient than stability
+            // allows.
+            assert!(
+                reason.contains("a larger overturning moment coefficient would be needed"),
+                "{reason}"
+            );
+            assert!(!reason.contains("smaller"), "{reason}");
+            assert!(reason.contains("LiftForceScale"), "{reason}");
+            assert!(!reason.contains("twist"), "{reason}");
+        }
+    }
+}
+
+/// The domain of a shift of the centre of gravity is the whole table: the
+/// shift must leave every value of the overturning moment table with its
+/// sign, also at Mach numbers that no shot flies. A fit stopped by such a
+/// value says which, and does not send the user to the twist.
+///
+/// The moment coefficient is MOMENT up to Mach 4 and 0.2 at Mach 5; the
+/// flight is below Mach V0/340 = 2.36. The observations are 1.2 times the
+/// model's windages, which over the flight is the shift
+/// Δ = (1/1.2 − 1) C_Mα/C_Nα = −0.2 calibres; but the value at Mach 5 is
+/// zero at Δ = −0.2/2.5 = −0.08 already. The fit refuses with the Mach
+/// number 5. The table without its last node (the same over the flight)
+/// carries the correction: Δ = −0.2, to the tolerance of the relation
+/// windage ∝ 1/C_Mα (twice the bound of the closed form, as for the
+/// carriers above). So does a factor on the lift force of the full
+/// table: 1.2, to the same bound (the windage is linear in that factor
+/// to the order h_L²).
+#[test]
+fn a_shift_stopped_by_a_value_that_is_not_flown_names_its_mach_number() {
+    let full = CoefficientTable::with_interpolation(
+        &[(0.0, MOMENT), (4.0, MOMENT), (5.0, 0.2)],
+        Interpolation::Linear,
+    )
+    .unwrap();
+    let flown = CoefficientTable::with_interpolation(
+        &[(0.0, MOMENT), (4.0, MOMENT)],
+        Interpolation::Linear,
+    )
+    .unwrap();
+    const { assert!(V0 / 340.0 < 4.0) }
+    let bound = 2.0 * closed_form_bound(LIFT / MOMENT, RANGES[RANGES.len() - 1]);
+    for model in [CLASSICAL, LIESKE_REITER] {
+        let shot = test_shot(
+            without_magnus(spin_with(constant(LIFT), full.clone())),
+            model,
+        );
+        let values: Vec<f64> = windages(&shot, &RANGES).iter().map(|z| 1.2 * z).collect();
+        let observations = observe(&RANGES, &values, 1e-3);
+        let configurations = [Configuration::new(&shot, &observations)];
+        let error = truing(shift_carrier()).fit(&configurations).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                Error::CorrectionLimitedByTable {
+                    parameter: "centre of gravity shift",
+                    index: 0,
+                    mach,
+                } if mach == 5.0
+            ),
+            "{error:?}"
+        );
+        let text = error.to_string();
+        assert!(text.contains("at Mach 5,"), "{text}");
+        assert!(text.contains("over the whole table"), "{text}");
+        assert!(!text.contains("twist"), "{text}");
+
+        let shorter = test_shot(
+            without_magnus(spin_with(constant(LIFT), flown.clone())),
+            model,
+        );
+        let delta = truing(shift_carrier())
+            .fit(&[Configuration::new(&shorter, &observations)])
+            .unwrap()
+            .center_of_gravity_shift()
+            .unwrap()
+            .value;
+        assert!(
+            (delta + 0.2).abs() <= bound * MOMENT * 1.2 / NORMAL_FORCE,
+            "Δ = {delta}"
+        );
+        let k = truing(LiftMomentCorrection::LiftForceScale)
+            .fit(&configurations)
+            .unwrap()
+            .lift_force_scale()
+            .unwrap()
+            .value;
+        assert!((k / 1.2 - 1.0).abs() <= bound, "k = {k}");
+    }
+}
+
 /// The zero offset is added to the windage angle that a shot already has:
 /// a shot set 0.5 mrad to the right, observed where a shot set 0.6 mrad to
 /// the right with 1.2 times the lift force goes, has an offset of

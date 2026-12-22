@@ -51,6 +51,11 @@
  * - `ZeroNotConverged`, `LeadNotConverged`: an iteration did not converge.
  * - `ParametersNotIdentifiable`: a fit's observations cannot determine
  *   the fitted parameter `index` (named `parameter`); see `reason`.
+ * - `CorrectionLimitedByTable`: a fitted shift of the centre of gravity
+ *   (the fitted parameter `index`, named `parameter`) is stopped by a value
+ *   of the overturning moment table at the Mach number `mach`, which the
+ *   shots do not fly: the shift must leave every value of the table with
+ *   its sign, over the whole table.
  * - `FitNotConverged`: a fit did not converge (`iterations`, `chiSquared`).
  * - `SpecialFunctionNotConverged`: a statistical function or matrix
  *   decomposition did not converge (`function`).
@@ -166,6 +171,12 @@ export type ErrorDetails =
       readonly index: number;
       readonly reason: string;
     }
+  | {
+      readonly kind: "CorrectionLimitedByTable";
+      readonly parameter: string;
+      readonly index: number;
+      readonly mach: number;
+    }
   | { readonly kind: "FitNotConverged"; readonly iterations: number; readonly chiSquared: number }
   | {
       readonly kind: "ReferenceDataNotAvailable";
@@ -217,7 +228,7 @@ export class OpenBallisticsError extends Error {
  * `InvalidParameter`, `InvalidDragTable`, `InvalidCoefficientTable`,
  * `MissingProjectileData`, `RegionNotNested`, `Moore72SpeedOfSoundMissing`,
  * `Moore72LiftForceStep`, `CoefficientTablesDoNotOverlap`), or a fit's observations cannot determine its
- * parameters (`ParametersNotIdentifiable`).
+ * parameters (`ParametersNotIdentifiable`, `CorrectionLimitedByTable`).
  */
 export class InvalidInputError extends OpenBallisticsError {}
 
@@ -292,6 +303,7 @@ const CATEGORY: { readonly [K in ErrorKind]: typeof OpenBallisticsError } = {
   YawOfReposeTooLarge: OutOfRangeError,
   SpecialFunctionNotConverged: ConvergenceError,
   ParametersNotIdentifiable: InvalidInputError,
+  CorrectionLimitedByTable: InvalidInputError,
   FitNotConverged: ConvergenceError,
   RegionNotNested: InvalidInputError,
   ReferenceDataNotAvailable: NotAvailableError,

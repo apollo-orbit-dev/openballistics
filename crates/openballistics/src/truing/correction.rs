@@ -379,6 +379,47 @@ pub(super) fn shifted_within_domain(
     Ok(Some(shifted))
 }
 
+/// The value of the overturning moment table that stops a shift of the
+/// centre of gravity on its way from `from` calibres, inside the domain of
+/// the correction, to `calibers`, outside it: the Mach number of the node
+/// whose value C_Mα + Δ C_Nα reaches zero at the Δ nearest to `from`, and
+/// the distance |Δ − `from`| in calibres. `None` if no node of the table
+/// shifted by `calibers` is outside the domain
+/// ([`shifted_within_domain`]), or if `calibers` is not finite.
+///
+/// The value at a node is linear in Δ: with the old value C at Δ = 0 and
+/// the new value N at Δ = `calibers` it is zero at Δ = `calibers` C/(C − N).
+///
+/// # Errors
+///
+/// Those of [`shifted_overturning_moment`].
+pub(super) fn shift_limit(
+    moment: &CoefficientTable,
+    normal_force: &CoefficientTable,
+    from: f64,
+    calibers: f64,
+) -> Result<Option<(f64, f64)>, Error> {
+    if !calibers.is_finite() {
+        return Ok(None);
+    }
+    let shifted = shifted_overturning_moment(moment, normal_force, calibers)?;
+    let mut nearest: Option<(f64, f64)> = None;
+    for (mach, new) in shifted.points() {
+        let old = moment.coefficient(mach)?;
+        let same_sign = (old > 0.0 && new > 0.0) || (old < 0.0 && new < 0.0);
+        if same_sign || (old == 0.0 && new == 0.0) {
+            continue;
+        }
+        // (old ≠ new here: a node that fails has changed.)
+        let zero = calibers * old / (old - new);
+        let distance = libm::fabs(zero - from);
+        if nearest.is_none_or(|(_, least)| distance < least) {
+            nearest = Some((mach, distance));
+        }
+    }
+    Ok(nearest)
+}
+
 /// The error of a result without a fitted correction.
 fn no_correction() -> Error {
     Error::InvalidParameter {

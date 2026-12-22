@@ -42,7 +42,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reason names the hand of the twist and the sign convention); and when
   a correction of the overturning moment would make the projectile
   gyroscopically unstable (the reason names the lift force table, which
-  can carry it).
+  can carry it). A projectile that another fitted parameter makes
+  unstable, with the correction at its neutral value, is reported as
+  `Error::GyroscopicallyUnstable`.
+- `Error::CorrectionLimitedByTable` (kind `CorrectionLimitedByTable` in
+  JavaScript): a fitted shift of the centre of gravity is stopped by a
+  value of the overturning moment table at a Mach number that the shots
+  do not fly. The shift must leave every value of the table with its
+  sign; the error gives the Mach number of the value that reaches zero
+  first.
 - `Truing::expected_precision` (`ExpectedPrecision`,
   `ParameterStandardError`): the standard errors and correlations that a
   set of observations can give any of the parameters, from their kinds,

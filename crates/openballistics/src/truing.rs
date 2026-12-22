@@ -346,7 +346,29 @@
 //!     well the observations determine it. This is a limit of the
 //!     carrier, not of the data, and the reason says so: a factor on the
 //!     lift force table does not change the stability and carries a
-//!     correction of any size.
+//!     correction of any size. This reason is given only where the
+//!     correction is what makes the projectile unstable: it is carried by
+//!     the overturning moment, and the projectile of the trial step is
+//!     stable with the correction at its neutral value (the factor 1, the
+//!     shift 0) and the other parameters as they are in the step. That
+//!     includes a projectile which the correction and another fitted
+//!     parameter make unstable together and neither alone. A projectile
+//!     that is unstable with the neutral correction too (a fitted muzzle
+//!     velocity that takes it to Mach numbers where the table makes it
+//!     unstable, say) is not the correction's doing, whatever carries
+//!     the correction: the fit then goes on as a fit without a correction
+//!     does, and if it cannot, returns [`Error::GyroscopicallyUnstable`]
+//!     as it is.
+//!
+//! A shift of the centre of gravity has one more refusal, with an error
+//! of its own, [`Error::CorrectionLimitedByTable`]. The domain of the
+//! shift is the whole table: every value C_Mα + Δ C_Nα must keep the sign
+//! of C_Mα, also at Mach numbers that no shot of the fit flies. If the
+//! shift that the observations ask for is stopped by such a value, while
+//! the shifted table keeps its sign over the Mach numbers flown (the
+//! interval spanned by the Mach numbers at the muzzle and at the
+//! observation distances), the error gives the Mach number of the value
+//! that reaches zero first. A scale factor has no such limit.
 //!
 //! A correction and a zero offset fitted to windages at one distance are
 //! refused by the condition number, as are any parameters the data cannot
@@ -1177,6 +1199,9 @@ impl Truing {
     /// properties or without the table that carries it,
     /// [`Error::ParametersNotIdentifiable`] if the data cannot
     /// determine the parameters (see the module documentation),
+    /// [`Error::CorrectionLimitedByTable`] if a shift of the centre of
+    /// gravity is stopped by a value of the overturning moment table at a
+    /// Mach number that is not flown,
     /// [`Error::FitNotConverged`] if the iteration does not converge, and any
     /// error of the trajectories at the starting point.
     pub fn fit<D: DragModel, A: Atmosphere, W: WindModel>(
