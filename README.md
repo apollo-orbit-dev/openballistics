@@ -1474,11 +1474,13 @@ flagged result, in four cases, each with its own reason in the error:
 - the confidence interval of the correction reaches a coefficient of
   zero: the data do not establish the sign of the effect at the stated
   level;
-- the best-fitting correction is at or beyond a coefficient of zero:
-  least squares asks for a drift of the sign opposite to the model's, or
-  for none, after any fitted zero offset and crosswind. Mirrored windages
-  end here with any carrier, and the reason says to check the hand of
-  the twist and the sign of windage (positive to the right). Windages
+- least squares asks for a drift of the sign opposite to the model's, or
+  for none, after any fitted zero offset and crosswind. With a factor on
+  the lift force the estimate is then at or beyond a coefficient of
+  zero; with a correction of the overturning moment it is at the limit
+  of gyroscopic stability. Mirrored windages end here with any carrier,
+  and the reason says to check the hand of the twist and the sign of
+  windage (positive to the right). Windages
   whose uncertainty is comparable to the drift itself can end here too,
   by chance, although the model without a correction fits them; the
   reason says so, and states only where the estimate is. A correction

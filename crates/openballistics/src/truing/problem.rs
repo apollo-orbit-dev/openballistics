@@ -56,7 +56,7 @@ const REASON_EDGE: &str = "the observations drive the correction to a coefficien
      beyond: least squares asks for a drift of the sign opposite to that of the model, or for \
      none, after any fitted zero offset and crosswind; that is so when the windages are \
      mirrored (then check the hand of the twist and the sign convention of windage, positive \
-     to the right), and also when their uncertainty is comparable to the drift itself";
+     to the right), and can be so when their uncertainty is comparable to the drift itself";
 /// Why a correction of the overturning moment whose estimate has arrived
 /// at a zero of the corrected table refuses the fit.
 const REASON_MOMENT_ZERO: &str = "the observations drive the correction to a coefficient of \
@@ -85,7 +85,7 @@ const REASON_SIGN: &str = "the fit is stopped at the limit of gyroscopic stabili
      order the observations ask, after any fitted zero offset and crosswind, for a drift of \
      the sign opposite to that of the model, or for none; that is so when the windages are \
      mirrored (then check the hand of the twist and the sign convention of windage, positive \
-     to the right), and also when their uncertainty is comparable to the drift itself";
+     to the right), and can be so when their uncertainty is comparable to the drift itself";
 /// Why a parameter whose column of the Jacobian is not finite refuses the
 /// fit.
 const REASON_NOT_FINITE: &str = "the derivative of a prediction with respect to it is not \
