@@ -101,6 +101,11 @@ source and every numerical step under error control.
   an axisymmetric body built from straight and circular-arc profile
   segments, with inserts of other densities (core, penetrator, polymer
   tip) and cavities.
+- Empirical estimates of the spin damping, Magnus force, Magnus moment and
+  pitch damping coefficients from geometry
+  (`openballistics::estimation::spin73`, experimental): a partial port of
+  SPIN-73 (Picatinny Arsenal Technical Report 4588, 1973), as a separately
+  named option that nothing uses by default.
 - Reference projectile data (the separate crate `openballistics-data`):
   the spark-range measurements of ten 7.62 mm, caliber .50 and 5.56 mm
   projectiles (one of them, the APIT M20, in two tracer states) from
@@ -427,6 +432,89 @@ cylinder, boattail or flare), and `MassProperties::scaled_to_mass` rescales
 a result to a weighed mass, which is exact when the ratios between the
 parts' densities are right.
 
+### Spin damping, Magnus and pitch damping estimates from geometry (SPIN-73)
+
+`estimation::spin73::estimate_coefficients` (experimental) estimates four
+aerodynamic coefficients of a spin-stabilised body from a
+`Spin73Geometry`: total length, nose length, boattail length and centre of
+gravity, all in calibres. It is a partial port of the program listed in
+R. H. Whyte, *SPIN-73, An Updated Version of the SPINNER Computer
+Program*, Picatinny Arsenal Technical Report 4588 (November 1973).
+
+**This is an empirical fit published in 1973, not a physical model**:
+polynomials in the body's proportions, fitted by least squares to
+firing-range data at 17 fixed Mach numbers from 0.01 to 5. Nothing in the
+library uses it by default; it acts only where you call it and pass its
+tables on.
+
+| Output | Provided |
+|---|---|
+| Spin damping moment coefficient C_lp | all 17 Mach numbers |
+| Magnus force coefficient C_Npα | all 17 Mach numbers |
+| Magnus moment coefficient C_Mpα at small yaw, and its centre of pressure | bodies of at most 6 calibres only |
+| Pitch damping sum C_Mq + C_Mα̇ | square base: all 17 Mach numbers; boattail: Mach 0.01 to 1.05 and 3 to 5 only |
+
+What is not provided, and why. The listing in the available copy of the
+report is partly illegible, and part of the method could not be recovered
+from it: some constants of the correction applied to the Magnus centre of
+pressure of bodies longer than 6 calibres, and one of the two boattail
+constants of the pitch damping from Mach 1.1 to 2.5. Those outputs are
+absent (`None`), and a table over them is refused with
+`Error::Spin73CoefficientWithheld`; no constant is reconstructed or filled
+in. The rest of the report's program (axial and normal force, overturning
+moment, yaw drag, the Magnus moment at larger yaw) is not ported for the
+same reason. So this module does not make a spin-dependent trajectory
+runnable from geometry alone: the lift force and overturning moment
+coefficients must still come from elsewhere.
+
+Conventions. The report normalises spin and pitch rates as pd/2V and
+qd/2V; this library uses pd/V and qd/V, so every coefficient returned is
+half the report's (`report_rows` gives the report's own numbers for
+comparison with its tables). What the conversions rest on:
+
+- Magnus moment and pitch damping: the factor ½ and the sign are
+  reproduced by a check: with the halved values, the linear theory gives
+  the stability and damping factors the report prints for one of its
+  sample cases.
+- Spin damping: the factor ½ follows from the report's printed definition
+  of its coefficient and has not been reproduced by a separate check.
+- Magnus force: the factor ½ follows from the report's printed definition;
+  the report states no sign convention, and the sign is inferred from the
+  report's relation between the Magnus moment, its centre of pressure and
+  the Magnus force. The Magnus force is used by the Bradley and
+  Lieske–Reiter yaw of repose of the modified point-mass model and by the
+  six-degree-of-freedom model.
+- The report does not say whether its damping moment coefficient is C_Mq
+  alone or the sum C_Mq + C_Mα̇; it is taken as the sum, by its role in
+  the report's stability formulas.
+
+The Magnus moment is the small-yaw value (the report labels it "1 degree
+or less" and its program uses it as the zero-yaw value). It says nothing
+about larger yaw: in the report's own sample outputs the value at 5° can
+have the opposite sign (−.479 at small yaw against +.193 at 5° for its
+Table 2 at Mach 0.01, in the report's normalisation).
+
+Accuracy as the report states it (its Table 1), in its own normalisation:
+a probable error of 3.0 for the damping moment coefficient (values are
+about −15 to −20 for a 5.5-calibre shell) and 0.12 to 0.18 for the Magnus
+moment coefficient (values are about −0.1 to +0.8), so the Magnus moment
+error is as large as typical values. It gives none for the spin damping or
+the Magnus force and none above Mach 2.5; the constants
+`PITCH_DAMPING_PROBABLE_ERRORS` and `MAGNUS_MOMENT_PROBABLE_ERRORS` hold
+the table. The report's comparison cases are thirteen projectiles of
+20 mm to 175 mm, 3.8 to 10 calibres long, with noses of 1.6 to 5.5 calibres and
+boattails up to 1 calibre; it does not state the calibre range of its
+data and shows no small-arms case. `Spin73Estimate::warnings` marks a
+geometry outside those spans (every rifle bullet, by its calibre). Bodies
+outside the report's dimension limits (total length 2.5 to 10, nose 1.2 to
+5.5, boattail 0 to 2 calibres) are refused.
+
+`Spin73Estimate::nodes` gives the values at the 17 Mach numbers, which is
+all the method defines. `coefficient_table` and `apply_to` turn them into
+tables for `SpinProperties`; **the values between the 17 Mach numbers are
+this library's interpolation, not part of SPIN-73**, and the grid is
+coarse above Mach 2. `apply_to` sets only the tables you name.
+
 ### Reference projectile data
 
 The crate `openballistics-data` holds the measurements of three reports by
@@ -676,6 +764,7 @@ cargo run --example truing
 cargo run --example hit_probability
 cargo run --example drag_estimate
 cargo run --example mass_properties
+cargo run --example spin73_coefficients
 cargo run -p openballistics-data --example reference_data
 ```
 
@@ -755,6 +844,22 @@ serve `examples/typescript` and open `browser.html` to run it in a browser.
   are checked against the tables of the NIST Digital Library of
   Mathematical Functions, and doubling the number of nodes or panels
   changes nothing beyond rounding.
+- The SPIN-73 estimates are checked against the sample outputs printed in
+  Picatinny Arsenal TR 4588 (its Tables 4 to 14), to the three printed
+  decimals. Many digits of the inputs echoed on those printouts are
+  doubtful in the available copy of the report, so the checks are kept in
+  two separate groups. With inputs that are clearly legible: the spin
+  damping (46 printed values), the Magnus force (29) and the pitch damping
+  (21). Only with inputs of which at least one digit is doubtful and was
+  decided by another printed column of the same case: further values of
+  those three (63, 37 and 9), and every check of the Magnus centre of
+  pressure (33) and of the Magnus moment (27). **The Magnus moment and its
+  centre of pressure have therefore been checked against the report's
+  sample cases only conditionally on input digits that are doubtful in
+  the available copy.** The pitch damping of a boattailed body at Mach 4
+  has no printed value to compare with. The factor ½ and sign of the
+  Magnus moment and pitch damping are checked against the stability sheet
+  of the report's Table 14, again with some doubtful input digits.
 - The reference projectile data are checked against the reports: the
   number of rounds and the sum of every printed column of every table,
   computed by a separately written program from the transcribed tables;
@@ -829,6 +934,16 @@ serve `examples/typescript` and open `browser.html` to run it in a browser.
   reports are given as illegible, and the caliber .50 nodes are not
   reduced to zero yaw. They do not include a drag model, spin damping,
   Magnus force or pitch damping tables.
+- The SPIN-73 estimates (`estimation::spin73`) are an empirical fit of
+  1973 to firing-range data, with the probable errors its report states
+  and no comparison case below 20 mm. They give no Magnus moment for bodies
+  longer than 6 calibres and no pitch damping for boattailed bodies from
+  Mach 1.1 to 2.5 (the supersonic range of most rifle bullets), because
+  part of the method could not be recovered from the available copy of
+  the report; they give no lift force, overturning moment, yaw drag or
+  pitch damping force at all. The Magnus moment is a small-yaw value, and
+  the sign of the Magnus force is inferred. Values between the method's
+  17 Mach numbers are interpolated by this library.
 - Lead assumes a target moving across the line of sight at constant speed;
   motion toward or away from the shooter is not modelled. The
   powder-temperature relation is whatever the user supplies; interior

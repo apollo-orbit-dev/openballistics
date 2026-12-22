@@ -5,6 +5,11 @@
 //! Estimation of projectile properties from geometry: the zero-yaw drag
 //! coefficient, and the mass, centre of gravity and moments of inertia.
 //!
+//! The submodule [`spin73`] (experimental) adds empirical estimates of the
+//! spin damping, Magnus and pitch damping coefficients. It is a separately
+//! named option: nothing in this module or elsewhere uses it unless
+//! called.
+//!
 //! # Mass properties
 //!
 //! [`Body`] computes the mass, centre of gravity and axial and transverse
@@ -102,6 +107,7 @@
 //! any real-world use.
 
 mod mass_properties;
+pub mod spin73;
 
 use alloc::vec::Vec;
 

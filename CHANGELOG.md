@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `estimation::spin73` (experimental): empirical estimates of the spin
+  damping, Magnus force, small-yaw Magnus moment (with its centre of
+  pressure) and pitch damping coefficients from a projectile's total,
+  nose and boattail lengths and centre of gravity, at 17 Mach numbers
+  from 0.01 to 5. A partial port of R. H. Whyte's SPIN-73 program
+  (Picatinny Arsenal Technical Report 4588, 1973), offered as a
+  separately named option that nothing uses by default. Types
+  `Spin73Geometry` (also from a `ProjectileGeometry` and
+  `MassProperties`), `Spin73Estimate`, `Spin73Node`, `Spin73ReportRow`,
+  `Spin73Coefficient`, `Spin73Warning` and `Spin73ProbableError`; function
+  `estimate_coefficients`; constants `MACH_NUMBERS`,
+  `PITCH_DAMPING_PROBABLE_ERRORS` and `MAGNUS_MOMENT_PROBABLE_ERRORS`.
+  `Spin73Estimate::coefficient_table`, `coefficient_table_between` and
+  `apply_to` build coefficient tables for `SpinProperties`. Coefficients
+  are converted from the report's pd/2V and qd/2V normalisation to the
+  library's. Not provided, because part of the method could not be
+  recovered from the available copy of the report: the Magnus moment of
+  bodies longer than 6 calibres and the pitch damping of boattailed
+  bodies from Mach 1.1 to 2.5.
+- `Error::Spin73CoefficientWithheld`, returned when a SPIN-73 coefficient
+  table is requested over Mach numbers where the coefficient is not
+  provided.
+
 ## [0.9.0] - 2026-12-21
 
 ### Added

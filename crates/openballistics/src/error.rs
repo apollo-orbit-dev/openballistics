@@ -268,6 +268,22 @@ pub enum Error {
         /// Axial coordinate where it was found, in metres.
         axial_position_m: f64,
     },
+    /// The SPIN-73 estimator ([`crate::estimation::spin73`]) was asked for
+    /// a coefficient over Mach numbers where it gives none for the
+    /// geometry, because the part of the method needed there could not be
+    /// recovered from the available copy of its report.
+    Spin73CoefficientWithheld {
+        /// The coefficient asked for, with its article (for example "the
+        /// pitch damping moment coefficient").
+        coefficient: &'static str,
+        /// The lowest Mach number of the method's grid at which the
+        /// coefficient is not estimated for the geometry.
+        min: f64,
+        /// The highest such Mach number.
+        max: f64,
+        /// The geometry condition and what is missing.
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for Error {
@@ -414,6 +430,15 @@ impl fmt::Display for Error {
             } => write!(
                 f,
                 "the region is not nested inside the body at x = {axial_position_m} m: {reason}"
+            ),
+            Self::Spin73CoefficientWithheld {
+                coefficient,
+                min,
+                max,
+                reason,
+            } => write!(
+                f,
+                "the SPIN-73 estimate of {coefficient} is not available from Mach {min} to Mach {max}: {reason}"
             ),
         }
     }

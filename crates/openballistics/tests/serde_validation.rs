@@ -293,3 +293,48 @@ fn profiles_and_bodies_round_trip_and_are_validated() {
     assert!(serde_json::from_str::<Body>(&body_json(1.0, &insert(1.0, 2.0, 1.5, "2.0"))).is_err());
     assert!(serde_json::from_str::<Body>(&body_json(1.0, &insert(1.0, 2.0, 0.5, "0.0"))).is_err());
 }
+
+#[test]
+fn spin73_geometry_round_trips_and_is_validated() {
+    use openballistics::estimation::spin73::{Spin73Coefficient, Spin73Geometry, Spin73Warning};
+    use openballistics::units::Length;
+
+    let square = Spin73Geometry::new(Length::from_millimeters(105.0), 4.7, 2.3, 2.98).unwrap();
+    let boattailed = square.with_boattail(0.5).unwrap();
+    for geometry in [square, boattailed] {
+        let json = serde_json::to_string(&geometry).unwrap();
+        let back: Spin73Geometry = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, geometry);
+    }
+    let json = serde_json::to_string(&boattailed).unwrap();
+    for (from, to) in [
+        ("\"total_length\":4.7", "\"total_length\":11.0"),
+        ("\"total_length\":4.7", "\"total_length\":2.4"),
+        ("\"nose_length\":2.3", "\"nose_length\":1.0"),
+        ("\"nose_length\":2.3", "\"nose_length\":4.5"),
+        ("\"boattail_length\":0.5", "\"boattail_length\":2.5"),
+        ("\"boattail_length\":0.5", "\"boattail_length\":-0.1"),
+        ("\"center_of_gravity\":2.98", "\"center_of_gravity\":4.7"),
+        ("\"center_of_gravity\":2.98", "\"center_of_gravity\":0.0"),
+    ] {
+        assert!(json.contains(from), "{json}");
+        let bad = json.replace(from, to);
+        assert!(
+            serde_json::from_str::<Spin73Geometry>(&bad).is_err(),
+            "{bad}"
+        );
+    }
+    for c in [
+        Spin73Coefficient::SpinDamping,
+        Spin73Coefficient::MagnusForce,
+        Spin73Coefficient::MagnusMoment,
+        Spin73Coefficient::PitchDamping,
+    ] {
+        let back: Spin73Coefficient =
+            serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back, c);
+    }
+    let w = Spin73Warning::CaliberOutsideComparisons;
+    let back: Spin73Warning = serde_json::from_str(&serde_json::to_string(&w).unwrap()).unwrap();
+    assert_eq!(back, w);
+}
