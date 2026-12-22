@@ -61,6 +61,7 @@ export { VERSION } from "./version.js";
 export {
   ConvergenceError,
   InvalidInputError,
+  NotAvailableError,
   OpenBallisticsError,
   OutOfRangeError,
   TrajectoryError,
@@ -713,9 +714,10 @@ export function referenceData(id: ReferenceProjectileId): ReferenceData {
  * @param twist - The rifling twist.
  * @returns The spin properties, in SI units.
  * @throws {@link InvalidInputError}: kind `InvalidInput` for an unknown
- *   identifier, kind `ReferenceDataNotAvailable` for a projectile without
- *   coefficient tables (`apitM20LiveTracer`), kind `InvalidParameter` for
- *   an invalid twist.
+ *   identifier, kind `InvalidParameter` for an invalid twist.
+ * @throws {@link NotAvailableError} (kind `ReferenceDataNotAvailable`)
+ *   for a projectile whose report gives no coefficient tables
+ *   (`apitM20LiveTracer`).
  */
 export function referenceSpinProperties(id: ReferenceProjectileId, twist: Twist): ReferenceSpinProperties {
   return call(() => wasm.referenceSpinProperties(id, twist));

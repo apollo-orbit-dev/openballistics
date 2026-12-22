@@ -27,7 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   serialization.
 - JavaScript `referenceProjectiles`, `referenceData` and
   `referenceSpinProperties`, with the error kind
-  `ReferenceDataNotAvailable`; the WebAssembly bindings include the
+  `ReferenceDataNotAvailable`, thrown as the new `NotAvailableError`
+  (valid input, but the data do not exist); the WebAssembly bindings include the
   reference projectile data through their default feature
   `reference-data`.
 - `units::MomentOfInertia::from_gram_square_centimeters` and

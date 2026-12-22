@@ -19,6 +19,8 @@ import {
   type ReferenceProjectileId,
   type Shot,
   InvalidInputError,
+  NotAvailableError,
+  OpenBallisticsError,
   OutOfRangeError,
   airAt,
   init,
@@ -374,8 +376,12 @@ describe("referenceSpinProperties", () => {
 
   it("reports what the reports do not give", () => {
     const error = thrown(() => referenceSpinProperties("apitM20LiveTracer", twist));
-    expect(error).toBeInstanceOf(InvalidInputError);
-    const details = (error as InvalidInputError).details;
+    // The input is valid; the data do not exist.
+    expect(error).toBeInstanceOf(NotAvailableError);
+    expect(error).toBeInstanceOf(OpenBallisticsError);
+    expect(error).not.toBeInstanceOf(InvalidInputError);
+    expect((error as NotAvailableError).name).toBe("NotAvailableError");
+    const details = (error as NotAvailableError).details;
     expect(details.kind).toBe("ReferenceDataNotAvailable");
     if (details.kind === "ReferenceDataNotAvailable") {
       expect(details.projectile).toBe("APIT, M20 (Live Tracer)");

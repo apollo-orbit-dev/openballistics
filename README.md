@@ -656,7 +656,7 @@ characteristics, rounds as printed with a `status` for every cell and
 `referenceSpinProperties` returns its spin properties for a twist, ready
 to spread into a shot's `spin` together with the tables you supply. Errors are thrown as `OpenBallisticsError` subclasses
 (`InvalidInputError`, `OutOfRangeError`, `ConvergenceError`,
-`TrajectoryError`) with a stable `kind` and the error's fields in `details`.
+`TrajectoryError`, `NotAvailableError`) with a stable `kind` and the error's fields in `details`.
 Unknown or misspelled fields in an input object are rejected.
 
 ## Examples
