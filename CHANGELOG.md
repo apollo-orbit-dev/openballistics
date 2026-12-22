@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - JavaScript: `massProperties`, `profileFromGeometry`, and the
   `units.fromCubicCentimeters`, `toCubicCentimeters`, `fromCubicInches`
   and `toCubicInches` conversions.
+- The `mass_properties` example.
 
 ## [0.7.0] - 2026-11-29
 

@@ -34,6 +34,7 @@ jobs:
       - run: cargo run --example truing
       - run: cargo run --example hit_probability
       - run: cargo run --example drag_estimate
+      - run: cargo run --example mass_properties
 
   msrv:
     runs-on: ubuntu-latest

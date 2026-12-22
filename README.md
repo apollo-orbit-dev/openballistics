@@ -530,6 +530,7 @@ cargo run --example pistol_trajectory
 cargo run --example truing
 cargo run --example hit_probability
 cargo run --example drag_estimate
+cargo run --example mass_properties
 ```
 
 TypeScript examples are in [`examples/typescript`](examples/typescript),
