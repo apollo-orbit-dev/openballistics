@@ -508,6 +508,13 @@ impl ReferenceProjectile {
     /// numbers with values of your own, build a
     /// [`CoefficientTable`] from [`nodes`](Self::nodes).
     ///
+    /// The table has the origin
+    /// [`Given`](openballistics::stability::CoefficientOrigin::Given): it
+    /// is this projectile's own measurement. Using it for a different
+    /// projectile is borrowing, which this function does not mark: use
+    /// [`borrow_for`](Self::borrow_for), whose tables are marked, or mark
+    /// the table with [`CoefficientTable::marked_borrowed`].
+    ///
     /// # Errors
     ///
     /// Returns [`Error::NotAvailable`] where there are no nodes or only
@@ -608,7 +615,18 @@ impl ReferenceProjectile {
     /// what is needed to reduce it (see
     /// [`yaw_drag_coefficient`](Self::yaw_drag_coefficient)). The relation
     /// holds at a yaw with a factor cos α_t on the lift (McCoy (13.66)),
-    /// which is left out: 1 − cos α_t is 0.5 % at 6 degrees. The reports
+    /// which is left out, so that the table is too large by
+    /// (1 − cos α_t) C_Lα. With α_t the total angle of attack that the
+    /// reports print for each round, the largest among the rounds of the
+    /// lift force nodes is 18.29 degrees (round 13931 of the 190 Grain
+    /// Sierra Matchking, at Mach 0.639): 1 − cos α_t is 5.0 % there, the
+    /// term is 0.10, which is 4.7 % of the C_Nα of that node, and a C_Mα
+    /// transferred by 0.11 calibre (the largest shift within the groups
+    /// of similar projectiles of this crate) changes by 0.011, 0.3 % of
+    /// its value. Next is the M118 Match with 10.80 degrees (round 13930):
+    /// 1.8 %, 0.026 in C_Nα (1.6 %) and 0.1 % of such a C_Mα. For the
+    /// other eight projectiles the largest is 7.79 degrees or less and the
+    /// term at most 0.02 in C_Nα. The reports
     /// themselves relate their printed centre of pressure of the normal
     /// force to the other printed columns in this way: for every round
     /// with the four cells, CG + C_Mα/(C_Lα + C_D) reproduces the printed
@@ -617,6 +635,14 @@ impl ReferenceProjectile {
     /// This is the force that moves the overturning moment when the
     /// centre of gravity moves
     /// ([`openballistics::stability::transfer_moment_coefficient`]).
+    ///
+    /// The table has the origin
+    /// [`Given`](openballistics::stability::CoefficientOrigin::Given): it
+    /// is this projectile's own measurement. Using it for a different
+    /// projectile is borrowing, which this function does not mark:
+    /// [`borrow_for`](Self::borrow_for) returns the same points marked as
+    /// borrowed ([`BorrowedCoefficients::normal_force_table`]), and
+    /// [`CoefficientTable::marked_borrowed`] marks a table by hand.
     ///
     /// **Experimental.**
     ///
@@ -684,6 +710,15 @@ impl ReferenceProjectile {
     ///
     /// A flight that leaves the Mach numbers of the tables stops with
     /// `openballistics::Error::MachOutOfRange`.
+    ///
+    /// The two tables have the origin
+    /// [`Given`](openballistics::stability::CoefficientOrigin::Given):
+    /// they are this projectile's own measurements, and results computed
+    /// with them list nothing as borrowed. Setting them on the spin
+    /// properties of a different projectile is borrowing, which this
+    /// function does not mark: use [`borrow_for`](Self::borrow_for), whose
+    /// tables are marked, or mark the tables with
+    /// [`CoefficientTable::marked_borrowed`].
     ///
     /// # Errors
     ///

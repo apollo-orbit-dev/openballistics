@@ -29,6 +29,7 @@ import {
   airAt,
   borrowCoefficients,
   borrowedNodeScatterUncertainties,
+  coefficientOrigins,
   errorBudget,
   init,
   linearStability,
@@ -658,6 +659,19 @@ describe("borrowed coefficients", () => {
     for (const [mach, value] of borrowed.overturningMoment.points) {
       expect(Math.abs(at(moved.points, mach) - value)).toBeLessThan(1e-13);
     }
+    // The normal force of the borrowing is marked, so the repeated
+    // transfer is marked although the reference's own moment table is not.
+    const marked = { kind: "borrowed", reference: borrowed.referenceName };
+    expect(reference.overturningMoment.origin).toBeUndefined();
+    expect(borrowed.normalForce.origin).toEqual(marked);
+    expect(moved.origin).toEqual(marked);
+    const elsewhere = transferMomentCoefficient(reference.overturningMoment, borrowed.normalForce, 0.0625, "linear");
+    expect(elsewhere.origin).toEqual(marked);
+    // With an unmarked copy of the same points nothing marks the result.
+    const { origin: _normal, ...unmarkedNormal } = borrowed.normalForce;
+    const unmarkedMoved = transferMomentCoefficient(reference.overturningMoment, unmarkedNormal, 0.0625, "linear");
+    expect(unmarkedMoved.origin).toBeUndefined();
+    expect(unmarkedMoved.points).toEqual(elsewhere.points);
     // The same centre of gravity changes nothing.
     const same = borrowCoefficients("sierra168International", {
       geometry: { ...OWN.geometry, totalLength: 3.98 },
@@ -767,6 +781,14 @@ describe("borrowed coefficients", () => {
     expect(failures).toEqual([]);
     expect(result.coefficientOrigins).toEqual(origins);
     expect(budget.coefficientOrigins).toEqual(origins);
+    // The record of the shot itself, for the results that are plain
+    // numbers and carry none.
+    expect(coefficientOrigins(shot)).toEqual(origins);
+    expect(coefficientOrigins(analysis.shot)).toEqual(result.coefficientOrigins);
+    expect(coefficientOrigins({ ...shot, projectile: { drag: { kind: "g7" }, ballisticCoefficient: { value: 150 } } })).toEqual({
+      borrowed: [],
+      estimated: [],
+    });
 
     // A table whose origin is left out is the caller's own, and the
     // numbers do not depend on the mark.

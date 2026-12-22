@@ -635,3 +635,57 @@ mod serialization {
         assert!(!back.coefficient_origins.is_all_given());
     }
 }
+
+/// The analysis itself says where the tables of its shot come from: the
+/// record of the shot, the same as on the Monte Carlo result and the error
+/// budget, and the one to read for the nominal impact and the
+/// sensitivities, which are plain numbers.
+#[test]
+fn an_analysis_reports_the_origins_of_its_shot() {
+    let constant = |value: f64| linear(&[(0.0, value), (5.0, value)]);
+    let spin = closed_form_spin(
+        constant(2.0).marked_borrowed("Reference A"),
+        constant(3.0).marked_estimated(openballistics::stability::EstimationMethod::Moore72),
+    );
+    let shot = closed_form_shot(spin, CLASSICAL);
+    let target = Target::new(
+        Length::from_meters(100.0),
+        TargetShape::Circle {
+            radius: Length::from_meters(10.0),
+        },
+    );
+    let terms = CoefficientUncertainties::new().with(
+        CoefficientKind::LiftForce,
+        CoefficientUncertainty::relative(0.05),
+    );
+    let analysis = UncertaintyAnalysis::new(&shot, target, UncertainInputs::new())
+        .with_coefficient_uncertainties(terms);
+    let origins = analysis.coefficient_origins();
+    assert_eq!(
+        origins.borrowed().collect::<Vec<_>>(),
+        [CoefficientKind::LiftForce]
+    );
+    assert_eq!(
+        origins.estimated().collect::<Vec<_>>(),
+        [CoefficientKind::OverturningMoment]
+    );
+    assert_eq!(origins, shot.coefficient_origins());
+    // The results that are plain numbers exist for this analysis.
+    analysis.nominal_impact().unwrap();
+    assert_eq!(analysis.sensitivities().unwrap().len(), 1);
+    // The results that carry a record carry this one.
+    let mut generator = ChaCha20Rng::seed_from_u64(3);
+    let result = analysis
+        .monte_carlo(4, &mut || generator.next_u64())
+        .unwrap();
+    assert_eq!(result.coefficient_origins, origins);
+    assert_eq!(
+        analysis.error_budget().unwrap().coefficient_origins,
+        origins
+    );
+
+    // Tables of the caller's own: nothing listed.
+    let plain = closed_form_shot(closed_form_spin(constant(2.0), constant(3.0)), CLASSICAL);
+    let analysis = UncertaintyAnalysis::new(&plain, target, UncertainInputs::new());
+    assert!(analysis.coefficient_origins().is_all_given());
+}

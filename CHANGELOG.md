@@ -22,7 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Shot::coefficient_origins`, report them, and every `TrajectoryPoint`,
   `MonteCarloResult` and `ErrorBudget` carries the new field
   `coefficient_origins` (`CoefficientOrigins`): the coefficients whose
-  table is borrowed and those whose table is estimated.
+  table is borrowed and those whose table is estimated. Results that are
+  plain numbers (zero angle, zero ranges, lead, truing fit, nominal
+  impact, sensitivities) carry no record.
+- `UncertaintyAnalysis::coefficient_origins` (experimental): the record
+  of the analysed shot, for the nominal impact and the sensitivities,
+  which carry none.
 - Transfer of a moment coefficient to another centre of gravity on the
   same external shape (experimental), in `stability`:
   `transfer_moment_coefficient` forms Ĉ_M = C_M + Δ C_N for the pair of
@@ -55,7 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gravity with the normal force C_Nα = C_Lα + C_D of the reference's own
   rounds (`ReferenceProjectile::normal_force_table`), both marked
   `CoefficientOrigin::Borrowed` and both limited to the Mach numbers the
-  reference has. `differences` reports the differences between the two
+  reference has. The normal force table it returns is marked as borrowed
+  too, so that a transfer repeated with it is. `differences` reports the differences between the two
   bodies (`ShapeDifferences`), `warnings` what the caller should know
   (`BorrowWarning`: differences larger than any within the groups of
   similar projectiles of the crate, with the `STUDY_SPAN_…` constants; a
@@ -76,7 +82,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the optional field `origin` (`CoefficientOrigin`: `given`, `estimated`
   with a `method`, or `borrowed` with a `reference`), which the tables
   returned by `spin73CoefficientTable`, `moore72CoefficientTable` and the
-  new functions carry; new functions `normalForceTable`,
+  new functions carry; new functions `coefficientOrigins` (the record of
+  a shot, for results that are plain numbers), `normalForceTable`,
   `transferMomentCoefficient`, `shiftUncertainty`, `boattailAngle`,
   `referenceExternalShape`, `borrowCoefficients` and
   `borrowedNodeScatterUncertainties`, the constant `BORROW_STUDY_SPANS`,

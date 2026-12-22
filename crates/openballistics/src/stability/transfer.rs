@@ -267,7 +267,8 @@ fn combined(
 /// ((2.12) and (2.13)), which at a total angle of attack α_t gives
 /// C_Nα = C_D + C_Lα cos α_t (13.66); this function uses the zero-yaw form
 /// and is exact for zero-yaw values of both inputs. For values measured at
-/// a yaw the factor 1 − cos α_t is left out (0.5 % of C_Lα at 6 degrees).
+/// a yaw the term (1 − cos α_t) C_Lα is left out: 0.5 % of C_Lα at 6
+/// degrees, 1.5 % at 10 degrees and 5 % at 18 degrees.
 ///
 /// `drag` is the drag coefficient of the same body as a table against Mach
 /// number, referred to the same reference area as `lift_force`. The grid
@@ -390,7 +391,11 @@ pub fn transfer_moment_coefficient(
 ///
 /// The transfer Ĉ_M = C_M + Δ C_N is linear in Δ, so an error u σ_Δ of the
 /// shift (u one random deviate for the whole table) changes the
-/// transferred coefficient by u σ_Δ C_N(M): no linearization is involved.
+/// transferred coefficient by u σ_Δ C_N(M): for a given force table no
+/// linearization is involved. If the force table is uncertain too and
+/// carries a term of its own, the product of the two errors is in neither
+/// term: for independent errors of zero mean its variance is σ_Δ² σ_N²,
+/// which is (σ_N / C_N)² of the variance of this term.
 /// The profile keeps the sign of the force coefficient, so that a force
 /// that changes sign moves the moment in opposite directions on its two
 /// sides, as the transfer does; where the force is positive throughout

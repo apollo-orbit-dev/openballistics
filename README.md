@@ -131,9 +131,10 @@ source and every numerical step under error control.
   measured lift force and overturning moment coefficients of a reference
   projectile taken over for a similar bullet, the overturning moment
   transferred to the bullet's own centre of gravity, with the differences
-  between the two bodies reported and every result marked as resting on
-  borrowed coefficients. A named approximation that nothing uses by
-  default.
+  between the two bodies reported and the borrowed tables marked, so that
+  trajectory points, Monte Carlo results and error budgets computed with
+  them say that they rest on borrowed coefficients. A named approximation
+  that nothing uses by default.
 - Atmospheres (`openballistics::atmosphere`): the U.S. Standard Atmosphere,
   1976 (identical to the ICAO standard atmosphere to 32 km); a site
   atmosphere from measured station pressure, temperature and humidity (or
@@ -1130,14 +1131,28 @@ number for each:
    scatter of each lift force node to the part of the transferred moment
    that it changes);
 2. the uncertainty of the shift, which contains the error of the caller's
-   own centre of gravity (`BorrowedCoefficients::shift_uncertainty`; exact,
-   because the transfer is linear in the shift);
+   own centre of gravity (`BorrowedCoefficients::shift_uncertainty`;
+   nothing is linearised for a given normal force, because the transfer
+   is linear in the shift. Used together with the first source, the
+   product of the two errors is in neither term: its variance is
+   (σ_N/C_Nα)² of the variance of the shift term, at most 2.4 % with the
+   references' own pooled scatter of the lift force);
 3. the difference of the two shapes: no constructor and no default. A
    caller who wants a term for it supplies one, with the table above in
    view;
 4. what the reference's data lack (single-round nodes, straight lines
    across wide gaps, the yaw bias of the caliber .50 nodes, the drag at
-   yaw in C_Nα), for which the library has no number.
+   yaw in C_Nα), for which the library has no term. Three of these have
+   a size that follows from the data, for the largest shift of the table
+   above (0.11 calibre): the drag due to yaw in C_Nα is up to about 5 %
+   of C_Nα (the subsonic nodes of the Ball M855 and the Tracer M856,
+   with the yaw drag coefficients their report quotes and the mean
+   squared yaw of the rounds), 0.012 in the transferred C_Mα; the drag
+   taken as a straight line between lift force nodes is off by up to
+   0.075, at most 0.3 % of C_Mα; and the factor cos α_t that the normal
+   force leaves out is up to 5.0 % of C_Lα (a round of the 190 Grain
+   Sierra Matchking at a total angle of attack of 18.29 degrees), at
+   most 0.3 % of C_Mα.
 
 **How results are marked.** The borrowed tables carry
 `CoefficientOrigin::Borrowed` with the reference's printed name, and every
@@ -1145,7 +1160,18 @@ number for each:
 lists the overturning moment and the lift force as borrowed
 (`coefficient_origins`), also after an uncertainty analysis has perturbed
 the tables and after serialization. The record says where the tables came
-from; it is not a measure of quality.
+from; it is not a measure of quality. Only these three results carry it.
+A zero angle, zero ranges, a lead, a truing fit, a nominal impact and
+sensitivities are plain numbers without a record: read
+`Shot::coefficient_origins` or `UncertaintyAnalysis::coefficient_origins`
+(`coefficientOrigins(shot)` in JavaScript). The normal force table that
+the borrowing returns is marked as borrowed too, so an overturning moment
+transferred with it for another shift is marked. The tables of
+`ReferenceProjectile::coefficient_table`, `normal_force_table` and
+`spin_properties` are not marked, because they are that projectile's own
+measurements: applying them to a different projectile by hand is borrowing
+that the library cannot see, unless the caller marks the tables
+(`CoefficientTable::marked_borrowed`).
 
 In JavaScript and TypeScript, `borrowCoefficients(id, own)` returns the
 same tables, differences and warnings as plain objects,
@@ -1358,7 +1384,10 @@ projectile (`Borrowed`, with its name). The record goes with the table into
 uncertainty analysis. Every trajectory point, Monte Carlo result and error
 budget lists the coefficients whose table is borrowed and those whose table
 is estimated (`coefficient_origins`), so a number computed from such tables
-can be told from one computed from the caller's own. It lists every such
+can be told from one computed from the caller's own. No other result
+carries the record: for a zero, a lead, a truing fit, a nominal impact or
+sensitivities, read `Shot::coefficient_origins` or
+`UncertaintyAnalysis::coefficient_origins`. It lists every such
 table the projectile holds, whether or not the model in use reads it. A
 table built again from the points of a marked table counts as the caller's
 own.
@@ -1432,7 +1461,7 @@ projectile, atmosphere, wind, sight geometry and integrator, and
 `errorBudget`, `nominalImpact`, `standardDeviationFromProbableError`,
 `spin73PitchDampingUncertainty`, `spin73MagnusMomentUncertainty`,
 `referenceRepeatShotScatter`, `referenceNodeScatterUncertainty`,
-`boattailAngle`, `normalForceTable`, `transferMomentCoefficient`,
+`coefficientOrigins`, `boattailAngle`, `normalForceTable`, `transferMomentCoefficient`,
 `shiftUncertainty`, `referenceExternalShape`, `borrowCoefficients` and
 `borrowedNodeScatterUncertainties` mirror the Rust functions. A
 coefficient table may carry an `origin` (absent for your own numbers), and

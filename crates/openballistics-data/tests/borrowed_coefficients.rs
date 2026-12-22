@@ -254,9 +254,19 @@ fn borrowed_tables_are_the_transfer_of_the_measured_nodes() {
             assert_eq!(borrowed.shift().calibers(), offset, "{context}");
             assert_eq!(borrowed.mach_range(), (low, high), "{context}");
             assert_eq!(borrowed.lift_force_table().mach_range(), (low, high));
+            // The reference's normal force: the same points, marked as
+            // borrowed where the reference's own table is not.
+            let own_normal = reference.normal_force_table().unwrap();
             assert_eq!(
-                borrowed.normal_force_table(),
-                &reference.normal_force_table().unwrap()
+                borrowed.normal_force_table().points().collect::<Vec<_>>(),
+                own_normal.points().collect::<Vec<_>>()
+            );
+            assert_eq!(own_normal.origin(), &CoefficientOrigin::Given);
+            assert_eq!(
+                borrowed.normal_force_table().origin(),
+                &CoefficientOrigin::Borrowed {
+                    reference: name.into()
+                }
             );
 
             let moment = borrowed.overturning_moment_table();
@@ -1419,4 +1429,286 @@ fn differences_are_own_minus_reference() {
                 .millimeters();
         assert!(close(differences.diameter_ratio(), ratio));
     }
+}
+
+/// Repeating the transfer for another centre of gravity with the normal
+/// force of the borrowing gives a table marked as borrowed, also from the
+/// reference's own (unmarked) moment table: the stronger origin of the two
+/// inputs is kept. With the reference's own normal force table, which is
+/// that projectile's measurement and unmarked, nothing marks the result.
+#[test]
+fn a_repeated_transfer_with_the_borrowed_normal_force_is_borrowed() {
+    for reference in [M118Match, Sierra168International, BallM33] {
+        let own = own_like(reference);
+        let borrowed = reference.borrow_for(&own).unwrap();
+        let marked = CoefficientOrigin::Borrowed {
+            reference: reference.name().into(),
+        };
+        assert_eq!(borrowed.normal_force_table().origin(), &marked);
+        let moment = reference
+            .coefficient_table(Coefficient::OverturningMoment)
+            .unwrap();
+        assert_eq!(moment.origin(), &CoefficientOrigin::Given);
+        let shift = CenterOfGravityShift::from_calibers(0.0625).unwrap();
+        let again = transfer_moment_coefficient(
+            &moment,
+            borrowed.normal_force_table(),
+            shift,
+            Interpolation::Linear,
+        )
+        .unwrap();
+        assert_eq!(again.origin(), &marked);
+        // The values are those of the transfer with the unmarked table.
+        let unmarked = transfer_moment_coefficient(
+            &moment,
+            &reference.normal_force_table().unwrap(),
+            shift,
+            Interpolation::Linear,
+        )
+        .unwrap();
+        assert_eq!(unmarked.origin(), &CoefficientOrigin::Given);
+        assert_eq!(
+            again.points().collect::<Vec<_>>(),
+            unmarked.points().collect::<Vec<_>>()
+        );
+        // Set on spin properties, the repeated transfer is reported.
+        let spin = reference
+            .spin_properties(Twist::right_hand(Length::from_meters(0.3)).unwrap())
+            .unwrap()
+            .with_overturning_moment(again);
+        assert_eq!(
+            spin.coefficient_origins().borrowed().collect::<Vec<_>>(),
+            [CoefficientKind::OverturningMoment]
+        );
+    }
+}
+
+/// The largest total angle of attack that the reports print for a round
+/// inside a lift force node, for each projectile, and the size of the
+/// factor cos α_t that the normal force leaves out there: the numbers the
+/// documentation of `ReferenceProjectile::normal_force_table` quotes.
+///
+/// The expected values were computed outside this crate from the printed
+/// cells of the rounds (α_t, C_Lα, C_D), with the arithmetic written here:
+/// (1 − cos α_t) C_Lα for the round, over the node's C_Lα + mean C_D, and
+/// times 0.11 calibre over the C_Mα table at the node's Mach number.
+#[test]
+fn the_documented_largest_yaw_of_the_lift_rounds_is_that_of_the_data() {
+    // (projectile, largest printed α_t in degrees, its round).
+    let expected = [
+        (M118Match, 10.80, "13930"),
+        (Sierra190Matchking, 18.29, "13931"),
+        (Sierra168International, 7.79, "13924"),
+        (BallM33, 3.54, "18896"),
+        (ReferenceProjectile::ApiM8, 5.00, "18926"),
+        (ApitM20BurntTracer, 2.55, "13559"),
+        (ReferenceProjectile::BallSs109, 4.82, "16246"),
+        (ReferenceProjectile::BallM855, 6.04, "16243"),
+        (TracerL110, 6.14, "16234"),
+        (ReferenceProjectile::TracerM856, 7.59, "16247"),
+    ];
+    let mut checked = 0;
+    for reference in ReferenceProjectile::all() {
+        if reference.rounds().is_empty() {
+            continue;
+        }
+        let nodes = reference.nodes(Coefficient::LiftForce).unwrap();
+        let mut largest: Option<(f64, &str)> = None;
+        let mut largest_term = 0.0_f64;
+        for node in &nodes {
+            for label in node.round_labels() {
+                let round = reference
+                    .rounds()
+                    .iter()
+                    .find(|round| round.label() == label)
+                    .unwrap();
+                let degrees = round.printed_total_yaw().value();
+                assert!((round.total_yaw().degrees() - degrees).abs() < 1e-12);
+                let term = (1.0 - degrees.to_radians().cos()) * round.lift_force().value().unwrap();
+                largest_term = largest_term.max(term);
+                if largest.is_none_or(|(other, _)| degrees > other) {
+                    largest = Some((degrees, label));
+                }
+            }
+        }
+        let (degrees, label) = largest.unwrap();
+        let &(_, expected_degrees, expected_label) = expected
+            .iter()
+            .find(|(projectile, _, _)| projectile == reference)
+            .unwrap_or_else(|| panic!("{}", reference.name()));
+        assert_eq!(degrees, expected_degrees, "{}", reference.name());
+        assert_eq!(label, expected_label, "{}", reference.name());
+        // The documented bound for the eight other projectiles.
+        if ![M118Match, Sierra190Matchking].contains(reference) {
+            assert!(degrees <= 7.79, "{}", reference.name());
+            assert!(largest_term <= 0.02, "{}: {largest_term}", reference.name());
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 10);
+
+    // The two documented cases: (projectile, round, 1 − cos in %, the term
+    // in C_Nα, its share of the node's C_Nα in %, the change of a C_Mα
+    // transferred by 0.11 calibre and its share of C_Mα in %).
+    for (reference, label, factor, term, share, moment, moment_share) in [
+        (
+            Sierra190Matchking,
+            "13931",
+            5.05,
+            0.0995,
+            4.72,
+            0.0109,
+            0.31,
+        ),
+        (M118Match, "13930", 1.77, 0.0260, 1.59, 0.0029, 0.08),
+    ] {
+        let round = reference
+            .rounds()
+            .iter()
+            .find(|round| round.label() == label)
+            .unwrap();
+        let yaw = round.printed_total_yaw().value().to_radians();
+        let got_factor = 100.0 * (1.0 - yaw.cos());
+        let got_term = (1.0 - yaw.cos()) * round.lift_force().value().unwrap();
+        let node = reference
+            .nodes(Coefficient::LiftForce)
+            .unwrap()
+            .into_iter()
+            .find(|node| node.round_labels().any(|other| other == label))
+            .unwrap();
+        let drags: Vec<f64> = node
+            .round_labels()
+            .map(|other| {
+                let round = reference
+                    .rounds()
+                    .iter()
+                    .find(|round| round.label() == other)
+                    .unwrap();
+                round.drag().value().unwrap()
+            })
+            .collect();
+        let normal = node.value() + drags.iter().sum::<f64>() / drags.len() as f64;
+        let measured = reference
+            .coefficient_table(Coefficient::OverturningMoment)
+            .unwrap()
+            .coefficient(node.mach())
+            .unwrap();
+        assert!((got_factor - factor).abs() < 0.005, "{got_factor}");
+        assert!((got_term - term).abs() < 5e-5, "{got_term}");
+        assert!((100.0 * got_term / normal - share).abs() < 0.005);
+        assert!((0.11 * got_term - moment).abs() < 5e-5);
+        assert!((100.0 * 0.11 * got_term / measured - moment_share).abs() < 0.005);
+    }
+}
+
+/// The pooled scatter of repeat shots as a share of the node values, as
+/// the documentation of `BorrowedCoefficients` quotes it: the pooled
+/// standard deviation over the largest and over the smallest node value of
+/// the same projectile's table. Also the bound quoted for the product of
+/// the errors of the shift and of the normal force:
+/// (pooled C_Lα scatter / √n / C_Nα)² at the lift force nodes.
+///
+/// The expected values were computed outside this crate from the printed
+/// cells of the rounds (pooled within nodes of two rounds or more).
+#[test]
+fn the_documented_scatter_shares_are_those_of_the_data() {
+    // (projectile, lowest and highest share of C_Mα in %, of C_Lα in %,
+    // largest product ratio in %); NaN where no node has two rounds.
+    let none = f64::NAN;
+    let expected = [
+        (M118Match, 0.55, 0.73, 3.28, 5.93, 0.136),
+        (Sierra190Matchking, 0.39, 0.49, 9.13, 16.82, 2.386),
+        (Sierra168International, 1.54, 1.93, 3.73, 7.22, 0.419),
+        (BallM33, 1.44, 2.10, 5.07, 8.31, 0.575),
+        (ReferenceProjectile::ApiM8, 1.24, 2.09, 5.60, 9.94, 0.816),
+        (ApitM20BurntTracer, 0.34, 0.49, 7.12, 13.17, 1.468),
+        (
+            ReferenceProjectile::BallSs109,
+            0.50,
+            0.60,
+            5.01,
+            8.27,
+            0.293,
+        ),
+        (ReferenceProjectile::BallM855, 0.94, 1.13, none, none, none),
+        (TracerL110, 5.09, 5.42, none, none, none),
+        (
+            ReferenceProjectile::TracerM856,
+            0.31,
+            0.40,
+            1.46,
+            2.18,
+            0.035,
+        ),
+    ];
+    let shares = |reference: ReferenceProjectile, coefficient| {
+        let scatter = reference.repeat_shot_scatter(coefficient).ok()?;
+        let values: Vec<f64> = reference
+            .nodes(coefficient)
+            .unwrap()
+            .iter()
+            .map(|node| node.value().abs())
+            .collect();
+        let smallest = values.iter().copied().fold(f64::INFINITY, f64::min);
+        let largest = values.iter().copied().fold(0.0, f64::max);
+        let deviation = scatter.standard_deviation();
+        Some((100.0 * deviation / largest, 100.0 * deviation / smallest))
+    };
+    let close = |got: Option<f64>, expected: f64, context: &str| match got {
+        Some(got) => assert!((got - expected).abs() < 0.005, "{context}: {got}"),
+        None => assert!(expected.is_nan(), "{context}"),
+    };
+    for (reference, moment_low, moment_high, lift_low, lift_high, product) in expected {
+        let name = reference.name();
+        let moment = shares(reference, Coefficient::OverturningMoment);
+        close(moment.map(|m| m.0), moment_low, name);
+        close(moment.map(|m| m.1), moment_high, name);
+        let lift = shares(reference, Coefficient::LiftForce);
+        close(lift.map(|l| l.0), lift_low, name);
+        close(lift.map(|l| l.1), lift_high, name);
+
+        // (σ_N / C_Nα)² with σ_N the pooled scatter over √n.
+        let ratio = reference
+            .repeat_shot_scatter(Coefficient::LiftForce)
+            .ok()
+            .map(|scatter| {
+                let normal = reference.normal_force_table().unwrap();
+                reference
+                    .nodes(Coefficient::LiftForce)
+                    .unwrap()
+                    .iter()
+                    .map(|node| {
+                        let deviation = scatter.standard_deviation() / (node.count() as f64).sqrt();
+                        100.0 * (deviation / normal.coefficient(node.mach()).unwrap()).powi(2)
+                    })
+                    .fold(0.0, f64::max)
+            });
+        match ratio {
+            Some(ratio) => assert!((ratio - product).abs() < 0.0005, "{name}: {ratio}"),
+            None => assert!(product.is_nan(), "{name}"),
+        }
+    }
+    // The documented ranges: 0.3 to 2.1 % and 5.1 to 5.4 % of C_Mα; 1.5 to
+    // 2.2 %, 9 to 17 % and 3 to 13 % of C_Lα; at most 2.4 %, 1.5 % and
+    // below 1 % for the product.
+    let others: Vec<_> = expected.iter().filter(|row| row.0 != TracerL110).collect();
+    assert!(others.iter().all(|row| row.1 >= 0.25 && row.2 < 2.15));
+    let middle: Vec<_> = expected
+        .iter()
+        .filter(|row| {
+            !row.3.is_nan()
+                && row.0 != Sierra190Matchking
+                && row.0 != ReferenceProjectile::TracerM856
+        })
+        .collect();
+    assert_eq!(middle.len(), 6);
+    assert!(middle.iter().all(|row| row.3 >= 2.5 && row.4 < 13.5));
+    assert!(
+        expected
+            .iter()
+            .filter(|row| !row.5.is_nan()
+                && row.0 != Sierra190Matchking
+                && row.0 != ApitM20BurntTracer)
+            .all(|row| row.5 < 1.0)
+    );
 }

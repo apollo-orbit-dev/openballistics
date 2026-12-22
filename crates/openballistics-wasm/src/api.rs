@@ -439,6 +439,20 @@ pub fn moore72_coefficient_table(
     Spin73CoefficientTableOutput::from_core(&table)
 }
 
+/// Which coefficient tables of the shot's projectile are borrowed or
+/// estimated. See `openballistics::trajectory::Shot::coefficient_origins`.
+///
+/// # Errors
+///
+/// Any error building the shot.
+pub fn coefficient_origins(
+    shot: &ShotInput,
+) -> Result<crate::output::CoefficientOriginsOutput, BindingError> {
+    Ok(crate::output::CoefficientOriginsOutput(
+        shot.build()?.coefficient_origins(),
+    ))
+}
+
 /// The angle of the conical boattail of a geometry, rad: negative for a
 /// flare, `None` without either. See
 /// `openballistics::estimation::ProjectileGeometry::boattail_angle`.

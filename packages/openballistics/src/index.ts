@@ -25,6 +25,7 @@ import type {
   Atmosphere,
   Body,
   BorrowedCoefficients,
+  CoefficientOrigins,
   CoefficientTerm,
   Interpolation,
   OwnProjectile,
@@ -215,6 +216,9 @@ export function trajectory(shot: Shot, ranges: readonly number[]): TrajectoryPoi
  * `elevation` and `windage` are ignored. Newton iteration on the miss,
  * converged to 1e-9 m.
  *
+ * The result is plain numbers and carries no record of where the
+ * projectile's coefficient tables come from: see {@link coefficientOrigins}.
+ *
  * @param shot - The shot.
  * @param distance - Zero distance along the line of sight, m.
  * @param offset - Desired point of impact relative to the line of sight, m;
@@ -233,6 +237,9 @@ export function zero(shot: Shot, distance: number, offset: ZeroOffset = {}): Zer
  * `heightOffset` above the line of sight: typically the near and far zero.
  * Crossings closer together than `maxRange`/1000 can be missed.
  *
+ * The result is plain numbers and carries no record of where the
+ * projectile's coefficient tables come from: see {@link coefficientOrigins}.
+ *
  * @param shot - The shot.
  * @param maxRange - Largest distance searched, m.
  * @param heightOffset - Height of the line crossed above the line of
@@ -249,6 +256,9 @@ export function zeroRanges(shot: Shot, maxRange: number, heightOffset = 0): numb
  * Finds the lead on a target crossing the line of sight at constant
  * speed, with the shot's elevation held fixed. The rifle must not be
  * canted; motion along the line of sight is not modelled.
+ *
+ * The result is plain numbers and carries no record of where the
+ * projectile's coefficient tables come from: see {@link coefficientOrigins}.
  *
  * @param shot - The shot.
  * @param distance - Target distance along the line of sight, m.
@@ -919,6 +929,10 @@ export function aerodynamicJump(spin: SpinProperties, conditions: MuzzleConditio
  * Reports standard errors, the correlation matrix and confidence
  * intervals (linearised). Experimental.
  *
+ * The result is plain numbers and carries no record of where the
+ * coefficient tables of the projectiles come from: see
+ * {@link coefficientOrigins}, for each configuration's shot.
+ *
  * @param configurations - The shots and their observations; the parameters
  *   are shared.
  * @param settings - Which parameters to fit and how.
@@ -1003,6 +1017,10 @@ export function monteCarlo(
  * the coefficient terms, one row each (one per knot for an
  * `"independent"` term). Experimental.
  *
+ * The result is plain numbers and carries no record of where the
+ * projectile's coefficient tables come from: call
+ * {@link coefficientOrigins} with `analysis.shot`.
+ *
  * @param analysis - The shot, target and uncertain inputs.
  * @returns One sensitivity per uncertain input and per deviate of a
  *   coefficient term.
@@ -1027,6 +1045,10 @@ export function errorBudget(analysis: UncertaintyAnalysis): ErrorBudget {
 
 /**
  * The impact with every uncertain input at its mean. Experimental.
+ *
+ * The result is plain numbers and carries no record of where the
+ * projectile's coefficient tables come from: call
+ * {@link coefficientOrigins} with `analysis.shot`.
  *
  * @param analysis - The shot, target and uncertain inputs.
  * @returns The impact, m.
@@ -1097,6 +1119,12 @@ export function referenceData(id: ReferenceProjectileId): ReferenceData {
  * `magnusMoment`; for the six-degree-of-freedom model every table it
  * requires. A flight that leaves the Mach numbers of the tables stops
  * with an {@link OutOfRangeError}.
+ *
+ * The two tables carry no `origin`: they are this projectile's own
+ * measurements, and results computed with them list nothing as borrowed.
+ * Using them for a different projectile is borrowing, which this function
+ * does not mark: use {@link borrowCoefficients}, whose tables are marked,
+ * or set `origin: { kind: "borrowed", reference }` on the tables yourself.
  *
  * @param id - The projectile's identifier.
  * @param twist - The rifling twist.
@@ -1238,6 +1266,28 @@ export function referenceNodeScatterUncertainty(
 }
 
 /**
+ * The coefficients of a shot's projectile whose table is borrowed from
+ * another projectile and those whose table is an estimate of this
+ * library. Experimental.
+ *
+ * Every {@link TrajectoryPoint}, {@link MonteCarloResult} and
+ * {@link ErrorBudget} carries this record as `coefficientOrigins`. No
+ * other result does: for {@link zero}, {@link zeroRanges}, {@link lead},
+ * {@link fitTruing}, {@link sensitivities} and {@link nominalImpact},
+ * which return plain numbers, this function gives it (for an analysis,
+ * pass `analysis.shot`). It lists every such table of the shot's `spin`,
+ * whether or not the model reads it, and nothing for a projectile without
+ * `spin`.
+ *
+ * @param shot - The shot.
+ * @returns The two lists.
+ * @throws {@link InvalidInputError} for an invalid shot.
+ */
+export function coefficientOrigins(shot: Shot): CoefficientOrigins {
+  return call(() => wasm.coefficientOrigins(shot));
+}
+
+/**
  * The angle between the cylinder and the surface of the conical boattail
  * of a geometry: atan(½ (1 − base diameter)/boattail length), negative for
  * a flare.
@@ -1326,8 +1376,14 @@ export function transferMomentCoefficient(
  * The uncertainty of a transferred moment coefficient that comes from an
  * uncertain shift of the centre of gravity: an absolute term, fully
  * correlated across Mach number, with the profile σ C_N(M) at the points
- * of `force`. The transfer is linear in the shift, so no linearisation is
- * involved. Experimental.
+ * of `force`. The transfer is linear in the shift, so for a given force
+ * table no linearisation is involved. If the force table is uncertain too
+ * and has a term of its own (as with
+ * {@link borrowedNodeScatterUncertainties}), the product of the two errors
+ * is in neither term: for independent errors of zero mean its variance is
+ * (σ_N / C_N)² of the variance of this term, which for the reference
+ * projectiles of this package, with their own pooled scatter of the lift
+ * force, is at most 2.4 %. Experimental.
  *
  * @param force - The force coefficient table used in the transfer.
  * @param shiftStandardDeviation - The standard deviation of the shift,
@@ -1438,7 +1494,15 @@ export function referenceExternalShape(id: ReferenceProjectileId): ReferenceExte
  * borrowed. For an uncertainty analysis see
  * {@link borrowedNodeScatterUncertainties} and {@link shiftUncertainty}
  * (with `normalForce`); the difference of the two shapes has no
- * constructor and no default.
+ * constructor and no default. Results that are plain numbers
+ * ({@link zero}, {@link zeroRanges}, {@link lead}, {@link fitTruing},
+ * {@link sensitivities}, {@link nominalImpact}) carry no such list: call
+ * {@link coefficientOrigins} with the shot.
+ *
+ * `normalForce` is marked as borrowed too, so that an overturning moment
+ * you transfer with it for another shift
+ * ({@link transferMomentCoefficient}) is marked, also when the moment
+ * table is the unmarked one of {@link referenceSpinProperties}.
  *
  * @param id - The identifier of the reference projectile.
  * @param own - Your projectile: its geometry and centre of gravity.

@@ -143,8 +143,8 @@ export interface CoefficientTable {
  * - `borrowed`: measured on another projectile, named by `reference`, and
  *   taken over ({@link borrowCoefficients}).
  *
- * The mark records what a function of this library did, and results
- * computed with the table repeat it ({@link CoefficientOrigins}). It
+ * The mark records what a function of this library did, and the results
+ * that carry a record repeat it ({@link CoefficientOrigins}). It
  * cannot record what you do with the numbers: a table built again from
  * the points alone is your own. It is not a measure of quality.
  */
@@ -158,6 +158,11 @@ export type CoefficientOrigin =
  * numbers. Both lists are always present, and empty when every table of
  * the projectile's spin properties is the caller's own. A table is listed
  * whether or not the selected model reads it. Experimental.
+ *
+ * Three results carry it: {@link TrajectoryPoint},
+ * {@link MonteCarloResult} and {@link ErrorBudget}. Results that are plain
+ * numbers (a zero, zero ranges, a lead, a truing fit, sensitivities, a
+ * nominal impact) do not: call {@link coefficientOrigins} with the shot.
  */
 export interface CoefficientOrigins {
   /** The coefficients whose table is borrowed from another projectile. */
@@ -2094,7 +2099,8 @@ export interface BorrowedCoefficients {
   /**
    * The reference's normal force coefficient C_Nα used in the transfer:
    * its lift force nodes plus the mean printed drag coefficient of the
-   * same rounds (measured at the yaw of the rounds).
+   * same rounds (measured at the yaw of the rounds). Marked as borrowed,
+   * so that a moment transferred with it is marked.
    */
   readonly normalForce: CoefficientTable;
   /**

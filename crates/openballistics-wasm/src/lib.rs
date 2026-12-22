@@ -603,6 +603,19 @@ pub fn spin73_magnus_moment_uncertainty_js(across_mach: JsValue) -> Result<JsVal
     to_js(analysis::spin73_magnus_moment_uncertainty(across_mach))
 }
 
+/// The coefficients of a shot's projectile whose table is borrowed and
+/// those whose table is estimated. See
+/// `openballistics::trajectory::Shot::coefficient_origins`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = coefficientOrigins)]
+pub fn coefficient_origins_js(shot: JsValue) -> Result<JsValue, JsValue> {
+    let shot: ShotInput = from_js("shot", shot)?;
+    to_js(api::coefficient_origins(&shot))
+}
+
 /// The angle of the conical boattail of a geometry, rad, or `undefined`
 /// without a boattail or flare. See
 /// `openballistics::estimation::ProjectileGeometry::boattail_angle`.

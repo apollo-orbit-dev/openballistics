@@ -200,8 +200,9 @@ fn borrowed_coefficients_serialize_with_their_origin() {
     let name = json!({"Borrowed": {"reference": "168 Grain Sierra International"}});
     assert_eq!(value["lift_force"]["origin"], name);
     assert_eq!(value["overturning_moment"]["origin"], name);
-    // The normal force is the reference's own: not borrowed.
-    assert_eq!(value["normal_force"]["origin"], "Given");
+    // The normal force is offered for the caller's projectile with the
+    // other two, and marked like them.
+    assert_eq!(value["normal_force"]["origin"], name);
     let differences = &value["differences"];
     assert_eq!(differences["total_length"], 0.0);
     assert!(

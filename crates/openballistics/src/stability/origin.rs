@@ -127,11 +127,17 @@ const KINDS: [CoefficientKind; 9] = [
 /// [borrowed](CoefficientOrigin::Borrowed) table and those with an
 /// [estimated](CoefficientOrigin::Estimated) one.
 ///
-/// Every row of a trajectory and every result of an uncertainty analysis
-/// carries this record of the projectile it was computed for
+/// Three results carry this record of the projectile they were computed
+/// for: every row of a trajectory
 /// ([`TrajectoryPoint::coefficient_origins`](crate::trajectory::TrajectoryPoint::coefficient_origins)),
-/// so that a number computed from borrowed or estimated coefficients can
-/// be told from one computed from the caller's own.
+/// a [`MonteCarloResult`](crate::uncertainty::MonteCarloResult) and an
+/// [`ErrorBudget`](crate::uncertainty::ErrorBudget), so that those numbers
+/// can be told from ones computed from the caller's own coefficients.
+/// Results that are plain numbers carry none (a zero angle, zero ranges, a
+/// lead, a truing fit, a nominal impact, sensitivities): for those, read
+/// [`Shot::coefficient_origins`](crate::trajectory::Shot::coefficient_origins)
+/// or
+/// [`UncertaintyAnalysis::coefficient_origins`](crate::uncertainty::UncertaintyAnalysis::coefficient_origins).
 ///
 /// It lists every such table that the projectile's
 /// [`SpinProperties`](super::SpinProperties) hold, whether or not the

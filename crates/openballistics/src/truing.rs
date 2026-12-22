@@ -647,6 +647,11 @@ impl Truing {
     /// Fits the selected parameters to the observations of every
     /// configuration.
     ///
+    /// The result is plain numbers and carries no record of where the
+    /// coefficient tables of the projectiles come from: read
+    /// [`Shot::coefficient_origins`](crate::trajectory::Shot::coefficient_origins)
+    /// of each configuration's shot.
+    ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidParameter`] for invalid settings or

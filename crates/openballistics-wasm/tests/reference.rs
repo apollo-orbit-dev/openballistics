@@ -519,7 +519,12 @@ fn borrowed_coefficients_carry_what_the_data_crate_returns() {
             object["liftForce"]["origin"],
             json!({ "kind": "borrowed", "reference": projectile.name() })
         );
-        assert!(object["normalForce"].get("origin").is_none());
+        // The normal force of the borrowing is marked too, so that a
+        // transfer repeated with it is.
+        assert_eq!(
+            object["normalForce"]["origin"],
+            json!({ "kind": "borrowed", "reference": projectile.name() })
+        );
 
         // Set on a spin object, they are reported as borrowed.
         let twist = TwistInput {

@@ -114,6 +114,10 @@ impl<D: DragModel, A: Atmosphere, W: WindModel> Shot<D, A, W> {
     /// only its error; the difference step affects only the rate of
     /// convergence.
     ///
+    /// The result is plain numbers and carries no record of where the
+    /// projectile's coefficient tables come from: read
+    /// [`Shot::coefficient_origins`] of the shot.
+    ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidParameter`] if `distance` is not finite and
@@ -231,6 +235,10 @@ impl<D: DragModel, A: Atmosphere, W: WindModel> Shot<D, A, W> {
     /// difference is within 1e-9 m. Two crossings closer together than
     /// `max_range`/1000 can be missed.
     ///
+    /// The result is plain numbers and carries no record of where the
+    /// projectile's coefficient tables come from: read
+    /// [`Shot::coefficient_origins`] of the shot.
+    ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidParameter`] if `max_range` is not finite and
@@ -328,6 +336,10 @@ impl<D: DragModel, A: Atmosphere, W: WindModel> Shot<D, A, W> {
     /// iteration on θh until the miss is within max(1e-9 m, 1e-9 × distance), at most 50
     /// iterations, each evaluation a full trajectory. The rifle must not be
     /// canted. Target motion along the line of sight is not modelled.
+    ///
+    /// The result is plain numbers and carries no record of where the
+    /// projectile's coefficient tables come from: read
+    /// [`Shot::coefficient_origins`] of the shot.
     ///
     /// # Errors
     ///

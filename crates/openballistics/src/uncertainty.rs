@@ -1517,11 +1517,30 @@ impl<'s, D: DragModel, A: Atmosphere, W: WindModel> UncertaintyAnalysis<'s, D, A
             .collect()
     }
 
+    /// Which aerodynamic coefficient tables of the shot's projectile are
+    /// borrowed from another projectile or estimated by a method of this
+    /// library ([`Shot::coefficient_origins`]). It is the record that a
+    /// [`MonteCarloResult`] and an [`ErrorBudget`] of this analysis carry,
+    /// and the one to read for the results that are plain numbers and
+    /// carry none: [`nominal_impact`](Self::nominal_impact) and
+    /// [`sensitivities`](Self::sensitivities). The terms of the analysis
+    /// change the values of a table in a sample, never its origin.
+    ///
+    /// **Experimental.**
+    #[must_use]
+    pub fn coefficient_origins(&self) -> CoefficientOrigins {
+        self.shot.coefficient_origins()
+    }
+
     /// The impact with every uncertain input at its mean, and every
     /// deviate of a coefficient term at its mean. With a uniform deviate
     /// whose mean is not zero (a one-sided bound), the coefficient table at
     /// the centre is not the projectile's own, and this impact differs from
     /// the shot's own trajectory.
+    ///
+    /// The result is plain numbers and carries no record of where the
+    /// projectile's coefficient tables come from: read
+    /// [`UncertaintyAnalysis::coefficient_origins`].
     ///
     /// # Errors
     ///
@@ -1694,6 +1713,10 @@ impl<'s, D: DragModel, A: Atmosphere, W: WindModel> UncertaintyAnalysis<'s, D, A
     /// order: the scalar inputs, then one row for every random deviate of
     /// the coefficient terms (see [`Sensitivity`]). Two trajectories per
     /// row, plus one at the means.
+    ///
+    /// The result is plain numbers and carries no record of where the
+    /// projectile's coefficient tables come from: read
+    /// [`UncertaintyAnalysis::coefficient_origins`].
     ///
     /// # Errors
     ///

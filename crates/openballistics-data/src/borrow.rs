@@ -455,8 +455,15 @@ impl BorrowWarning {
 /// that range stops with [`openballistics::Error::MachOutOfRange`]. Both
 /// tables are marked as borrowed
 /// ([`openballistics::stability::CoefficientOrigin::Borrowed`], with the
-/// name of the reference), and every trajectory point and analysis result
-/// computed with them says so.
+/// name of the reference). Three results computed with them repeat the
+/// mark: every [`openballistics::trajectory::TrajectoryPoint`], a
+/// [`openballistics::uncertainty::MonteCarloResult`] and an
+/// [`openballistics::uncertainty::ErrorBudget`] (their field
+/// `coefficient_origins`). Results that are plain numbers do not (a zero
+/// angle, zero ranges, a lead, a truing fit, a nominal impact,
+/// sensitivities): for those, read
+/// [`openballistics::trajectory::Shot::coefficient_origins`] or
+/// [`openballistics::uncertainty::UncertaintyAnalysis::coefficient_origins`].
 ///
 /// # What is exact and what is not
 ///
@@ -477,7 +484,19 @@ impl BorrowWarning {
 ///   caliber .50 projectiles are not reduced to zero yaw, nodes of a
 ///   single round carry the scatter of one flight, the tables are straight
 ///   lines across gaps of up to 0.86 Mach, and the drag in C_Nα is a range
-///   value at yaw.
+///   value at yaw, taken as a straight line between the lift force nodes.
+///   Sizes, for the largest shift within the groups of similar projectiles
+///   below (0.11 calibre): with the yaw drag coefficients that BRL-MR-3476
+///   quotes ([`ReferenceProjectile::yaw_drag_coefficient`]) and the mean
+///   squared yaw of the rounds (one measure of the yaw; the report does not
+///   say which it used), the drag due to yaw is up to 0.11, about 5 % of
+///   C_Nα, at the subsonic lift force nodes of the Ball M855 and the Tracer
+///   M856, which is 0.012 in the transferred C_Mα; the printed drag of the
+///   rounds of 6 degrees or less departs from the straight line between
+///   the lift force nodes by up to 0.075 (APIT M20 near Mach 0.94), which
+///   is at most 0.3 % of C_Mα; and the factor cos α_t left out of C_Nα
+///   ([`ReferenceProjectile::normal_force_table`]) is at most 0.3 % of
+///   C_Mα.
 ///
 /// # How far it was compared with measurements
 ///
@@ -527,10 +546,19 @@ impl BorrowWarning {
 /// 7.62 mm pairs have a root mean square error of 7.5 to 29.6 % over all
 /// Mach numbers, against 2.3 to 4.6 % with the nose tips.
 ///
-/// For scale, the scatter of the measurements themselves
+/// For scale, the scatter of the measurements themselves: the pooled
+/// standard deviation of a single round about the mean of its node
 /// ([`ReferenceProjectile::repeat_shot_scatter`]) is 0.009 to 0.127 in
-/// C_Mα (about 0.3 to 4 % of the value) and 0.04 to 0.28 in C_Lα (about 2
-/// to 10 %), from 1 to 10 degrees of freedom.
+/// C_Mα and 0.04 to 0.28 in C_Lα, from 1 to 10 degrees of freedom.
+/// Divided by the largest and by the smallest node value of the same
+/// projectile's table, that is:
+///
+/// - C_Mα: 0.3 to 2.1 % for nine of the projectiles, and 5.1 to 5.4 % for
+///   the Tracer L110 (one degree of freedom);
+/// - C_Lα: 1.5 to 2.2 % for the Tracer M856, 9 to 17 % for the 190 Grain
+///   Sierra Matchking (one degree of freedom) and 3 to 13 % for the other
+///   six; the Ball M855 and the Tracer L110 have no node of two rounds
+///   and so no figure.
 ///
 /// What the table shows:
 ///
@@ -638,10 +666,17 @@ impl BorrowedCoefficients {
 
     /// The reference's normal force coefficient C_Nα
     /// ([`ReferenceProjectile::normal_force_table`]), over its own Mach
-    /// range: the force that the transfer used. It is not marked as
-    /// borrowed and is not a coefficient of any trajectory model; it is
-    /// returned so that the transfer can be examined or repeated with
-    /// another shift.
+    /// range: the force that the transfer used. It is not a coefficient
+    /// of any trajectory model; it is returned so that the transfer can be
+    /// examined or repeated with another shift.
+    ///
+    /// Unlike the table of [`ReferenceProjectile::normal_force_table`],
+    /// which has the same points, this one is marked as borrowed from the
+    /// reference: it is another projectile's measurement offered for the
+    /// caller's. A moment coefficient transferred with it
+    /// ([`transfer_moment_coefficient`]) is therefore marked as borrowed
+    /// too, whatever the origin of the moment table, by the rule that the
+    /// stronger origin of the two inputs is kept.
     #[must_use]
     pub fn normal_force_table(&self) -> &CoefficientTable {
         &self.normal_force
@@ -807,7 +842,23 @@ impl BorrowedCoefficients {
     /// ([`shift_uncertainty`] with the reference's normal force table): an
     /// absolute term, fully correlated across Mach number, of
     /// `shift_standard_deviation_calibers` × C_Nα(M). The transfer is
-    /// linear in the shift, so this is exact.
+    /// linear in the shift, so for a given C_Nα nothing is linearised.
+    ///
+    /// Together with
+    /// [`node_scatter_uncertainties`](Self::node_scatter_uncertainties) it
+    /// is not the whole effect. With errors δΔ of the shift and δC_Nα of
+    /// the normal force, the error of the transferred moment is
+    /// δΔ C_Nα + Δ δC_Nα + δΔ δC_Nα. The first term is this function's and
+    /// the second is in the node scatter terms; the product is in neither.
+    /// For independent errors of zero mean its variance is σ_Δ² σ_N²,
+    /// which is (σ_N / C_Nα)² of the variance σ_Δ² C_Nα² of this
+    /// function's term, whatever σ_Δ. With σ_N the pooled
+    /// [repeat-shot scatter](ReferenceProjectile::repeat_shot_scatter) of
+    /// C_Lα of a reference divided by √n at each of its lift force nodes,
+    /// that ratio is at most 2.4 % (the single-round nodes of the 190
+    /// Grain Sierra Matchking), 1.5 % for the APIT M20 and below 1 % for
+    /// the other six references that have such a scatter; of the whole
+    /// first-order variance it is a smaller share still.
     ///
     /// The standard deviation of the shift is the caller's, in calibres,
     /// with no default. It contains the error of the caller's own centre of
@@ -907,6 +958,9 @@ pub(crate) fn borrow(
     let overturning_moment =
         transfer_moment_coefficient(&moment, &normal_force, shift, Interpolation::Linear)?
             .marked_borrowed(name);
+    // Offered for the caller's projectile, the reference's normal force is
+    // borrowed like the two tables formed with it.
+    let normal_force = normal_force.marked_borrowed(name);
     let (low, high) = overturning_moment.mach_range();
     let lift_force = restricted(&lift, low, high)?.marked_borrowed(name);
 

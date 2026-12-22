@@ -1739,3 +1739,36 @@ fn the_boattail_angle_is_the_core_value() {
     .unwrap();
     assert_eq!(api::boattail_angle(&flat).unwrap(), None);
 }
+
+/// The record of a shot, for the results that are plain numbers: the
+/// same lists as on the rows of its trajectory.
+#[test]
+fn the_origins_of_a_shot_are_those_of_its_rows() {
+    let marked = SPIN_SHOT.replace(
+        r#""liftForce": { "points": [[0, 1.7], [2.5, 2.8]] }"#,
+        r#""liftForce": { "points": [[0, 1.7], [2.5, 2.8]],
+            "origin": { "kind": "borrowed", "reference": "Reference A" } }"#,
+    );
+    assert_ne!(marked, SPIN_SHOT);
+    let input: ShotInput = read(&marked).unwrap();
+    let origins = serde_json::to_value(api::coefficient_origins(&input).unwrap()).unwrap();
+    assert_eq!(
+        origins,
+        serde_json::json!({ "borrowed": ["liftForce"], "estimated": [] })
+    );
+    let rows = api::trajectory(&input, &[100.0]).unwrap();
+    let row = rows.first().unwrap();
+    assert_eq!(
+        serde_json::to_value(row).unwrap()["coefficientOrigins"],
+        origins
+    );
+    assert_eq!(
+        input.build().unwrap().coefficient_origins(),
+        api::coefficient_origins(&input).unwrap().0
+    );
+    let plain: ShotInput = read(SPIN_SHOT).unwrap();
+    assert_eq!(
+        serde_json::to_value(api::coefficient_origins(&plain).unwrap()).unwrap(),
+        serde_json::json!({ "borrowed": [], "estimated": [] })
+    );
+}

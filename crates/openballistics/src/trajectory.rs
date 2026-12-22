@@ -1359,8 +1359,12 @@ impl<D: DragModel, A: Atmosphere, W: WindModel> Shot<D, A, W> {
     /// Which aerodynamic coefficient tables of the projectile are borrowed
     /// from another projectile or estimated by a method of this library
     /// ([`SpinProperties::coefficient_origins`]); nothing for a projectile
-    /// without spin properties. Every row of a trajectory of this shot and
-    /// every result of an uncertainty analysis of it carries this record.
+    /// without spin properties. Every row of a trajectory of this shot
+    /// ([`TrajectoryPoint::coefficient_origins`]) and the Monte Carlo
+    /// result and error budget of an uncertainty analysis of it carry this
+    /// record. No other result does: a zero angle, zero ranges, a lead, a
+    /// truing fit, a nominal impact and sensitivities are plain numbers,
+    /// and this function is where their caller reads the record.
     ///
     /// It lists every such table the projectile holds, whether or not the
     /// trajectory model of the shot reads it.
