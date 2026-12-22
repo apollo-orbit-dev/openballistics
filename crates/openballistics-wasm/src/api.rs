@@ -387,8 +387,9 @@ pub fn moore72_coefficients_at(
     Ok((&core_moore72_at(&geometry.build()?, mach)?).into())
 }
 
-/// A coefficient table of one Moore 1972 coefficient over Mach 0 to 1.18.
-/// The lift force needs `options.drag`.
+/// A coefficient table of one Moore 1972 coefficient over Mach 0 to 1.18
+/// (for the lift force, the part of it that the drag model covers). The
+/// lift force needs `options.projectile`.
 ///
 /// # Errors
 ///
@@ -408,13 +409,17 @@ pub fn moore72_coefficient_table(
             estimate.overturning_moment_table(interpolation)?
         }
         Moore72Coefficient::LiftForce => {
-            let Some(drag) = &options.drag else {
+            let Some(projectile) = &options.projectile else {
                 return Err(BindingError::InvalidInput(
-                    "options.drag: the lift force needs the projectile's zero-yaw drag model (C_L\u{3b1} = C_N\u{3b1} \u{2212} C_D0)"
+                    "options.projectile: the lift force needs the projectile's own zero-yaw drag (C_L\u{3b1} = C_N\u{3b1} \u{2212} C_D0), which is taken from the projectile as its trajectory takes it"
                         .into(),
                 ));
             };
-            estimate.lift_force_table(&drag.build()?, interpolation)?
+            estimate.lift_force_table(
+                &projectile.build()?,
+                options.speed_of_sound.map(Velocity::from_meters_per_second),
+                interpolation,
+            )?
         }
         _ => return Err(BindingError::Unsupported("a new Moore 1972 coefficient")),
     };

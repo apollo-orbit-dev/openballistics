@@ -29,14 +29,15 @@
 //! the unit tests of the module, which hold a replica of that grid.
 
 use openballistics::Error;
-use openballistics::drag::{ConstantDrag, DragModel, DragTable, Interpolation};
+use openballistics::drag::{ConstantDrag, DragModel, DragTable, G1Drag, G7Drag, Interpolation};
 use openballistics::estimation::moore72::{
     MACH_NUMBERS, MACH_RANGE, Moore72Coefficient, Moore72Geometry, Moore72Warning,
     SAMPLE_MACH_SPAN, coefficients_at, estimate_coefficients,
 };
 use openballistics::estimation::{BoundaryLayer, Curvature, Profile, ProjectileGeometry};
 use openballistics::stability::{CoefficientTable, SpinProperties, Twist};
-use openballistics::units::{Length, Mass, MomentOfInertia};
+use openballistics::trajectory::{BallisticCoefficient, Projectile};
+use openballistics::units::{ArealDensity, Length, Mass, MomentOfInertia, Velocity};
 
 /// One calibre of the bodies built here.
 const CALIBRE: f64 = 0.1;
@@ -1058,35 +1059,97 @@ fn drag_curve() -> DragTable {
     .unwrap()
 }
 
+/// Spin properties without coefficient tables for a body of the given
+/// diameter. The mass, inertias and twist are arbitrary inputs.
+fn spin_of(diameter: Length, mass: Mass) -> SpinProperties {
+    SpinProperties::new(
+        mass,
+        diameter,
+        MomentOfInertia::from_kilogram_square_meters(0.076),
+        MomentOfInertia::from_kilogram_square_meters(0.75),
+        Twist::right_hand(Length::from_meters(3.175)).unwrap(),
+    )
+    .unwrap()
+}
+
+fn bare_spin_properties() -> SpinProperties {
+    spin_of(Length::from_millimeters(127.0), Mass::from_kilograms(31.75))
+}
+
+/// A projectile whose drag model is its own drag curve: the form factor
+/// is 1 by definition, so its ballistic coefficient is m/d².
+fn own_curve_projectile<D: DragModel>(drag: D, spin: SpinProperties) -> Projectile<D> {
+    Projectile::from_mass_and_diameter(drag, spin.mass(), spin.diameter(), 1.0)
+        .unwrap()
+        .with_spin(spin)
+}
+
+/// The 7.62 mm body of the examples: reference diameter 7.82 mm.
+fn bullet() -> Moore72Geometry {
+    let d = Length::from_millimeters(7.82);
+    let profile = Profile::builder(0.0 * d, 0.09 * d)
+        .arc_to(2.16 * d, 0.5 * d, 7.0 * d, Curvature::Convex)
+        .line_to(3.45 * d, 0.5 * d)
+        .line_to(4.19 * d, 0.3762 * d)
+        .build()
+        .unwrap();
+    Moore72Geometry::from_profile(&profile, 2.39 * d).unwrap()
+}
+
+/// Spin properties of the bullet: 11.3 g, 7.82 mm.
+fn bullet_spin() -> SpinProperties {
+    SpinProperties::new(
+        Mass::from_grams(11.3),
+        Length::from_millimeters(7.82),
+        MomentOfInertia::from_kilogram_square_meters(7.2e-8),
+        MomentOfInertia::from_kilogram_square_meters(7.4e-7),
+        Twist::right_hand(Length::from_inches(12.0)).unwrap(),
+    )
+    .unwrap()
+}
+
+/// By hand, from exact unit definitions (1 lb = 0.45359237 kg, 1 in =
+/// 0.0254 m): 1 lb/in² = 0.45359237/0.00064516 = 703.069 579 639 16 kg/m².
+const KG_PER_M2_PER_LB_PER_IN2: f64 = 703.069_579_639_159_3;
+
+/// The sectional density m/d² of the bullet: 0.0113 kg/(0.00782 m)² =
+/// 0.0113/0.0000611524 = 184.784 243 954 45 kg/m².
+const BULLET_SECTIONAL_DENSITY: f64 = 184.784_243_954_448_24;
+
 #[test]
-fn lift_is_the_normal_force_slope_less_the_zero_yaw_drag() {
+fn lift_with_the_projectiles_own_curve_is_the_normal_force_less_that_curve() {
     let g = sample();
     let estimate = estimate_coefficients(&g);
     let node = coefficients_at(&g, 0.9).unwrap();
     assert_eq!(node.lift_force_slope(0.25), node.normal_force_slope - 0.25);
 
-    // With a constant drag coefficient the table is C_Nα − c at every
-    // Mach number of the grid.
-    let constant = ConstantDrag::new(0.3).unwrap();
+    // A drag model that is the projectile's own curve, with the
+    // ballistic coefficient m/d²: the form factor is 1 by definition, so
+    // C_Lα + C_D,curve = C_Nα at every Mach number of the table.
+    let curve = drag_curve();
+    let projectile = own_curve_projectile(drag_curve(), bare_spin_properties());
     let table = estimate
-        .lift_force_table(&constant, Interpolation::Linear)
+        .lift_force_table(&projectile, None, Interpolation::Linear)
         .unwrap();
     assert_eq!(table.mach_range(), (0.0, 1.18));
     let points: Vec<(f64, f64)> = table.points().collect();
     assert_eq!(points.len(), MACH_NUMBERS.len());
     for (&(mach, value), node) in points.iter().zip(estimate.nodes()) {
         assert_eq!(mach, node.mach);
-        assert_eq!(value, node.normal_force_slope - 0.3);
-    }
-    // With a drag curve, the curve's value at each Mach number.
-    let curve = drag_curve();
-    let table = estimate
-        .lift_force_table(&curve, Interpolation::Linear)
-        .unwrap();
-    for ((mach, value), node) in table.points().zip(estimate.nodes()) {
         let drag = curve.drag_coefficient(mach).unwrap();
-        assert_eq!(value, node.normal_force_slope - drag);
+        assert!((value + drag - node.normal_force_slope).abs() < 1e-14);
     }
+    // The speed of sound has no effect on a single ballistic coefficient.
+    assert_eq!(
+        estimate
+            .lift_force_table(
+                &projectile,
+                Some(Velocity::from_meters_per_second(300.0)),
+                Interpolation::Linear
+            )
+            .unwrap(),
+        table
+    );
     // The overturning moment table holds the slope about the centre of
     // gravity.
     let table = estimate
@@ -1106,25 +1169,278 @@ fn lift_is_the_normal_force_slope_less_the_zero_yaw_drag() {
 }
 
 #[test]
-fn drag_model_that_does_not_cover_the_range_is_an_error() {
-    let estimate = estimate_coefficients(&sample());
-    // A drag table that starts at Mach 0.5.
-    let partial = DragTable::new(&[(0.5, 0.14), (1.0, 0.4), (3.0, 0.3)]).unwrap();
+fn lift_with_a_standard_drag_function_uses_the_form_factor() {
+    // G7 with a ballistic coefficient of 0.22 lb/in² for a bullet of
+    // 11.3 g and 7.82 mm. By hand:
+    //   C = 0.22 × 703.06957963916 = 154.675 307 520 62 kg/m²;
+    //   m/d² = 184.784 243 954 45 kg/m²;
+    //   form factor i = (m/d²)/C = 1.194 658 972 504 8.
+    // The projectile's own drag coefficient is i times the G7 function,
+    // so C_Lα + i C_D,G7 = C_Nα, and not C_Lα + C_D,G7 = C_Nα.
+    let c = 0.22 * KG_PER_M2_PER_LB_PER_IN2;
+    assert!((c - 154.675_307_520_62).abs() < 1e-10);
+    let form_factor = BULLET_SECTIONAL_DENSITY / c;
+    assert!((form_factor - 1.194_658_972_504_8).abs() < 1e-12);
+
+    let g = bullet();
+    let estimate = estimate_coefficients(&g);
+    let projectile = Projectile::new(
+        G7Drag::new(),
+        BallisticCoefficient::new(ArealDensity::from_pounds_per_square_inch(0.22)).unwrap(),
+    )
+    .with_spin(bullet_spin());
+    let table = estimate
+        .lift_force_table(&projectile, None, Interpolation::Linear)
+        .unwrap();
+    assert_eq!(table.mach_range(), (0.0, 1.18));
+    let g7 = G7Drag::new();
+    let mut largest_shortfall = 0.0_f64;
+    for ((mach, value), node) in table.points().zip(estimate.nodes()) {
+        assert_eq!(mach, node.mach);
+        let reference = g7.drag_coefficient(mach).unwrap();
+        assert!(
+            (value + form_factor * reference - node.normal_force_slope).abs() < 1e-13,
+            "Mach {mach}"
+        );
+        largest_shortfall = largest_shortfall.max(node.normal_force_slope - reference - value);
+    }
+    // With the unscaled function the lift would be too high by
+    // (i − 1) C_D,G7: more than 0.07 near Mach 1, where G7 is about 0.4.
+    assert!(largest_shortfall > 0.07);
+
+    // The same through the trajectory's own drag coefficient.
+    let own = projectile
+        .own_drag_coefficient(0.9, Velocity::from_meters_per_second(306.0))
+        .unwrap();
+    assert!((own - form_factor * g7.drag_coefficient(0.9).unwrap()).abs() < 1e-14);
+    let node = coefficients_at(&g, 0.9).unwrap();
+    assert!((table.coefficient(0.9).unwrap() + own - node.normal_force_slope).abs() < 1e-13);
+}
+
+#[test]
+fn lift_with_velocity_bands_changes_drag_at_the_band_bound() {
+    // Two bands: 0.20 lb/in² below 300 m/s and 0.22 lb/in² from 300 m/s.
+    // With a speed of sound of 340 m/s the bound is at Mach 300/340 =
+    // 0.882 352 9. Form factors by hand, with m/d² = 184.784 243 954 45:
+    //   below: 184.78424395445/(0.20 × 703.06957963916) = 1.314 124 869 755 3;
+    //   above: 1.194 658 972 504 8.
+    let low = BULLET_SECTIONAL_DENSITY / (0.20 * KG_PER_M2_PER_LB_PER_IN2);
+    let high = BULLET_SECTIONAL_DENSITY / (0.22 * KG_PER_M2_PER_LB_PER_IN2);
+    assert!((low - 1.314_124_869_755_3).abs() < 1e-12);
+    let g = bullet();
+    let estimate = estimate_coefficients(&g);
+    let bands = BallisticCoefficient::banded(&[
+        (
+            Velocity::from_meters_per_second(0.0),
+            ArealDensity::from_pounds_per_square_inch(0.20),
+        ),
+        (
+            Velocity::from_meters_per_second(300.0),
+            ArealDensity::from_pounds_per_square_inch(0.22),
+        ),
+    ])
+    .unwrap();
+    let projectile = Projectile::new(G7Drag::new(), bands).with_spin(bullet_spin());
+    let sound = Velocity::from_meters_per_second(340.0);
+    let table = estimate
+        .lift_force_table(&projectile, Some(sound), Interpolation::Linear)
+        .unwrap();
+    let g7 = G7Drag::new();
+    let bound = 300.0 / 340.0;
+    let points: Vec<(f64, f64)> = table.points().collect();
+    // The grid and the two sides of the bound.
+    assert_eq!(points.len(), MACH_NUMBERS.len() + 2);
+    let mut sides = Vec::new();
+    for &(mach, value) in &points {
+        let node = coefficients_at(&g, mach).unwrap();
+        let factor = if mach * 340.0 < 300.0 { low } else { high };
+        let drag = factor * g7.drag_coefficient(mach).unwrap();
+        assert!(
+            (value + drag - node.normal_force_slope).abs() < 1e-13,
+            "Mach {mach}"
+        );
+        if (mach - bound).abs() < 1e-12 {
+            sides.push((mach, value));
+        }
+    }
+    // Both sides of the bound are in the table, next to each other, and
+    // the lift rises there by the fall of the drag:
+    // (i_below − i_above) C_D,G7.
+    assert_eq!(sides.len(), 2);
+    assert!(sides[0].0 * 340.0 < 300.0 && sides[1].0 * 340.0 >= 300.0);
+    assert!(sides[1].0 - sides[0].0 < 2.5e-16);
+    let jump = (low - high) * g7.drag_coefficient(bound).unwrap();
+    assert!((sides[1].1 - sides[0].1 - jump).abs() < 1e-12);
+    assert!(jump > 0.01);
+
+    // Another speed of sound moves the bound: at 300 m/s it is Mach 1.
+    let other = estimate
+        .lift_force_table(
+            &projectile,
+            Some(Velocity::from_meters_per_second(300.0)),
+            Interpolation::Linear,
+        )
+        .unwrap();
+    // Mach 1 is on the grid, so only its lower side is added.
+    assert_eq!(other.points().count(), MACH_NUMBERS.len() + 1);
+    let at_095 = coefficients_at(&g, 0.95).unwrap().normal_force_slope
+        - low * g7.drag_coefficient(0.95).unwrap();
+    assert!((other.coefficient(0.95).unwrap() - at_095).abs() < 1e-13);
+    let at_one = coefficients_at(&g, 1.0).unwrap().normal_force_slope
+        - high * g7.drag_coefficient(1.0).unwrap();
+    assert!((other.coefficient(1.0).unwrap() - at_one).abs() < 1e-13);
+
+    // Without a speed of sound the bands cannot be placed.
+    match estimate.lift_force_table(&projectile, None, Interpolation::Linear) {
+        Err(Error::InvalidParameter { parameter, .. }) => assert_eq!(parameter, "speed of sound"),
+        other => panic!("{other:?}"),
+    }
+    for bad in [0.0, -340.0, f64::NAN, f64::INFINITY] {
+        assert!(matches!(
+            estimate.lift_force_table(
+                &projectile,
+                Some(Velocity::from_meters_per_second(bad)),
+                Interpolation::Linear
+            ),
+            Err(Error::InvalidParameter { .. })
+        ));
+    }
+}
+
+#[test]
+fn lift_table_covers_the_mach_numbers_the_drag_model_covers() {
+    let g = bullet();
+    let estimate = estimate_coefficients(&g);
+    // The G1 function starts above Mach 0 (near 0.03): the table starts
+    // there, with the routine and the drag evaluated at that Mach number.
+    let g1 = G1Drag::new();
+    let (first, last) = g1.mach_range();
+    assert!(first > 0.02 && first < 0.04 && last > 1.18);
+    let c = 0.45 * KG_PER_M2_PER_LB_PER_IN2;
+    let form_factor = BULLET_SECTIONAL_DENSITY / c;
+    let projectile = Projectile::new(
+        G1Drag::new(),
+        BallisticCoefficient::new(ArealDensity::from_pounds_per_square_inch(0.45)).unwrap(),
+    )
+    .with_spin(bullet_spin());
+    let table = estimate
+        .lift_force_table(&projectile, None, Interpolation::Linear)
+        .unwrap();
+    assert_eq!(table.mach_range(), (first, 1.18));
+    let points: Vec<(f64, f64)> = table.points().collect();
+    let inside = MACH_NUMBERS.iter().filter(|&&mach| mach > first).count();
+    assert_eq!(points.len(), inside + 1);
+    for &(mach, value) in &points {
+        let node = coefficients_at(&g, mach).unwrap();
+        let drag = form_factor * g1.drag_coefficient(mach).unwrap();
+        assert!((value + drag - node.normal_force_slope).abs() < 1e-13);
+    }
+    // Below the drag model's range nothing is given.
     assert!(matches!(
-        estimate.lift_force_table(&partial, Interpolation::Linear),
+        table.coefficient(0.02),
         Err(Error::MachOutOfRange { .. })
     ));
     assert!(matches!(
-        estimate.apply_to(
-            bare_spin_properties(),
+        projectile.own_drag_coefficient(0.02, Velocity::from_meters_per_second(6.8)),
+        Err(Error::MachOutOfRange { .. })
+    ));
+    // The overturning moment needs no drag and keeps the whole range.
+    let applied = estimate
+        .apply_to(
+            projectile,
             &[
+                Moore72Coefficient::LiftForce,
                 Moore72Coefficient::OverturningMoment,
-                Moore72Coefficient::LiftForce
             ],
-            Some(&partial),
+            None,
+            Interpolation::Linear,
+        )
+        .unwrap();
+    let spin = applied.spin().unwrap();
+    assert_eq!(spin.lift_force().unwrap().mach_range(), (first, 1.18));
+    assert_eq!(spin.overturning_moment().unwrap().mach_range(), (0.0, 1.18));
+
+    // A drag table from Mach 0.5 to 1.0: the lift table has those ends.
+    let partial = DragTable::new(&[(0.5, 0.14), (0.9, 0.16), (1.0, 0.4)]).unwrap();
+    let projectile = own_curve_projectile(partial, bullet_spin());
+    let table = estimate
+        .lift_force_table(&projectile, None, Interpolation::Linear)
+        .unwrap();
+    assert_eq!(table.mach_range(), (0.5, 1.0));
+    let expected = MACH_NUMBERS
+        .iter()
+        .filter(|&&mach| (0.5..=1.0).contains(&mach))
+        .count();
+    assert_eq!(table.points().count(), expected);
+    assert!(
+        (table.coefficient(1.0).unwrap() + 0.4
+            - coefficients_at(&g, 1.0).unwrap().normal_force_slope)
+            .abs()
+            < 1e-14
+    );
+
+    // A drag table that starts above Mach 1.18 has nothing in common
+    // with the estimator.
+    let supersonic = DragTable::new(&[(1.5, 0.35), (3.0, 0.3)]).unwrap();
+    let projectile = own_curve_projectile(supersonic, bullet_spin());
+    match estimate.lift_force_table(&projectile, None, Interpolation::Linear) {
+        Err(Error::MachOutOfRange { mach, min, max }) => {
+            assert_eq!((mach, min, max), (1.18, 1.5, 3.0));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn lift_needs_the_mass_and_the_diameter_of_the_estimated_body() {
+    let estimate = estimate_coefficients(&bullet());
+    let coefficient =
+        BallisticCoefficient::new(ArealDensity::from_pounds_per_square_inch(0.22)).unwrap();
+    // No spin properties: no mass and diameter for the form factor.
+    let bare = Projectile::new(G7Drag::new(), coefficient.clone());
+    assert!(matches!(
+        estimate.lift_force_table(&bare, None, Interpolation::Linear),
+        Err(Error::MissingProjectileData { .. })
+    ));
+    assert!(matches!(
+        bare.own_drag_coefficient(0.9, Velocity::from_meters_per_second(306.0)),
+        Err(Error::MissingProjectileData { .. })
+    ));
+    assert!(matches!(
+        estimate.apply_to(
+            bare,
+            &[Moore72Coefficient::OverturningMoment],
+            None,
             Interpolation::Linear
         ),
-        Err(Error::MachOutOfRange { .. })
+        Err(Error::MissingProjectileData { .. })
+    ));
+    // Spin properties of another diameter: the drag and the normal force
+    // would be referred to different areas.
+    let other = Projectile::new(G7Drag::new(), coefficient.clone()).with_spin(spin_of(
+        Length::from_millimeters(7.62),
+        Mass::from_grams(11.3),
+    ));
+    match estimate.lift_force_table(&other, None, Interpolation::Linear) {
+        Err(Error::InvalidParameter { parameter, .. }) => {
+            assert_eq!(parameter, "diameter of the spin properties");
+        }
+        other => panic!("{other:?}"),
+    }
+    // The same diameter written in another unit is the same diameter.
+    let inches = Projectile::new(G7Drag::new(), coefficient).with_spin(spin_of(
+        Length::from_inches(7.82 / 25.4),
+        Mass::from_grams(11.3),
+    ));
+    assert!(
+        estimate
+            .lift_force_table(&inches, None, Interpolation::Linear)
+            .is_ok()
+    );
+    // An airspeed that is not a speed.
+    assert!(matches!(
+        inches.own_drag_coefficient(0.9, Velocity::from_meters_per_second(-1.0)),
+        Err(Error::InvalidParameter { .. })
     ));
 }
 
@@ -1132,32 +1448,55 @@ fn drag_model_that_does_not_cover_the_range_is_an_error() {
 fn tables_follow_the_routine_between_their_mach_numbers() {
     // A table is the routine at the Mach numbers of the grid; between
     // them it is this library's interpolation. Its distance from the
-    // routine evaluated there is held below 0.001 in both slopes, at
-    // seven points between every pair of neighbouring Mach numbers, for
-    // both interpolations and for bodies from short to the longest
-    // offered. The reference is the routine itself (`coefficients_at`):
-    // this is a test of the resampling, not of the routine.
+    // routine evaluated there is held below 5e-5 in the normal-force
+    // slope (through the lift with a constant drag) and below 5e-4 in
+    // the overturning moment slope, at seven points between every pair
+    // of neighbouring Mach numbers, for both interpolations. The
+    // reference is the routine itself (`coefficients_at`): this is a
+    // test of the resampling, not of the routine.
+    //
+    // Bodies: (nose length, nose-end slope, nose volume as a fraction of
+    // the cylinder of the nose's length, afterbody, boattail length,
+    // boattail slope, centre of gravity as a fraction of the length).
+    // They include short and blunt noses, the longest afterbody, long
+    // steep boattails, the centre of gravity at both ends, and the body
+    // for which an earlier, coarser grid was worst: nose 1.92, afterbody
+    // 7.42, boattail 1.44, centre of gravity at 31 %.
     let d = diameter();
     let mut bodies = vec![sample(), frustum_body()];
-    for &(ln, slope, la, lb, base) in &[
-        (2.16, 0.02, 1.29, 0.74, 0.75),
-        (1.0, 0.25, 0.25, 0.5, 0.75),
-        (1.0, 0.0, 2.2, 1.0, 0.2),
-        (3.5, 0.0, 1.45, 1.5, 0.2),
-        (2.0, 0.1, 0.02, 0.05, 0.95),
-        (3.5, 0.0, 8.0, 1.5, 0.2),
-        (1.0, 0.25, 8.0, 1.0, 0.95),
-        (3.5, 0.25, 5.0, 0.5, 0.75),
+    for &(ln, slope, fill, la, lb, bslope, cg) in &[
+        (1.92, 0.0, 0.6, 7.42, 1.44, -0.2, 0.31),
+        (1.92, 0.1, 0.6, 7.42, 1.44, -0.2, 0.001),
+        (1.92, 0.25, 0.6, 7.42, 1.44, -0.2, 0.999),
+        (5.0, 0.1, 0.9, 8.0, 2.0, -0.2, 0.001),
+        (5.0, 0.1, 0.6, 8.0, 2.0, -0.2, 0.31),
+        (5.0, 0.5, 0.9, 8.0, 2.0, -0.03, 0.999),
+        (0.25, 0.5, 0.35, 0.02, 1.0, -0.06, 0.001),
+        (0.25, 0.1, 0.35, 1.0, 2.0, -0.2, 0.55),
+        (0.5, 0.25, 0.6, 0.25, 0.5, -0.2, 0.999),
+        (1.0, 0.0, 0.6, 2.5, 1.0, -0.2, 0.31),
+        (2.16, 0.03, 0.56, 1.29, 0.74, -0.167, 0.57),
+        (3.5, 0.0, 0.6, 1.5, 0.05, -0.06, 0.55),
+        (2.5, 0.25, 0.9, 4.0, 1.44, -0.06, 0.001),
+        (1.5, 0.1, 0.35, 6.0, 0.5, -0.03, 0.999),
     ] {
-        let cg = 0.55 * (ln + la + lb);
-        bodies.push(Moore72Geometry::new(d, ln, slope, 0.45 * ln, la, lb, base, cg).unwrap());
+        let total = ln + la + lb;
+        let volume = fill * core::f64::consts::FRAC_PI_4 * ln;
+        let base = 1.0 + 2.0 * bslope * lb;
+        bodies.push(Moore72Geometry::new(d, ln, slope, volume, la, lb, base, cg * total).unwrap());
     }
-    let drag = ConstantDrag::new(0.25).unwrap();
+    let (mut worst_lift, mut worst_moment) = (0.0_f64, 0.0_f64);
     for g in &bodies {
+        let projectile = own_curve_projectile(
+            ConstantDrag::new(0.25).unwrap(),
+            spin_of(g.reference_diameter(), Mass::from_kilograms(15.0)),
+        );
         let estimate = estimate_coefficients(g);
         for interpolation in [Interpolation::Linear, Interpolation::MonotoneCubic] {
             let moment = estimate.overturning_moment_table(interpolation).unwrap();
-            let lift = estimate.lift_force_table(&drag, interpolation).unwrap();
+            let lift = estimate
+                .lift_force_table(&projectile, None, interpolation)
+                .unwrap();
             for pair in MACH_NUMBERS.windows(2) {
                 for step in 1..8 {
                     let mach = pair[0] + (pair[1] - pair[0]) * f64::from(step) / 8.0;
@@ -1167,29 +1506,23 @@ fn tables_follow_the_routine_between_their_mach_numbers() {
                     let lift_error =
                         (lift.coefficient(mach).unwrap() - node.lift_force_slope(0.25)).abs();
                     assert!(
-                        moment_error < 1e-3 && lift_error < 1e-3,
+                        moment_error < 5e-4 && lift_error < 5e-5,
                         "{g:?} {interpolation:?} Mach {mach}: {moment_error:e} {lift_error:e}"
                     );
+                    worst_lift = worst_lift.max(lift_error);
+                    worst_moment = worst_moment.max(moment_error);
                 }
             }
         }
     }
+    // The bounds are not slack by orders of magnitude: the sample holds
+    // bodies near the worst found.
+    assert!(worst_lift > 1e-5 && worst_moment > 1e-4);
 }
 
 // ---------------------------------------------------------------------
-// Applying the tables to spin properties
+// Applying the tables to a projectile
 // ---------------------------------------------------------------------
-
-fn bare_spin_properties() -> SpinProperties {
-    SpinProperties::new(
-        Mass::from_kilograms(31.75),
-        Length::from_millimeters(127.0),
-        MomentOfInertia::from_kilogram_square_meters(0.076),
-        MomentOfInertia::from_kilogram_square_meters(0.75),
-        Twist::right_hand(Length::from_meters(3.175)).unwrap(),
-    )
-    .unwrap()
-}
 
 #[test]
 fn apply_to_sets_only_the_named_tables() {
@@ -1201,17 +1534,18 @@ fn apply_to_sets_only_the_named_tables() {
         .with_magnus_moment(marker.clone())
         .with_spin_damping(marker.clone());
     let estimate = estimate_coefficients(&sample());
-    let drag = drag_curve();
+    let projectile = own_curve_projectile(drag_curve(), before.clone());
 
-    // The overturning moment alone needs no drag model.
-    let after = estimate
+    // The overturning moment alone.
+    let applied = estimate
         .apply_to(
-            before.clone(),
+            projectile.clone(),
             &[Moore72Coefficient::OverturningMoment],
             None,
             linear,
         )
         .unwrap();
+    let after = applied.spin().unwrap();
     assert_eq!(
         after.overturning_moment(),
         Some(&estimate.overturning_moment_table(linear).unwrap())
@@ -1237,53 +1571,51 @@ fn apply_to_sets_only_the_named_tables() {
         before.transverse_moment_of_inertia()
     );
     assert_eq!(
-        before
+        &before
             .clone()
             .with_overturning_moment(after.overturning_moment().unwrap().clone()),
         after
     );
+    // The rest of the projectile is as it was.
+    assert_eq!(applied.drag(), projectile.drag());
+    assert_eq!(
+        applied.ballistic_coefficient(),
+        projectile.ballistic_coefficient()
+    );
+    assert_eq!(applied.mass(), projectile.mass());
 
-    // Both, with the drag model.
+    // Both, with the drag of the projectile itself.
+    let bare = own_curve_projectile(drag_curve(), bare_spin_properties());
     let both = estimate
         .apply_to(
-            bare_spin_properties(),
+            bare.clone(),
             &[
                 Moore72Coefficient::LiftForce,
                 Moore72Coefficient::OverturningMoment,
             ],
-            Some(&drag),
+            None,
             linear,
         )
         .unwrap();
+    let spin = both.spin().unwrap();
     assert_eq!(
-        both.lift_force(),
-        Some(&estimate.lift_force_table(&drag, linear).unwrap())
+        spin.lift_force(),
+        Some(&estimate.lift_force_table(&bare, None, linear).unwrap())
     );
     assert_eq!(
-        both.overturning_moment(),
+        spin.overturning_moment(),
         Some(&estimate.overturning_moment_table(linear).unwrap())
     );
-    assert_eq!(both.spin_damping(), None);
-    assert_eq!(both.magnus_moment(), None);
+    assert_eq!(spin.spin_damping(), None);
+    assert_eq!(spin.magnus_moment(), None);
 }
 
 #[test]
-fn apply_to_refuses_an_empty_list_and_lift_without_drag() {
+fn apply_to_refuses_an_empty_list() {
     let estimate = estimate_coefficients(&sample());
+    let projectile = own_curve_projectile(drag_curve(), bare_spin_properties());
     assert!(matches!(
-        estimate.apply_to(bare_spin_properties(), &[], None, Interpolation::Linear),
+        estimate.apply_to(projectile, &[], None, Interpolation::Linear),
         Err(Error::InvalidParameter { .. })
     ));
-    match estimate.apply_to(
-        bare_spin_properties(),
-        &[
-            Moore72Coefficient::OverturningMoment,
-            Moore72Coefficient::LiftForce,
-        ],
-        None,
-        Interpolation::Linear,
-    ) {
-        Err(Error::InvalidParameter { parameter, .. }) => assert_eq!(parameter, "drag"),
-        other => panic!("{other:?}"),
-    }
 }

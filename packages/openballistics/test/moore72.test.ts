@@ -15,9 +15,13 @@ import {
   MOORE72_MACH_RANGE,
   MOORE72_SAMPLE_MACH_SPAN,
   type Moore72Geometry,
+  type Moore72TableOptions,
   NotAvailableError,
   OutOfRangeError,
+  type Projectile,
   type Shot,
+  type SpinProperties,
+  dragCoefficient,
   estimateMoore72,
   init,
   moore72CoefficientTable,
@@ -191,6 +195,17 @@ describe("Moore 1972 estimate", () => {
     expect((high as OutOfRangeError).details).toMatchObject({ kind: "MachOutOfRange", min: 0, max: 1.18 });
   });
 
+  // Spin properties of the sample body (reference diameter 0.127 m)
+  // without coefficient tables; the mass, inertias and twist are inputs
+  // of these tests.
+  const SPIN: SpinProperties = {
+    mass: 31.75,
+    diameter: 0.127,
+    axialMomentOfInertia: 0.076,
+    transverseMomentOfInertia: 0.75,
+    twist: { length: 3.175, direction: "right" },
+  };
+
   it("builds tables that hold the estimate and convert it exactly", () => {
     const estimate = estimateMoore72(SAMPLE);
     const moment = moore72CoefficientTable(SAMPLE, "overturningMoment");
@@ -200,40 +215,163 @@ describe("Moore 1972 estimate", () => {
     for (const n of estimate.nodes) {
       expect(n.overturningMomentSlope).toBeCloseTo(n.normalForceSlope * (2.9 - n.centerOfPressure), 12);
     }
-    // Lift: C_Lα = C_Nα − C_D0, here with a constant drag coefficient.
-    const lift = moore72CoefficientTable(SAMPLE, "liftForce", {
-      drag: { kind: "constant", dragCoefficient: 0.3 },
+    // Lift: C_Lα = C_Nα − C_D0 with the projectile's own drag. A constant
+    // drag coefficient of 0.3 that is the projectile's own (form factor
+    // 1): the table is C_Nα − 0.3.
+    const own = moore72CoefficientTable(SAMPLE, "liftForce", {
+      projectile: {
+        drag: { kind: "constant", dragCoefficient: 0.3 },
+        mass: 31.75,
+        diameter: 0.127,
+        formFactor: 1,
+        spin: SPIN,
+      },
       interpolation: "linear",
     });
-    expect(lift.interpolation).toBe("linear");
-    expect(lift.points).toEqual(estimate.nodes.map((n) => [n.mach, n.normalForceSlope - 0.3]));
-    // The lift force needs the drag model.
+    expect(own.interpolation).toBe("linear");
+    expect(own.points).toHaveLength(estimate.nodes.length);
+    own.points.forEach(([mach, value], i) => {
+      const n = estimate.nodes[i]!;
+      expect(mach).toBe(n.mach);
+      expect(Math.abs(value + 0.3 - n.normalForceSlope)).toBeLessThan(1e-14);
+    });
+    // The same drag model with a ballistic coefficient that makes the
+    // form factor 2: m/d² = 31.75/0.127² = 1968.504 kg/m², so C =
+    // 984.252 kg/m² (by hand, 31.75/(2 × 0.016129)). The projectile's
+    // drag coefficient is then 0.6, and the table is C_Nα − 0.6.
+    const scaled = moore72CoefficientTable(SAMPLE, "liftForce", {
+      projectile: {
+        drag: { kind: "constant", dragCoefficient: 0.3 },
+        ballisticCoefficient: { value: 31.75 / (2 * 0.016129) },
+        spin: SPIN,
+      },
+    });
+    scaled.points.forEach(([, value], i) => {
+      expect(Math.abs(value + 0.6 - estimate.nodes[i]!.normalForceSlope)).toBeLessThan(1e-13);
+    });
+    // The lift force needs the projectile, with its spin properties, of
+    // the diameter of the geometry.
     expect(thrown(() => moore72CoefficientTable(SAMPLE, "liftForce"))).toBeInstanceOf(InvalidInputError);
-    // A drag model that does not cover Mach 0 to 1.18 is not extrapolated.
-    const partial = thrown(() =>
+    expect(
+      thrown(() =>
+        moore72CoefficientTable(SAMPLE, "liftForce", {
+          projectile: { drag: { kind: "g7" }, ballisticCoefficient: { value: 1000 } },
+        }),
+      ),
+    ).toBeInstanceOf(InvalidInputError);
+    expect(
+      thrown(() =>
+        moore72CoefficientTable(SAMPLE, "liftForce", {
+          projectile: {
+            drag: { kind: "g7" },
+            ballisticCoefficient: { value: 1000 },
+            spin: { ...SPIN, diameter: 0.13 },
+          },
+        }),
+      ),
+    ).toBeInstanceOf(InvalidInputError);
+    // A drag model alone is not an option.
+    expect(
+      thrown(() =>
+        moore72CoefficientTable(SAMPLE, "liftForce", { drag: { kind: "g7" } } as unknown as Moore72TableOptions),
+      ),
+    ).toBeInstanceOf(InvalidInputError);
+  });
+
+  it("places velocity bands with the speed of sound", () => {
+    const estimate = estimateMoore72(SAMPLE);
+    // Form factor 2 below 300 m/s and 1 from 300 m/s, with a constant
+    // reference drag coefficient of 0.3: the projectile's drag is 0.6
+    // below Mach 300/340 and 0.3 from there.
+    const projectile = {
+      drag: { kind: "constant", dragCoefficient: 0.3 },
+      ballisticCoefficient: {
+        bands: [
+          [0, 31.75 / (2 * 0.016129)],
+          [300, 31.75 / 0.016129],
+        ],
+      },
+      spin: SPIN,
+    } as const;
+    const table = moore72CoefficientTable(SAMPLE, "liftForce", { projectile, speedOfSound: 340 });
+    // The grid and the two sides of the bound.
+    expect(table.points).toHaveLength(estimate.nodes.length + 2);
+    const bound = 300 / 340;
+    for (const [mach, value] of table.points) {
+      const node = moore72CoefficientsAt(SAMPLE, mach);
+      const drag = mach * 340 < 300 ? 0.6 : 0.3;
+      expect(Math.abs(value + drag - node.normalForceSlope)).toBeLessThan(1e-13);
+    }
+    const sides = table.points.filter(([mach]) => Math.abs(mach - bound) < 1e-12);
+    expect(sides).toHaveLength(2);
+    expect(Math.abs(sides[1]![1] - sides[0]![1] - 0.3)).toBeLessThan(1e-12);
+    // Without a speed of sound the bands cannot be placed.
+    const error = thrown(() => moore72CoefficientTable(SAMPLE, "liftForce", { projectile }));
+    expect(error).toBeInstanceOf(InvalidInputError);
+    expect((error as InvalidInputError).details).toMatchObject({ kind: "InvalidParameter" });
+  });
+
+  it("covers the Mach numbers the drag model covers", () => {
+    // The G1 function starts above Mach 0: so does the lift table.
+    const g1 = moore72CoefficientTable(SAMPLE, "liftForce", {
+      projectile: { drag: { kind: "g1" }, ballisticCoefficient: { value: 2000 }, spin: SPIN },
+    });
+    const first = g1.points[0]![0];
+    expect(first).toBeGreaterThan(0.02);
+    expect(first).toBeLessThan(0.04);
+    expect(g1.points[g1.points.length - 1]![0]).toBe(1.18);
+    expect(dragCoefficient({ kind: "g1" }, first)).toBeGreaterThan(0);
+    expect(thrown(() => dragCoefficient({ kind: "g1" }, first - 1e-9))).toBeInstanceOf(OutOfRangeError);
+    // A drag table from Mach 0.5 to 1.0.
+    const partial = moore72CoefficientTable(SAMPLE, "liftForce", {
+      projectile: {
+        drag: { kind: "table", points: [[0.5, 0.14], [1, 0.4]] },
+        mass: 31.75,
+        diameter: 0.127,
+        formFactor: 1,
+        spin: SPIN,
+      },
+    });
+    expect(partial.points[0]![0]).toBe(0.5);
+    expect(partial.points[partial.points.length - 1]![0]).toBe(1);
+    // A drag table that starts above Mach 1.18 has nothing in common.
+    const none = thrown(() =>
       moore72CoefficientTable(SAMPLE, "liftForce", {
-        drag: { kind: "table", points: [[0.5, 0.14], [1, 0.4], [3, 0.3]] },
+        projectile: {
+          drag: { kind: "table", points: [[1.5, 0.35], [3, 0.3]] },
+          mass: 31.75,
+          diameter: 0.127,
+          formFactor: 1,
+          spin: SPIN,
+        },
       }),
     );
-    expect(partial).toBeInstanceOf(OutOfRangeError);
+    expect(none).toBeInstanceOf(OutOfRangeError);
   });
 
   it("supplies the two tables a modified point-mass trajectory needs below Mach 1.18", () => {
-    const drag = { kind: "g7" } as const;
+    // One calibre of the frustum body is 0.1 m; the mass, inertias, twist
+    // and ballistic coefficient are inputs of this test.
+    const projectile: Projectile = {
+      drag: { kind: "g7" },
+      ballisticCoefficient: { value: 1500 },
+      spin: {
+        mass: 10,
+        diameter: 0.1,
+        axialMomentOfInertia: 0.012,
+        transverseMomentOfInertia: 0.11,
+        twist: { length: 2, direction: "right" },
+        // An input of this test, not an estimate.
+        spinDamping: { points: [[0, -0.012], [1.2, -0.012]] },
+      },
+    };
     const shot: Shot = {
       projectile: {
-        drag,
-        ballisticCoefficient: { value: 150 },
+        ...projectile,
         spin: {
-          mass: 0.0113,
-          diameter: 0.00782,
-          axialMomentOfInertia: 7.2e-8,
-          transverseMomentOfInertia: 7.4e-7,
-          twist: { length: 0.2, direction: "right" },
-          // An input of this test, not an estimate.
-          spinDamping: { points: [[0, -0.012], [1.2, -0.012]] },
+          ...projectile.spin!,
           overturningMoment: moore72CoefficientTable(FRUSTUM, "overturningMoment"),
-          liftForce: moore72CoefficientTable(FRUSTUM, "liftForce", { drag }),
+          liftForce: moore72CoefficientTable(FRUSTUM, "liftForce", { projectile }),
         },
       },
       atmosphere: { kind: "standard" },

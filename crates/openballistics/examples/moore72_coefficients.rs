@@ -18,7 +18,9 @@
 //! coefficients where they exist.
 //!
 //! The shape is that of a 7.62 mm match bullet of 4.19 calibres with a
-//! 9.5 degree boattail; the mass properties are illustrative.
+//! 9.5 degree boattail. The mass, the moments of inertia, the ballistic
+//! coefficient and the twist are illustrative choices of this example,
+//! not measurements of a bullet.
 //!
 //! Run with `cargo run --example moore72_coefficients`.
 
@@ -30,7 +32,8 @@ use openballistics::estimation::moore72::{
 use openballistics::estimation::spin73::{self, Spin73Coefficient, Spin73Geometry};
 use openballistics::estimation::{Curvature, Profile};
 use openballistics::stability::{CoefficientTable, SpinProperties, Twist};
-use openballistics::units::{Length, Mass, MomentOfInertia};
+use openballistics::trajectory::{BallisticCoefficient, Projectile};
+use openballistics::units::{ArealDensity, Length, Mass, MomentOfInertia, Velocity};
 
 fn coverage(table: Option<&CoefficientTable>) -> String {
     table.map_or_else(
@@ -84,42 +87,16 @@ fn main() -> Result<(), Error> {
         }
     }
 
-    // The method's result at a few Mach numbers, with the lift formed with
-    // the drag model of the trajectory: here G7 with a form factor of 1,
-    // an illustrative choice.
-    let drag = G7Drag::new();
-    println!("\n  Mach    C_Na   x_cp (cal)   C_Ma (c.g.)    C_D0    C_La");
-    for mach in [0.0, 0.5, 0.7, 0.8, 0.9, 0.95, 1.0, 1.05, 1.1, 1.18] {
-        let node = moore72::coefficients_at(&geometry, mach)?;
-        let drag_coefficient = drag.drag_coefficient(mach)?;
-        println!(
-            "{:>6.2}  {:>6.3}  {:>10.3}  {:>12.3}  {:>6.3}  {:>6.3}",
-            mach,
-            node.normal_force_slope,
-            node.center_of_pressure,
-            node.overturning_moment_slope,
-            drag_coefficient,
-            node.lift_force_slope(drag_coefficient),
-        );
-    }
-
-    // Spin properties: illustrative mass and moments of inertia, a 12 inch
-    // twist. The two tables go in by name; nothing else is set.
+    // The projectile as its trajectory would be computed: the G7 drag
+    // function with a ballistic coefficient of 0.22 lb/in², and spin
+    // properties with the mass, the diameter, the moments of inertia and a
+    // 12 inch twist. All illustrative.
     let spin = SpinProperties::new(
         Mass::from_grams(11.3),
         d,
         MomentOfInertia::from_kilogram_square_meters(7.2e-8),
         MomentOfInertia::from_kilogram_square_meters(7.4e-7),
         Twist::right_hand(Length::from_inches(12.0))?,
-    )?;
-    let spin = estimate.apply_to(
-        spin,
-        &[
-            Moore72Coefficient::LiftForce,
-            Moore72Coefficient::OverturningMoment,
-        ],
-        Some(&drag),
-        Interpolation::Linear,
     )?;
 
     // SPIN-73 for the spin-dependent coefficients of the same proportions.
@@ -144,6 +121,53 @@ fn main() -> Result<(), Error> {
         1.05,
         Interpolation::Linear,
     )?);
+    let projectile = Projectile::new(
+        G7Drag::new(),
+        BallisticCoefficient::new(ArealDensity::from_pounds_per_square_inch(0.22))?,
+    )
+    .with_spin(spin);
+
+    // The lift force is the normal force less the projectile's own
+    // zero-yaw drag. That is not the G7 function itself, which is the drag
+    // of the G7 reference projectile, but the function times the form
+    // factor m/(C d²) of this projectile: the drag its trajectory applies.
+    let g7 = G7Drag::new();
+    let any_airspeed = Velocity::from_meters_per_second(0.0);
+    let form_factor =
+        projectile.own_drag_coefficient(1.0, any_airspeed)? / g7.drag_coefficient(1.0)?;
+    println!("\nForm factor of the projectile relative to G7: {form_factor:.3}");
+    println!("\n  Mach    C_Na   x_cp (cal)   C_Ma (c.g.)  C_D (G7)  C_D (own)    C_La");
+    for mach in [0.0, 0.5, 0.7, 0.8, 0.9, 0.95, 1.0, 1.05, 1.1, 1.18] {
+        let node = moore72::coefficients_at(&geometry, mach)?;
+        let drag_coefficient = projectile.own_drag_coefficient(mach, any_airspeed)?;
+        println!(
+            "{:>6.2}  {:>6.3}  {:>10.3}  {:>12.3}  {:>8.3}  {:>9.3}  {:>6.3}",
+            mach,
+            node.normal_force_slope,
+            node.center_of_pressure,
+            node.overturning_moment_slope,
+            g7.drag_coefficient(mach)?,
+            drag_coefficient,
+            node.lift_force_slope(drag_coefficient),
+        );
+    }
+
+    // The two tables go into the spin properties of the projectile by
+    // name; nothing else is set. The lift table is formed with the drag of
+    // this projectile, so it belongs to this drag model and ballistic
+    // coefficient.
+    let projectile = estimate.apply_to(
+        projectile,
+        &[
+            Moore72Coefficient::LiftForce,
+            Moore72Coefficient::OverturningMoment,
+        ],
+        None,
+        Interpolation::Linear,
+    )?;
+    let Some(spin) = projectile.spin() else {
+        return Ok(());
+    };
 
     println!("\nCoefficient tables now held, all estimated from the shape:");
     println!(
@@ -151,7 +175,7 @@ fn main() -> Result<(), Error> {
         coverage(spin.overturning_moment())
     );
     println!(
-        "  lift force (Moore 1972 and G7 drag):    {}",
+        "  lift force (Moore 1972, own drag):      {}",
         coverage(spin.lift_force())
     );
     println!(

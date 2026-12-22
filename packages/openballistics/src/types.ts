@@ -2279,8 +2279,9 @@ export interface Moore72Estimate {
   readonly geometry: Moore72GeometrySummary;
   /**
    * The estimate at each Mach number of the library's grid for this
-   * estimator, from 0 to 1.18 in increasing order: every 0.0025, closer
-   * near Mach 1 and where the estimate changes slope.
+   * estimator, 1162 Mach numbers from 0 to 1.18 in increasing order:
+   * every 0.00125, closer near Mach 1 and on both sides of each Mach
+   * number where the estimate changes slope.
    */
   readonly nodes: readonly Moore72Node[];
   /** Never empty: `"aboveSampleMachSpan"` is always present. */
@@ -2294,11 +2295,25 @@ export interface Moore72Estimate {
 /** Options for {@link moore72CoefficientTable}. */
 export interface Moore72TableOptions {
   /**
-   * The projectile's own zero-yaw drag model, the one its trajectory is
-   * computed with. Required for `"liftForce"` (C_Lα = C_Nα − C_D0); it
-   * must cover Mach 0 to 1.18.
+   * The projectile the trajectory is computed with: its drag model, its
+   * ballistic coefficient (or mass, diameter and form factor) and its
+   * `spin`, of which the mass and the diameter are used. Required for
+   * `"liftForce"` (C_Lα = C_Nα − C_D0), whose drag is the projectile's
+   * own zero-yaw drag coefficient C_D,ref(M) m/(C d²), the one the
+   * trajectory applies: for a standard drag function that is the
+   * function times the projectile's form factor. A drag model alone is
+   * not accepted. The coefficient tables of `spin` are not read. The
+   * diameter of `spin` must be the reference diameter of the geometry.
    */
-  readonly drag?: DragModel;
+  readonly projectile?: Projectile;
+  /**
+   * The speed of sound, m/s. Required for `"liftForce"` when the
+   * ballistic coefficient has velocity bands, because the band then
+   * depends on the airspeed (Mach number times speed of sound); the
+   * table is exact for this speed of sound only. Without bands it has
+   * no effect.
+   */
+  readonly speedOfSound?: number;
   /** Interpolation between the estimated points (default `"monotoneCubic"`). */
   readonly interpolation?: Interpolation;
 }

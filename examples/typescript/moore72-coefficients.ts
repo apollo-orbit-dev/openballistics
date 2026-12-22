@@ -18,15 +18,18 @@
 // coefficients where they exist.
 //
 // The shape is that of a 7.62 mm match bullet of 4.19 calibres with a
-// 9.5 degree boattail; the mass properties are illustrative.
+// 9.5 degree boattail. The mass, the moments of inertia, the ballistic
+// coefficient, the twist and the muzzle velocity are illustrative choices
+// of this example, not measurements of a bullet or a load.
 //
 // Run with `node moore72-coefficients.ts` (Node 22.18 or later).
 
 import {
-  type DragModel,
   type Moore72Geometry,
+  type Projectile,
   type Shot,
   type Spin73Geometry,
+  dragCoefficient,
   estimateMoore72,
   init,
   moore72CoefficientTable,
@@ -87,13 +90,6 @@ for (const mach of [0, 0.5, 0.7, 0.8, 0.9, 0.95, 1, 1.05, 1.1, 1.18]) {
   );
 }
 
-// The two tables. The lift force is the normal force less the drag of the
-// trajectory's own drag model: here G7 with an illustrative ballistic
-// coefficient.
-const drag: DragModel = { kind: "g7" };
-const overturningMoment = moore72CoefficientTable(geometry, "overturningMoment", { interpolation: "linear" });
-const liftForce = moore72CoefficientTable(geometry, "liftForce", { drag, interpolation: "linear" });
-
 // SPIN-73 for the spin damping and Magnus force of the same proportions.
 const proportions: Spin73Geometry = {
   referenceDiameter: d,
@@ -106,38 +102,58 @@ const proportions: Spin73Geometry = {
 const spinDamping = spin73CoefficientTable(proportions, "spinDamping", { interpolation: "linear" });
 const magnusForce = spin73CoefficientTable(proportions, "magnusForce", { interpolation: "linear" });
 
+// The projectile as its trajectory is computed: the G7 drag function with
+// a ballistic coefficient of 0.22 lb/in², and spin properties with the
+// mass, the diameter, the moments of inertia and an 8 inch twist. All
+// illustrative choices.
+const projectile: Projectile = {
+  drag: { kind: "g7" },
+  ballisticCoefficient: { value: units.fromPoundsPerSquareInch(0.22) },
+  spin: {
+    mass: 0.0113,
+    diameter: d,
+    axialMomentOfInertia: 7.2e-8,
+    transverseMomentOfInertia: 7.4e-7,
+    twist: { length: units.fromInches(8), direction: "right" },
+    spinDamping,
+    magnusForce,
+  },
+};
+
+// The two tables. The lift force is the normal force less the projectile's
+// own zero-yaw drag, so it takes the projectile: its drag coefficient is
+// not the G7 function itself, which is the drag of the G7 reference
+// projectile, but the function times the form factor m/(C d²).
+const overturningMoment = moore72CoefficientTable(geometry, "overturningMoment", { interpolation: "linear" });
+const liftForce = moore72CoefficientTable(geometry, "liftForce", { projectile, interpolation: "linear" });
+const formFactor = 0.0113 / (units.fromPoundsPerSquareInch(0.22) * d * d);
+const atMachOne = moore72CoefficientsAt(geometry, 1);
+const liftAtMachOne = liftForce.points.find(([mach]) => mach === 1)![1];
+console.log(`\nForm factor of the projectile relative to G7: ${formFactor.toFixed(3)}`);
+console.log(
+  `At Mach 1: C_Na ${atMachOne.normalForceSlope.toFixed(3)}, G7 ${dragCoefficient({ kind: "g7" }, 1).toFixed(3)}, ` +
+    `own C_D ${(atMachOne.normalForceSlope - liftAtMachOne).toFixed(3)}, C_La ${liftAtMachOne.toFixed(3)}`,
+);
+
 const span = (points: readonly (readonly [number, number])[]) =>
   `Mach ${points[0]![0]} to ${points[points.length - 1]![0]}`;
 console.log("\nCoefficient tables, all estimated from the shape:");
 console.log(`  overturning moment (Moore 1972):      ${span(overturningMoment.points)}`);
-console.log(`  lift force (Moore 1972 and G7 drag):  ${span(liftForce.points)}`);
+console.log(`  lift force (Moore 1972, own drag):    ${span(liftForce.points)}`);
 console.log(`  spin damping (SPIN-73):               ${span(spinDamping.points)}`);
 console.log(`  Magnus force (SPIN-73):               ${span(magnusForce.points)}`);
 
 // A subsonic shot with the modified point-mass model and the yaw of repose
-// of Bradley's form, which needs exactly these four tables. The mass and
-// moments of inertia are illustrative.
+// of Bradley's form, which needs exactly these four tables. The muzzle
+// velocity of 320 m/s is an illustrative choice that keeps the flight
+// below Mach 1.18, where the tables end.
 const shot: Shot = {
-  projectile: {
-    drag,
-    ballisticCoefficient: { value: units.fromPoundsPerSquareInch(0.22) },
-    spin: {
-      mass: 0.0113,
-      diameter: d,
-      axialMomentOfInertia: 7.2e-8,
-      transverseMomentOfInertia: 7.4e-7,
-      twist: { length: units.fromInches(8), direction: "right" },
-      spinDamping,
-      magnusForce,
-      overturningMoment,
-      liftForce,
-    },
-  },
+  projectile: { ...projectile, spin: { ...projectile.spin!, overturningMoment, liftForce } },
   atmosphere: { kind: "standard" },
   muzzleVelocity: 320,
   model: { kind: "modifiedPointMass", yawOfRepose: "bradley" },
 };
-console.log("\nSubsonic shot, 320 m/s, right-hand 8 inch twist:");
+console.log("\nSubsonic shot (illustrative: 320 m/s, right-hand 8 inch twist):");
 for (const point of trajectory(shot, [100, 200, 300])) {
   console.log(
     `  ${point.range.toFixed(0).padStart(3)} m: Mach ${point.mach.toFixed(3)}, ` +

@@ -832,6 +832,34 @@ fn main() -> Result<(), Error> {
             2.9,
         )?;
         let estimate = moore72::estimate_coefficients(&ogival);
+        // The projectile of the lift tables: its own drag is the drag
+        // model's times the form factor m/(C d²).
+        let moore_spin = SpinProperties::new(
+            Mass::from_kilograms(0.0113),
+            d,
+            MomentOfInertia::from_kilogram_square_meters(7.2e-8),
+            MomentOfInertia::from_kilogram_square_meters(7.4e-7),
+            Twist::right_hand(Length::from_meters(0.3048))?,
+        )?;
+        let g7_projectile = Projectile::new(
+            openballistics::drag::G7Drag::new(),
+            BallisticCoefficient::new(ArealDensity::from_kilograms_per_square_meter(150.0))?,
+        )
+        .with_spin(moore_spin.clone());
+        let g1_banded = Projectile::new(
+            openballistics::drag::G1Drag::new(),
+            BallisticCoefficient::banded(&[
+                (
+                    Velocity::from_meters_per_second(0.0),
+                    ArealDensity::from_kilograms_per_square_meter(300.0),
+                ),
+                (
+                    Velocity::from_meters_per_second(300.0),
+                    ArealDensity::from_kilograms_per_square_meter(320.0),
+                ),
+            ])?,
+        )
+        .with_spin(moore_spin);
         out.insert(
             "moore72".into(),
             json!({
@@ -841,7 +869,11 @@ fn main() -> Result<(), Error> {
                 "overturningMomentTable": points(
                     estimate.overturning_moment_table(Interpolation::MonotoneCubic)?),
                 "liftForceTable": points(estimate.lift_force_table(
-                    &openballistics::drag::G7Drag::new(), Interpolation::Linear)?),
+                    &g7_projectile, None, Interpolation::Linear)?),
+                "liftForceTableBandedG1": points(estimate.lift_force_table(
+                    &g1_banded,
+                    Some(Velocity::from_meters_per_second(340.0)),
+                    Interpolation::MonotoneCubic)?),
                 "machRange": [moore72::MACH_RANGE.0, moore72::MACH_RANGE.1],
                 "sampleMachSpan": [moore72::SAMPLE_MACH_SPAN.0, moore72::SAMPLE_MACH_SPAN.1],
             }),

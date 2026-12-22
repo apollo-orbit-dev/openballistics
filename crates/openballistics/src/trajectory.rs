@@ -566,6 +566,68 @@ impl<D: DragModel> Projectile<D> {
     pub fn spin(&self) -> Option<&SpinProperties> {
         self.spin.as_ref()
     }
+
+    /// The zero-yaw drag coefficient of the projectile itself at a Mach
+    /// number and an airspeed, referred to the area π d²/4 of the
+    /// diameter d of its spin properties: C_D = C_D,ref(M) m/(C d²), with
+    /// C_D,ref the drag model's coefficient, m and d the mass and
+    /// diameter of the spin properties and C the ballistic coefficient of
+    /// the band that contains `airspeed`.
+    ///
+    /// This is the drag coefficient that gives the deceleration the
+    /// trajectory applies, Ĉ = ρ π C_D,ref/(8 C) = ρ S C_D/(2 m) with
+    /// S = π d²/4 (McCoy, *Modern Exterior Ballistics*, (6.5) and
+    /// (6.43)), and the one the trajectory itself uses for the stability
+    /// factors along the path. For a drag model that is not the
+    /// projectile's own drag curve (a standard drag function with a form
+    /// factor other than 1) it differs from the model's coefficient by
+    /// the form factor m/(C d²).
+    ///
+    /// The airspeed only selects the band of a velocity-banded ballistic
+    /// coefficient (a lower bound belongs to the band above it); with a
+    /// single ballistic coefficient it has no effect.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::MissingProjectileData`] without spin properties, which
+    ///   carry the mass and the diameter.
+    /// - [`Error::InvalidParameter`] unless the airspeed is finite and at
+    ///   least 0.
+    /// - The error of the drag model outside its Mach range.
+    pub fn own_drag_coefficient(&self, mach: f64, airspeed: Velocity) -> Result<f64, Error> {
+        let Some(properties) = self.spin.as_ref() else {
+            return Err(Error::MissingProjectileData {
+                data: "spin properties (they carry the mass and the diameter)",
+            });
+        };
+        let speed = airspeed.meters_per_second();
+        if !(speed.is_finite() && speed >= 0.0) {
+            return Err(Error::InvalidParameter {
+                parameter: "airspeed",
+                value: speed,
+                expected: "a finite airspeed of at least 0 (m/s)",
+            });
+        }
+        self.own_drag_coefficient_in_band(
+            mach,
+            self.ballistic_coefficient.band_of(speed),
+            properties,
+        )
+    }
+
+    /// C_D = C_D,ref(M) m/(C d²) with the ballistic coefficient of a
+    /// band: the one expression for the projectile's own drag coefficient
+    /// (see [`Self::own_drag_coefficient`]).
+    pub(crate) fn own_drag_coefficient_in_band(
+        &self,
+        mach: f64,
+        band: usize,
+        properties: &SpinProperties,
+    ) -> Result<f64, Error> {
+        let d = properties.diameter().meters();
+        let c = self.ballistic_coefficient.value(band)?;
+        Ok(self.drag.drag_coefficient(mach)? * properties.mass().kilograms() / (c * d * d))
+    }
 }
 
 fn check_positive(
@@ -2217,14 +2279,10 @@ impl<'s, D: DragModel, A: Atmosphere, W: WindModel> Solver<'s, D, A, W> {
             return Ok((spin_rate, None, None));
         }
         let d = properties.diameter().meters();
-        let c = self
-            .shot
-            .projectile
-            .ballistic_coefficient
-            .value(regime.band)?;
-        let drag = self.shot.projectile.drag.drag_coefficient(mach)?
-            * properties.mass().kilograms()
-            / (c * d * d);
+        let drag =
+            self.shot
+                .projectile
+                .own_drag_coefficient_in_band(mach, regime.band, properties)?;
         let (axial, transverse) = properties.inertia_factors();
         let density_factor = properties.density_factor(air.density);
         // S_g = P²/(4M) needs only the spin rate and C_Mα. It is absent where
@@ -2328,14 +2386,11 @@ impl<'s, D: DragModel, A: Atmosphere, W: WindModel> Solver<'s, D, A, W> {
                         Some(magnus_moment),
                     ) => {
                         let d = properties.diameter().meters();
-                        let c = self
-                            .shot
-                            .projectile
-                            .ballistic_coefficient
-                            .value(regime.band)?;
-                        let drag = self.shot.projectile.drag.drag_coefficient(mach)?
-                            * properties.mass().kilograms()
-                            / (c * d * d);
+                        let drag = self.shot.projectile.own_drag_coefficient_in_band(
+                            mach,
+                            regime.band,
+                            properties,
+                        )?;
                         let (axial, transverse) = properties.inertia_factors();
                         let parameters = StabilityParameters::default()
                             .with_density_factor(properties.density_factor(air.density))

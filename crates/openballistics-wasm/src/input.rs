@@ -1806,9 +1806,15 @@ impl Moore72CoefficientInput {
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Moore72TableOptions {
-    /// The projectile's zero-yaw drag model; required for the lift force.
+    /// The projectile the trajectory is computed with, with its spin
+    /// properties (mass and diameter); required for the lift force,
+    /// whose drag is the projectile's own.
     #[serde(default)]
-    pub drag: Option<DragInput>,
+    pub projectile: Option<ProjectileInput>,
+    /// The speed of sound, m/s; required for the lift force of a
+    /// projectile with a velocity-banded ballistic coefficient.
+    #[serde(default)]
+    pub speed_of_sound: Option<f64>,
     /// The interpolation method.
     #[serde(default)]
     pub interpolation: InterpolationInput,

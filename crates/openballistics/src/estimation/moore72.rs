@@ -50,13 +50,14 @@
 //! | Centre of pressure of the normal force, calibres aft of the nose face | `XCP` |
 //! | Pitching-moment coefficient slope about the nose face | `CMAL` |
 //! | Overturning moment coefficient slope C_Mα about the centre of gravity | not in the report's output; by transfer, below |
-//! | Lift force coefficient slope C_Lα | not in the report's output; by rotation, below, with the caller's drag |
+//! | Lift force coefficient slope C_Lα | not in the report's output; by rotation, below, with the projectile's own drag |
 //!
 //! [`coefficients_at`] evaluates the routine at any Mach number from 0 to
 //! 1.18; [`estimate_coefficients`] at the Mach numbers of
 //! [`MACH_NUMBERS`], from which [`Moore72Estimate::lift_force_table`],
 //! [`Moore72Estimate::overturning_moment_table`] and
-//! [`Moore72Estimate::apply_to`] build tables for [`SpinProperties`].
+//! [`Moore72Estimate::apply_to`] build tables for
+//! [`SpinProperties`](crate::stability::SpinProperties).
 //!
 //! # What it does not give
 //!
@@ -120,11 +121,18 @@
 //!   Ballistics*, (10.9)).
 //! - **Lift force**: C_Lα = C_Nα − C_D0, exact for the slope at zero yaw
 //!   (derivation at [`Moore72Node::lift_force_slope`]). C_D0 is the
-//!   projectile's own zero-yaw drag coefficient at the same Mach number:
-//!   the drag model the caller computes the trajectory with. The
-//!   estimator cannot supply it. The drag coefficient is 10 to 30 % of
-//!   the normal-force slope for usual projectiles, so a lift table
-//!   depends on the drag model to that extent and is a result of both.
+//!   projectile's own zero-yaw drag coefficient at the same Mach number,
+//!   referred to the same area. The estimator cannot supply it, and a
+//!   drag model alone is not it: a standard drag function (G1, G7) is
+//!   the drag of its reference projectile, and the projectile's own
+//!   coefficient is that times its form factor. The tables therefore
+//!   take the whole [`Projectile`] and use
+//!   [`Projectile::own_drag_coefficient`], C_D,ref(M) m/(C d²), which is
+//!   the drag coefficient the trajectory itself applies, so the lift
+//!   table agrees by construction with the drag of the trajectory it is
+//!   used in. The drag coefficient is 10 to 30 % of the normal-force
+//!   slope for usual projectiles, so a lift table depends on the drag
+//!   description to that extent and is a result of both.
 //!
 //! The centre of pressure can lie ahead of the nose (negative) near Mach
 //! 0.9 to 1.0, because the boattail term is a negative force far aft.
@@ -160,21 +168,47 @@
 //!    afterbody table is printed `115`, without a decimal point, between
 //!    0. and .16. As printed it would be a normal-force slope of 115 per
 //!    radian. The report's own sample output is reproduced only if the
-//!    program ran with that entry acting as about zero (a value between
-//!    −0.012 and +0.006), which fits neither 115 nor any placing of the
-//!    decimal point. This module uses **0.115**, the value that fits the
-//!    neighbouring entries and the curve of the report's Figure 7. The
-//!    later listing of the same program (F. G. Moore and C. W. McKerley,
-//!    *Aerodynamics of Guided and Unguided Weapons, Part II: Computer
-//!    Program and Usage*, NWL TR-3036, January 1974) carries the entry
-//!    corrected by hand to `.12`, which would differ from 0.115 by at
-//!    most 0.006 in the normal-force slope. Size of the departure from
-//!    the program as it ran: none for an afterbody of 1.5 calibres or
-//!    more, none below Mach 0.6; for the report's sample body (afterbody
-//!    1.45 calibres) at most 0.0005 in the normal-force slope and 0.0016
-//!    in the pitching-moment slope; for an afterbody of half a calibre or
-//!    less it is the whole afterbody term at Mach 0.8, 0.115, about 7 %
-//!    of the normal-force slope, which the program as it ran left out.
+//!    program ran with that entry acting as about zero, which fits
+//!    neither 115 nor any placing of the decimal point: the seven
+//!    printed values that depend on the entry are all matched, to half a
+//!    unit of their last digit, only for a value between −0.002 and
+//!    +0.006. (One of the seven, the centre of pressure at Mach 0.9, has
+//!    a first digit that cannot be read, and is held to its other three;
+//!    the six clean ones alone allow −0.013 to +0.006.) This module uses
+//!    **0.115**, the value that fits the neighbouring entries and the
+//!    curve of the report's Figure 7. The later listing of the same
+//!    program (F. G. Moore and C. W. McKerley, *Aerodynamics of Guided
+//!    and Unguided Weapons, Part II: Computer Program and Usage*, NWL
+//!    TR-3036, January 1974) carries the entry corrected by hand to
+//!    `.12`, which would differ from 0.115 by at most 0.006 in the
+//!    normal-force slope.
+//!
+//!    Size of the departure from the program as it ran (the afterbody
+//!    term with 0.115 less the term with 0), which depends only on the
+//!    afterbody length and the Mach number:
+//!
+//!    - none for an afterbody of 1.5 calibres or more, and none at or
+//!      below Mach 0.6, at Mach 0.7, 1.0 and 1.1;
+//!    - for an afterbody of 1 to 1.5 calibres, at most 0.005 in the
+//!      normal-force slope, at 1.19 calibres and Mach 0.8 (the report's
+//!      sample body, 1.45 calibres: 0.0010 there and 0.003 in the
+//!      pitching-moment slope; at the Mach numbers of its printed
+//!      output at most 0.0005 and 0.0016);
+//!    - below 1 calibre it grows quickly: 0.054 at 0.75 calibre, 0.115
+//!      at 0.5 calibre and at most **0.133, at an afterbody of 0.34
+//!      calibre**, all at Mach 0.8 (the routine interpolates in
+//!      afterbody length with a polynomial through five entries, whose
+//!      weight for this entry exceeds 1 below 0.5 calibre); half of that
+//!      at Mach 0.9, a fifth at Mach 0.95;
+//!    - relative to the normal-force slope, at 0.5 calibre and Mach 0.8
+//!      that is 5 % for a body with a slope of 2.3, about 8 % for the
+//!      middle of the bodies listed at [`MACH_NUMBERS`], and far more
+//!      for a body whose normal-force slope is small (a long, steep
+//!      boattail);
+//!    - the program as it ran did not leave the term out: with the entry
+//!      at zero its afterbody term at Mach 0.8 is zero at 0.5 calibre,
+//!      and negative for a shorter afterbody (−0.055 at 0.25 calibre,
+//!      at most −0.056), where this module gives +0.071.
 //! 2. **No grid of body points.** The routine needs the volume of the
 //!    nose (for the centre of pressure of the nose term) and the slope at
 //!    the end of the nose. The report's program takes the volume from a
@@ -188,10 +222,10 @@
 //!    sample body, at the report's mesh, the pitching-moment slope
 //!    differs by 0.0001 to 0.0011.
 //!
-//! Both departures together move the report's sample case by at most
-//! 0.0005 in the normal-force slope, 0.0016 in the pitching-moment slope
-//! and 0.0014 calibre in the centre of pressure, far below the error of
-//! the method.
+//! Both departures together move the report's sample case, at the Mach
+//! numbers of its printed output, by at most 0.0005 in the normal-force
+//! slope, 0.0016 in the pitching-moment slope and 0.0014 calibre in the
+//! centre of pressure, far below the error of the method.
 //!
 //! Two things are kept as the listing has them. The listing's value of π,
 //! 3.14159, is used where the listing uses it (in the two centres of
@@ -199,16 +233,20 @@
 //! of pressure of the boattail term follows the listing, not the report's
 //! text: eq. (36) of the text (p. 19) divides the boattail volume by the
 //! reference area, the listing does not, and only the listing's form
-//! reproduces the sample output. The boattail table was fitted with that
-//! arm in place, so the two are a pair; the arm is an empirical quantity,
-//! not the centre of pressure that slender-body theory would give.
+//! reproduces the sample output. Neither form is the centre of pressure
+//! that slender-body theory would give; the arm is an empirical quantity
+//! of the program.
 //!
 //! The listing's effective-boattail rule is part of the method: one
 //! degree (1/57.293 as a slope) is taken off the boattail angle, and the
 //! result is limited to a slope of −0.0872 (five degrees). A boattail
 //! steeper than about six degrees is therefore computed as one of five,
 //! whatever its angle ([`Moore72Warning::BoattailAngleLimited`]). That is
-//! the case of every usual small-arms boattail.
+//! the case of every usual small-arms boattail. The two numbers are the
+//! listing's (`GEOM`, statements 301 and 302). The report's text (p. 25)
+//! gives the reason and slightly different figures: a boattail angle of
+//! at most six degrees before the boundary layer separates, and a
+//! further quarter to half a degree for its displacement thickness.
 //!
 //! # Accuracy stated by the report
 //!
@@ -237,7 +275,9 @@
 //! MatchKing and 168 grain Sierra International, from BRL-MR-3733;
 //! caliber .50 Ball M33, API M8 and APIT M20, from BRL-MR-3810), with
 //! bodies taken from the dimensioned sketches of those reports and the
-//! lift formed with the measured drag. Estimate relative to measurement:
+//! lift formed as the estimated normal-force slope less the drag
+//! coefficient measured on the same rounds (the mean over the rounds of
+//! each point). Estimate relative to measurement:
 //!
 //! | Coefficient | Mach | Points | Mean | Rms | Range |
 //! |---|---|---|---|---|---|
@@ -249,6 +289,27 @@
 //! The estimated centre of pressure is on average 0.42 calibre too far
 //! forward (28 rounds; rms 0.53, from 0.95 too far forward to 0.18 too
 //! far aft).
+//!
+//! The drag in the lift rows is each round's drag coefficient at its own
+//! yaw, not the zero-yaw drag the conversion calls for: those reports
+//! give the yaw drag of these bullets as plotted curves only, so the
+//! rounds cannot be reduced to zero yaw with printed numbers. It is
+//! higher than the zero-yaw drag, which lowers the estimated lift. With
+//! the lowest drag among the rounds of each point in its place, as a
+//! bound on the size of this, the rms below Mach 1.05 is 13.9 % instead
+//! of 14.4 %, and above it the mean is −18.6 % instead of −19.0 %: small
+//! beside the differences themselves. The caliber .50 measurements are
+//! moreover range values not reduced to zero yaw, and those bullets
+//! have a cannelure, a rounded base corner and a rounded tip that the
+//! comparison describes as a clean body with a flat meplat. The other
+//! projectiles of `openballistics-data` are not compared because they
+//! are outside the class the estimator is offered for, or have no
+//! measurement to compare: as their sketches in BRL-MR-3476 were read
+//! for this comparison, the 5.56 mm SS109 and M855 have a rounded tip
+//! with no meplat diameter given and the tracer M856 a boattail that is
+//! not one cone; the tracer L110 has no measured point of either
+//! coefficient below Mach 1.19; and the caliber .50 APIT M20 with its
+//! tracer burning has no lift or moment measurement.
 //!
 //! So for small arms the estimate is **rough**: within about 10 to 15 %
 //! below Mach 1.05, and biased above it, with the overturning moment too
@@ -293,12 +354,14 @@
 //! # Example
 //!
 //! ```
-//! use openballistics::drag::{G7Drag, Interpolation};
+//! use openballistics::drag::{DragModel, G7Drag, Interpolation};
 //! use openballistics::estimation::moore72::{
 //!     Moore72Geometry, Moore72Warning, coefficients_at, estimate_coefficients,
 //! };
 //! use openballistics::estimation::{Curvature, Profile};
-//! use openballistics::units::Length;
+//! use openballistics::stability::{SpinProperties, Twist};
+//! use openballistics::trajectory::{BallisticCoefficient, Projectile};
+//! use openballistics::units::{ArealDensity, Length, Mass, MomentOfInertia, Velocity};
 //!
 //! // A 7.62 mm match bullet: a 2.16-calibre secant ogive of 7 calibres
 //! // radius from a 0.18-calibre meplat, a cylinder, and a 0.74-calibre
@@ -317,12 +380,32 @@
 //! assert!((node.normal_force_slope - 1.62).abs() < 0.005);
 //! assert!((node.overturning_moment_slope - 3.76).abs() < 0.01);
 //!
-//! // As tables, with the drag model of the trajectory for the lift.
+//! // As tables. The lift needs the projectile's own drag, so it takes
+//! // the projectile the trajectory is computed with: its drag model, its
+//! // ballistic coefficient, and the mass and diameter of its spin
+//! // properties (here illustrative values).
 //! let estimate = estimate_coefficients(&geometry);
 //! let moment = estimate.overturning_moment_table(Interpolation::Linear)?;
-//! let lift = estimate.lift_force_table(&G7Drag::new(), Interpolation::Linear)?;
+//! let spin = SpinProperties::new(
+//!     Mass::from_grams(11.3),
+//!     d,
+//!     MomentOfInertia::from_kilogram_square_meters(7.2e-8),
+//!     MomentOfInertia::from_kilogram_square_meters(7.4e-7),
+//!     Twist::right_hand(Length::from_inches(12.0))?,
+//! )?;
+//! let projectile = Projectile::new(
+//!     G7Drag::new(),
+//!     BallisticCoefficient::new(ArealDensity::from_pounds_per_square_inch(0.22))?,
+//! )
+//! .with_spin(spin);
+//! let lift = estimate.lift_force_table(&projectile, None, Interpolation::Linear)?;
 //! assert_eq!(moment.mach_range(), (0.0, 1.18));
 //! assert_eq!(lift.mach_range(), (0.0, 1.18));
+//! // C_Lα + C_D = C_Nα with the projectile's own drag coefficient, which
+//! // is the G7 function times the form factor (here 1.19).
+//! let own = projectile.own_drag_coefficient(0.8, Velocity::from_meters_per_second(272.0))?;
+//! assert!((lift.coefficient(0.8)? + own - node.normal_force_slope).abs() < 1e-12);
+//! assert!((own / G7Drag::new().drag_coefficient(0.8)? - 1.1947).abs() < 1e-4);
 //! // The boattail is steeper than the method credits.
 //! assert!(estimate
 //!     .warnings()
@@ -339,8 +422,9 @@ use super::mass_properties::{ProfilePart, gauss_legendre_rule};
 use crate::drag::{DragModel, Interpolation};
 use crate::error::Error;
 use crate::estimation::{Profile, ProjectileGeometry};
-use crate::stability::{CoefficientTable, SpinProperties};
-use crate::units::Length;
+use crate::stability::CoefficientTable;
+use crate::trajectory::Projectile;
+use crate::units::{Length, Velocity};
 
 /// The closed interval of Mach numbers over which the estimator is
 /// offered: 0 to 1.18.
@@ -363,7 +447,7 @@ pub const MACH_RANGE: (f64, f64) = (0.0, 1.18);
 /// **Experimental.**
 pub const SAMPLE_MACH_SPAN: (f64, f64) = (0.5, 1.05);
 
-/// The 541 Mach numbers, in increasing order from 0 to 1.18, at which
+/// The 1162 Mach numbers, in increasing order from 0 to 1.18, at which
 /// [`estimate_coefficients`] evaluates the routine and at which the
 /// tables of a [`Moore72Estimate`] hold its values.
 ///
@@ -372,99 +456,111 @@ pub const SAMPLE_MACH_SPAN: (f64, f64) = (0.5, 1.05);
 /// that the library's interpolation of a table stays close to the routine
 /// between its Mach numbers:
 ///
-/// - every multiple of 0.0025 from 0 to 0.99 and from 1.01 to 1.18. These
-///   include every Mach number at which the routine's nose and afterbody
-///   terms change slope (the abscissae 0.4, 0.6, 0.68, 0.8, 0.94 and 0.97
-///   of its tables), and the Mach numbers of the report's sample output;
-/// - 1/6400 below and above each of Mach 0.4, 0.6 and 0.8, where the
-///   afterbody term changes slope most, so that a smooth interpolant
-///   turns the corner within that distance;
-/// - the six Mach numbers at which the boattail term changes slope
-///   because its table lookup moves to another five-point window:
-///   √(1 − F²) for F = 0.85, 0.75, 0.45, 0.3 and 0.2, and √(1 + 0.5²);
-/// - Mach 1, and 23 Mach numbers on each side of it at the distances
-///   0.01 (k/24)⁴, k = 1 to 23, then every odd multiple of 0.00125 from
-///   0.97 to 0.99 and from 1.01 to 1.03. The boattail term is a smooth
-///   function of √|M² − 1| (the abscissa of the report's Figure 8), so
-///   it has a vertical tangent at Mach 1, which no evenly spaced table
-///   follows.
+/// - every multiple of 0.00125 from 0 to 0.96 and from 1.04 to 1.18.
+///   These include the Mach numbers of the report's sample output;
+/// - Mach 1, and 127 Mach numbers on each side of it at the distances
+///   0.04 (k/128)⁴, k = 1 to 127. The boattail term is a smooth function
+///   of √|M² − 1| (the abscissa of the report's Figure 8), so it has a
+///   vertical tangent at Mach 1, which no evenly spaced table follows;
+///   with this spacing the error of a straight line between neighbouring
+///   Mach numbers is about the same all the way to Mach 1;
+/// - the ten Mach numbers at which the routine changes slope, and
+///   1/25600 below and above each, so that a smooth interpolant turns
+///   the corner within that distance. They are Mach 0.4, 0.6 and 0.8,
+///   where the afterbody term changes statement; Mach 0.4, 0.6, 0.68,
+///   0.8 and 0.94, where the lookup of the nose constants moves to
+///   another five-point window (it does not at the abscissae 0.2, 0.97
+///   and 1.05 of that table, where the window is held); and the Mach
+///   numbers where the lookup of the boattail table does: √(1 − F²) for
+///   F = 0.75, 0.6 (Mach 0.8 again), 0.45, 0.3 and 0.2, and √(1 + 0.5²).
+///   At Mach 1 the routine changes from one boattail table to the other.
 ///
-/// Measured over 786 bodies spanning the offered geometry (noses of 1 to
-/// 3.5 calibres, afterbodies of 0.02 to 8, boattails of 0.05 to 1.5), at
-/// seven points between each pair of neighbouring Mach numbers, a table
-/// interpolated linearly or by the shape-preserving cubic differs from
-/// the routine by less than 0.0002 in the normal-force slope and less
-/// than 0.0008 in the overturning moment slope (less than 0.0004 for
-/// bodies up to 6.5 calibres long). The integration tests hold 0.001.
-/// That is two orders of magnitude below the error of the method itself.
+/// Measured over 52 128 bodies of the offered class, at seven points
+/// between each pair of neighbouring Mach numbers and with both
+/// interpolation rules of [`Interpolation`]: a table differs from the
+/// routine by at most 2.3e-5 in the normal-force slope and at most
+/// 2.7e-4 in the overturning moment slope. The bodies: noses of 0.25 to
+/// 5 calibres with a slope of 0 to 0.5 where they meet the cylinder and
+/// 35 to 90 % of the volume of a cylinder of their length; afterbodies of
+/// 0.02 to 8 calibres; boattails of 0.05 to 2 calibres with slopes of
+/// −0.03 to −0.2; and the centre of gravity at 0.1, 31, 55 and 99.9 % of
+/// the length. The error of the overturning moment grows with the
+/// distance from the centre of gravity to the far end of the body: it
+/// was at most 2.3e-5 times the total length in calibres, and the
+/// largest value belongs to the longest body (15 calibres) with its
+/// centre of gravity at the nose. The error of the normal-force slope
+/// grows in proportion to the slope at the end of the nose and to the
+/// boattail's loss of base area, so a body outside the ranges above can
+/// exceed these figures. The integration tests hold 5e-5 and 5e-4 on a
+/// sample of those bodies. That is more than two orders of magnitude
+/// below the error of the method itself.
 ///
 /// **Experimental.**
-pub const MACH_NUMBERS: [f64; 541] = mach_numbers();
+pub const MACH_NUMBERS: [f64; 1162] = mach_numbers();
 
 /// Builds [`MACH_NUMBERS`]. Evaluated at compile time only, where an
 /// index out of range is a compile error and not a panic.
 #[allow(clippy::indexing_slicing, clippy::cast_precision_loss)]
-const fn mach_numbers() -> [f64; 541] {
-    // The Mach numbers at which the boattail lookup changes window,
-    // correctly rounded: √(1 − 0.85²), √(1 − 0.75²), √(1 − 0.45²),
-    // √(1 − 0.3²), √(1 − 0.2²) and √(1 + 0.5²). A unit test compares them
-    // with the square roots.
-    const WINDOW_CHANGES: [f64; 6] = [
-        0.526_782_687_642_637,
+const fn mach_numbers() -> [f64; 1162] {
+    // The Mach numbers at which the boattail lookup changes window and
+    // which are not multiples of 0.00125, correctly rounded:
+    // √(1 − 0.75²), √(1 − 0.45²), √(1 − 0.3²), √(1 − 0.2²) and
+    // √(1 + 0.5²). A unit test compares them with the square roots.
+    // (√(1 − 0.6²) is 0.8.)
+    const WINDOW_CHANGES: [f64; 5] = [
         0.661_437_827_766_147_7,
         0.893_028_554_974_587_6,
         0.953_939_201_416_945_7,
         0.979_795_897_113_271_2,
         1.118_033_988_749_895,
     ];
-    let mut mach = [0.0; 541];
+    // The other Mach numbers at which the routine changes slope: the
+    // statements of the afterbody term and the windows of the nose
+    // lookup.
+    const STATEMENT_CHANGES: [f64; 5] = [0.4, 0.6, 0.68, 0.8, 0.94];
+    const BRACKET: f64 = 1.0 / 25_600.0;
+    let mut mach = [0.0; 1162];
     let mut count = 0;
-    // Multiples of 0.0025 from 0 to 0.99 and from 1.01 to 1.18.
+    // Multiples of 0.00125 from 0 to 0.96 and from 1.04 to 1.18.
     let mut index = 0;
-    while index <= 472 {
-        if index <= 396 || index >= 404 {
-            mach[count] = index as f64 / 400.0;
+    while index <= 944 {
+        if index <= 768 || index >= 832 {
+            mach[count] = index as f64 / 800.0;
             count += 1;
         }
         index += 1;
     }
-    // Either side of the afterbody's slope changes.
-    let mut corner = 2;
-    while corner <= 4 {
-        let at = corner as f64 / 5.0;
-        mach[count] = at - 1.0 / 6400.0;
-        mach[count + 1] = at + 1.0 / 6400.0;
-        count += 2;
-        corner += 1;
-    }
-    let mut change = 0;
-    while change < WINDOW_CHANGES.len() {
-        mach[count] = WINDOW_CHANGES[change];
-        count += 1;
-        change += 1;
-    }
-    // Mach 1 and the graded Mach numbers on each side: 1 ∓ 0.01 (k/24)⁴,
-    // 24⁴ × 100 = 33 177 600.
+    // Mach 1 and the graded Mach numbers on each side:
+    // 1 ∓ 0.04 (k/128)⁴ = 1 ∓ k⁴/6 710 886 400.
     mach[count] = 1.0;
     count += 1;
-    let mut k = 1;
-    while k <= 23 {
-        let distance = (k * k * k * k) as f64 / 33_177_600.0;
+    let mut k: u64 = 1;
+    while k <= 127 {
+        let distance = (k * k * k * k) as f64 / 6_710_886_400.0;
         mach[count] = 1.0 - distance;
         mach[count + 1] = 1.0 + distance;
         count += 2;
         k += 1;
     }
-    // Odd multiples of 0.00125 from 0.97 to 0.99 and from 1.01 to 1.03.
-    let mut odd = 777;
-    while odd <= 791 {
-        mach[count] = odd as f64 / 800.0;
-        mach[count + 1] = (odd + 32) as f64 / 800.0;
+    // The window changes of the boattail lookup, and either side of
+    // every change of slope.
+    let mut change = 0;
+    while change < WINDOW_CHANGES.len() {
+        mach[count] = WINDOW_CHANGES[change];
+        mach[count + 1] = WINDOW_CHANGES[change] - BRACKET;
+        mach[count + 2] = WINDOW_CHANGES[change] + BRACKET;
+        count += 3;
+        change += 1;
+    }
+    change = 0;
+    while change < STATEMENT_CHANGES.len() {
+        mach[count] = STATEMENT_CHANGES[change] - BRACKET;
+        mach[count + 1] = STATEMENT_CHANGES[change] + BRACKET;
         count += 2;
-        odd += 2;
+        change += 1;
     }
     // Insertion sort into increasing order (a unit test checks that all
-    // 541 are set and strictly increasing).
+    // 1162 are set and strictly increasing).
     let mut sorted = 1;
     while sorted < mach.len() {
         let value = mach[sorted];
@@ -1651,9 +1747,12 @@ impl Moore72Geometry {
     }
 
     /// The boattail slope the estimator uses (negative): the slope as
-    /// given plus 1/57.293 (one degree taken off the angle, for the
-    /// boundary layer), and no steeper than −0.0872 (five degrees, beyond
-    /// which the report takes the flow to separate; p. 25).
+    /// given plus 1/57.293 (one degree taken off the angle), and no
+    /// steeper than −0.0872 (five degrees). Both numbers are the
+    /// listing's (`GEOM`, statements 301 and 302). The report's text
+    /// (p. 25) explains the rule by the boundary layer on the boattail
+    /// and names other figures: at most six degrees before separation,
+    /// and a quarter to half a degree for the displacement thickness.
     #[must_use]
     pub fn effective_boattail_slope(&self) -> f64 {
         effective_boattail(self.boattail_length, self.base_diameter).1
@@ -1787,7 +1886,8 @@ impl From<Moore72Geometry> for Moore72GeometryData {
     }
 }
 
-/// One of the two coefficients of [`SpinProperties`] that the estimator
+/// One of the two coefficients of
+/// [`SpinProperties`](crate::stability::SpinProperties) that the estimator
 /// gives, to name a table.
 ///
 /// **Experimental.**
@@ -1797,7 +1897,8 @@ impl From<Moore72Geometry> for Moore72GeometryData {
 pub enum Moore72Coefficient {
     /// The lift force coefficient C_Lα
     /// ([`Moore72Estimate::lift_force_table`]). It needs the projectile's
-    /// zero-yaw drag.
+    /// own zero-yaw drag, which is taken from the projectile as its
+    /// trajectory takes it.
     LiftForce,
     /// The overturning moment coefficient C_Mα about the centre of
     /// gravity ([`Moore72Estimate::overturning_moment_table`]).
@@ -2013,14 +2114,24 @@ impl Moore72Estimate {
 
     /// The overturning moment coefficient slope C_Mα about the centre of
     /// gravity ([`Moore72Node::overturning_moment_slope`]) at the Mach
-    /// numbers of [`MACH_NUMBERS`] as a table, for [`SpinProperties`].
+    /// numbers of [`MACH_NUMBERS`] as a table, for
+    /// [`SpinProperties`](crate::stability::SpinProperties).
     ///
     /// The table covers Mach 0 to 1.18 only and is not extrapolated. It
     /// holds the routine's values at those Mach numbers; between them it
     /// returns this library's interpolation (`interpolation`), which
     /// differs from the routine evaluated there
-    /// ([`coefficients_at`]) by less than 0.001 for the bodies tested
-    /// (see [`MACH_NUMBERS`]).
+    /// ([`coefficients_at`]) by at most 2.7e-4 for the bodies measured,
+    /// more for a longer body with its centre of gravity at one end (see
+    /// [`MACH_NUMBERS`]).
+    ///
+    /// The estimator has one method for each of its two tables, where
+    /// [`spin73`](crate::estimation::spin73) has one `coefficient_table`
+    /// that takes the coefficient as an argument, because the two do not
+    /// need the same things: the lift force needs the projectile, for
+    /// its drag ([`Self::lift_force_table`]), and this table needs
+    /// nothing. One method for both would have to take the projectile as
+    /// an option and fail at run time without it.
     ///
     /// # Errors
     ///
@@ -2038,76 +2149,223 @@ impl Moore72Estimate {
     }
 
     /// The lift force coefficient slope C_Lα = C_Nα − C_D0
-    /// ([`Moore72Node::lift_force_slope`]) at the Mach numbers of
-    /// [`MACH_NUMBERS`] as a table, for [`SpinProperties`].
+    /// ([`Moore72Node::lift_force_slope`]) as a table, for the spin
+    /// properties of `projectile`.
     ///
-    /// `drag` is the zero-yaw drag of the same projectile, referred to
-    /// the same diameter: the drag model its trajectory is computed with.
-    /// The estimator does not provide it (the report's drag routines are
-    /// not ported). It is evaluated at every Mach number of the table.
-    /// The drag coefficient is 10 to 30 % of the normal-force slope for
-    /// usual projectiles, so the lift table depends on the drag model to
-    /// that extent.
+    /// # Which drag enters
     ///
-    /// The table covers Mach 0 to 1.18 only and is not extrapolated; see
-    /// [`Self::overturning_moment_table`] for what it returns between its
-    /// Mach numbers.
+    /// C_D0 is the zero-yaw drag coefficient of the projectile itself,
+    /// and it is taken from `projectile` exactly as its trajectory takes
+    /// it: [`Projectile::own_drag_coefficient`], which is
+    /// C_D,ref(M) m/(C d²) with the drag model, the ballistic coefficient
+    /// and the mass and diameter of the spin properties of `projectile`.
+    /// For a standard drag function that is the function's coefficient
+    /// times the form factor of the projectile; for the projectile's own
+    /// drag curve with m/(C d²) = 1 it is the curve. A drag model alone
+    /// is deliberately not accepted, because a standard drag function
+    /// alone is the drag of its reference projectile, not of this one.
+    ///
+    /// The estimator does not provide the drag (the report's drag
+    /// routines are not ported). The drag coefficient is 10 to 30 % of
+    /// the normal-force slope for usual projectiles, so the lift table
+    /// depends on the drag description to that extent, and is a result
+    /// of both.
+    ///
+    /// # Velocity-banded ballistic coefficients
+    ///
+    /// With bands, the drag coefficient at a Mach number depends on the
+    /// airspeed, which is the Mach number times the speed of sound, so
+    /// `speed_of_sound` is required. The table is then exact for that
+    /// speed of sound only: the trajectory changes band at an airspeed,
+    /// the table at the Mach number that this speed of sound gives it,
+    /// and along a trajectory the speed of sound changes with height. At
+    /// each band bound within the table the lift jumps with the drag; the
+    /// table holds the value of the lower band at the largest Mach number
+    /// below the bound and the value of the upper band at the bound, one
+    /// unit in the last place apart. With a single ballistic coefficient
+    /// `speed_of_sound` has no effect and may be `None`.
+    ///
+    /// # Mach numbers covered
+    ///
+    /// The table covers the Mach numbers common to [`MACH_RANGE`] and to
+    /// the Mach range of the drag model ([`DragModel::mach_range`]): it
+    /// starts at the drag model's lower bound when that is above 0 (the
+    /// G1 function starts near Mach 0.03) and ends at its upper bound
+    /// when that is below 1.18. Neither the drag nor the estimate is
+    /// extrapolated. The table holds the routine's values at the Mach
+    /// numbers of [`MACH_NUMBERS`] within that interval and at its two
+    /// ends; [`CoefficientTable::mach_range`] of the result gives the
+    /// interval. This loses nothing for a trajectory: the trajectory
+    /// itself fails with [`Error::MachOutOfRange`] where its Mach number
+    /// leaves the drag model's range, since the drag is not extrapolated
+    /// there either.
+    ///
+    /// See [`Self::overturning_moment_table`] for what a table returns
+    /// between its Mach numbers.
     ///
     /// # Errors
     ///
-    /// The error of the drag model, unchanged, if it does not give a
-    /// drag coefficient at a Mach number of [`MACH_NUMBERS`] (for a model
-    /// that does not cover all of Mach 0 to 1.18, its
-    /// [`Error::MachOutOfRange`]): nothing is extrapolated.
-    pub fn lift_force_table(
+    /// - [`Error::MissingProjectileData`] if `projectile` has no spin
+    ///   properties (they carry the mass and the diameter).
+    /// - [`Error::InvalidParameter`] if the diameter of the spin
+    ///   properties is not the reference diameter of the estimated
+    ///   geometry (to a relative 1e-12): the coefficients would be
+    ///   referred to different areas. Also if the ballistic coefficient
+    ///   has velocity bands and `speed_of_sound` is `None`, or if
+    ///   `speed_of_sound` is not finite and positive.
+    /// - [`Error::MachOutOfRange`] if the drag model's Mach range and
+    ///   [`MACH_RANGE`] have no interval in common.
+    /// - The error of the drag model, unchanged, if it gives no drag
+    ///   coefficient at a Mach number inside the range it states.
+    pub fn lift_force_table<D: DragModel>(
         &self,
-        drag: &dyn DragModel,
+        projectile: &Projectile<D>,
+        speed_of_sound: Option<Velocity>,
         interpolation: Interpolation,
     ) -> Result<CoefficientTable, Error> {
-        let points = self
-            .nodes
-            .iter()
-            .map(|node| {
-                let drag_coefficient = drag.drag_coefficient(node.mach)?;
-                Ok((node.mach, node.lift_force_slope(drag_coefficient)))
+        let Some(spin) = projectile.spin() else {
+            return Err(Error::MissingProjectileData {
+                data: "spin properties (they carry the mass and the diameter that the projectile's own drag coefficient needs)",
+            });
+        };
+        let diameter = spin.diameter().meters();
+        let reference = self.geometry.reference_diameter.meters();
+        if fabs(diameter - reference) > 1e-12 * reference {
+            return Err(invalid(
+                "diameter of the spin properties",
+                diameter,
+                "the reference diameter of the estimated geometry (m), so that the drag and the normal force are referred to the same area",
+            ));
+        }
+        let banded = projectile.ballistic_coefficient().bands().count() > 1;
+        let sound = match speed_of_sound {
+            Some(speed) => {
+                let speed = speed.meters_per_second();
+                if !(speed.is_finite() && speed > 0.0) {
+                    return Err(invalid(
+                        "speed of sound",
+                        speed,
+                        "a finite, positive speed of sound (m/s)",
+                    ));
+                }
+                speed
+            }
+            None if banded => {
+                return Err(invalid(
+                    "speed of sound",
+                    f64::NAN,
+                    "a speed of sound (m/s): the ballistic coefficient has velocity bands, so the drag coefficient at a Mach number depends on the airspeed",
+                ));
+            }
+            // Unused: a single band holds at every airspeed.
+            None => 1.0,
+        };
+        let (drag_low, drag_high) = projectile.drag().mach_range();
+        let low = if drag_low > MACH_RANGE.0 {
+            drag_low
+        } else {
+            MACH_RANGE.0
+        };
+        let high = if drag_high < MACH_RANGE.1 {
+            drag_high
+        } else {
+            MACH_RANGE.1
+        };
+        // Neither bound can be NaN: a NaN from the drag model fails both
+        // comparisons above and leaves the estimator's bound.
+        if low >= high {
+            return Err(Error::MachOutOfRange {
+                mach: if drag_low > MACH_RANGE.1 {
+                    MACH_RANGE.1
+                } else {
+                    MACH_RANGE.0
+                },
+                min: drag_low,
+                max: drag_high,
+            });
+        }
+        // The Mach numbers: the two ends, the grid between them, and both
+        // sides of every band bound between them.
+        let mut machs: Vec<f64> = Vec::with_capacity(self.nodes.len() + 2);
+        machs.push(low);
+        machs.extend(
+            self.nodes
+                .iter()
+                .map(|node| node.mach)
+                .filter(|&mach| mach > low && mach < high),
+        );
+        machs.push(high);
+        if banded {
+            for (bound, _) in projectile.ballistic_coefficient().bands().skip(1) {
+                let (below, at) = band_bound_machs(bound.meters_per_second(), sound);
+                for mach in [below, at] {
+                    if mach > low && mach < high {
+                        machs.push(mach);
+                    }
+                }
+            }
+            machs.sort_by(f64::total_cmp);
+            machs.dedup();
+        }
+        let points = machs
+            .into_iter()
+            .map(|mach| {
+                let node = coefficients_at(&self.geometry, mach)?;
+                let drag_coefficient = projectile
+                    .own_drag_coefficient(mach, Velocity::from_meters_per_second(mach * sound))?;
+                Ok((mach, node.lift_force_slope(drag_coefficient)))
             })
             .collect::<Result<Vec<(f64, f64)>, Error>>()?;
         CoefficientTable::with_interpolation(&points, interpolation)
     }
 
-    /// Sets the named coefficient tables of `spin` from this estimate and
-    /// returns it; every other property of `spin` is left as it was.
+    /// Sets the named coefficient tables of the spin properties of
+    /// `projectile` from this estimate and returns the projectile; every
+    /// other property is left as it was.
     ///
     /// Only the tables named in `coefficients` are set: the overturning
     /// moment ([`Self::overturning_moment_table`]) and the lift force
-    /// ([`Self::lift_force_table`], which needs `drag`). A table that
-    /// `spin` already had under one of those names (a measured one, for
-    /// example) is replaced, because the caller named it. Nothing else is
-    /// ever set, and no table of zeros.
+    /// ([`Self::lift_force_table`], formed with the drag of `projectile`
+    /// itself and, for a velocity-banded ballistic coefficient,
+    /// `speed_of_sound`). A table that the spin properties already had
+    /// under one of those names (a measured one, for example) is
+    /// replaced, because the caller named it. Nothing else is ever set,
+    /// and no table of zeros.
     ///
-    /// The tables cover Mach 0 to 1.18 only. A trajectory that starts
-    /// above Mach 1.18 needs tables from another source above it; the
-    /// estimator gives nothing there and nothing is extrapolated. To join
-    /// the two, build one [`CoefficientTable`] from the points of both
-    /// ([`CoefficientTable::points`]) and set it on `spin` directly.
+    /// The estimator takes the projectile, not its spin properties alone,
+    /// because the lift force needs the drag the trajectory applies: the
+    /// drag model, the ballistic coefficient, the mass and the diameter
+    /// together. Change the drag model or the ballistic coefficient of
+    /// the projectile afterwards and the lift table no longer matches it.
     ///
-    /// The estimate and `spin` must describe the same projectile; nothing
-    /// checks it.
+    /// The overturning moment table covers Mach 0 to 1.18; the lift force
+    /// table the part of it that the drag model covers
+    /// ([`Self::lift_force_table`]). A trajectory that starts above Mach
+    /// 1.18 needs tables from another source above it; the estimator
+    /// gives nothing there and nothing is extrapolated. To join the two,
+    /// build one [`CoefficientTable`] from the points of both
+    /// ([`CoefficientTable::points`]) and set it on the spin properties
+    /// directly.
+    ///
+    /// The estimate and the projectile must describe the same body; only
+    /// the diameter is checked.
     ///
     /// # Errors
     ///
-    /// - [`Error::InvalidParameter`] if `coefficients` is empty, or if it
-    ///   names the lift force and `drag` is `None`.
-    /// - The error of the drag model, as [`Self::lift_force_table`].
+    /// - [`Error::InvalidParameter`] if `coefficients` is empty.
+    /// - [`Error::MissingProjectileData`] if `projectile` has no spin
+    ///   properties.
+    /// - Every error of [`Self::lift_force_table`], if the lift force is
+    ///   named.
     ///
     /// Nothing is applied when an error is returned.
-    pub fn apply_to(
+    pub fn apply_to<D: DragModel>(
         &self,
-        spin: SpinProperties,
+        projectile: Projectile<D>,
         coefficients: &[Moore72Coefficient],
-        drag: Option<&dyn DragModel>,
+        speed_of_sound: Option<Velocity>,
         interpolation: Interpolation,
-    ) -> Result<SpinProperties, Error> {
+    ) -> Result<Projectile<D>, Error> {
         if coefficients.is_empty() {
             return Err(invalid(
                 "coefficients",
@@ -2115,6 +2373,11 @@ impl Moore72Estimate {
                 "at least one Moore 1972 coefficient to apply",
             ));
         }
+        let Some(spin) = projectile.spin() else {
+            return Err(Error::MissingProjectileData {
+                data: "spin properties, to which the coefficient tables belong",
+            });
+        };
         let mut tables = Vec::with_capacity(coefficients.len());
         for &coefficient in coefficients {
             let table = match coefficient {
@@ -2122,27 +2385,45 @@ impl Moore72Estimate {
                     self.overturning_moment_table(interpolation)?
                 }
                 Moore72Coefficient::LiftForce => {
-                    let Some(drag) = drag else {
-                        return Err(invalid(
-                            "drag",
-                            0.0,
-                            "the projectile's zero-yaw drag model: the lift force needs it (C_Lα = C_Nα − C_D0)",
-                        ));
-                    };
-                    self.lift_force_table(drag, interpolation)?
+                    self.lift_force_table(&projectile, speed_of_sound, interpolation)?
                 }
             };
             tables.push((coefficient, table));
         }
-        let mut spin = spin;
+        let mut spin = spin.clone();
         for (coefficient, table) in tables {
             spin = match coefficient {
                 Moore72Coefficient::OverturningMoment => spin.with_overturning_moment(table),
                 Moore72Coefficient::LiftForce => spin.with_lift_force(table),
             };
         }
-        Ok(spin)
+        Ok(projectile.with_spin(spin))
     }
+}
+
+/// The two Mach numbers on either side of a band bound of a ballistic
+/// coefficient, for a speed of sound (both m/s, positive): the smallest
+/// Mach number whose airspeed `mach * speed_of_sound`, as computed in
+/// `f64`, is at least the bound (it belongs to the upper band), and the
+/// largest below it (the lower band).
+fn band_bound_machs(bound: f64, speed_of_sound: f64) -> (f64, f64) {
+    let mut at = bound / speed_of_sound;
+    // The quotient is within a rounding of the answer; step to it. Each
+    // loop ends within a few steps because the product is monotone in
+    // the Mach number.
+    let mut steps = 0;
+    while at * speed_of_sound < bound && steps < 8 {
+        at = f64::from_bits(at.to_bits() + 1);
+        steps += 1;
+    }
+    let mut below = f64::from_bits(at.to_bits() - 1);
+    steps = 0;
+    while below * speed_of_sound >= bound && steps < 8 {
+        at = below;
+        below = f64::from_bits(below.to_bits() - 1);
+        steps += 1;
+    }
+    (below, at)
 }
 
 /// Estimates the zero-yaw normal-force slope, its centre of pressure and
@@ -2352,60 +2633,86 @@ mod tests {
 
     #[test]
     fn mach_numbers_are_the_documented_grid() {
-        assert_eq!(MACH_NUMBERS.len(), 541);
+        assert_eq!(MACH_NUMBERS.len(), 1162);
         assert_eq!(MACH_NUMBERS[0], 0.0);
-        assert_eq!(MACH_NUMBERS[540], 1.18);
+        assert_eq!(MACH_NUMBERS[1161], 1.18);
         assert!(MACH_NUMBERS.windows(2).all(|pair| pair[0] < pair[1]));
         let holds = |mach: f64| MACH_NUMBERS.contains(&mach);
-        // Every multiple of 0.0025 outside 0.99 to 1.01.
+        let near = |mach: f64| MACH_NUMBERS.iter().any(|m| (m - mach).abs() < 3e-16);
+        // Every multiple of 0.00125 outside 0.96 to 1.04.
         let mut multiples = 0;
-        for index in 0..=472 {
-            let mach = f64::from(index) / 400.0;
-            if !(397..=403).contains(&index) {
+        for index in 0..=944 {
+            if !(769..=831).contains(&index) {
+                let mach = f64::from(index) / 800.0;
                 assert!(holds(mach), "{mach}");
                 multiples += 1;
             }
         }
-        // The Mach numbers of the report's sample output and every
-        // abscissa of the routine's Mach tables in range.
+        // The Mach numbers of the report's sample output.
         for mach in [0.5, 0.7, 0.9, 0.95, 1.0, 1.05] {
             assert!(holds(mach), "{mach}");
         }
-        for mach in AM.iter().chain(&[0.7, 0.8, 1.0, 1.1]) {
-            assert!(*mach > 1.18 || holds(*mach), "{mach}");
-        }
-        // Either side of the afterbody's slope changes.
-        for corner in [0.4, 0.6, 0.8] {
-            assert!(holds(corner - 1.0 / 6400.0) && holds(corner + 1.0 / 6400.0));
-        }
-        // Where the boattail lookup changes its window: F1(3) to F1(8)
-        // without F1(6) = 0.6 (Mach 0.8, a multiple of 0.0025), and
-        // F2(3).
-        let mut changes = 0;
-        for f in [F1[2], F1[3], F1[4], F1[6], F1[7]] {
-            let mach = sqrt(1.0 - f * f);
-            assert!(MACH_NUMBERS.iter().any(|m| (m - mach).abs() < 2e-16), "{f}");
-            changes += 1;
-        }
-        let mach = sqrt(1.0 + F2[2] * F2[2]);
-        assert!(MACH_NUMBERS.iter().any(|m| (m - mach).abs() < 3e-16));
-        changes += 1;
         // Graded toward Mach 1.
         let mut graded = 1;
-        for k in 1..=23 {
-            let distance = 0.01 * pow(f64::from(k) / 24.0, 4.0);
+        for k in 1..=127 {
+            let distance = 0.04 * pow(f64::from(k) / 128.0, 4.0);
             for mach in [1.0 - distance, 1.0 + distance] {
-                assert!(MACH_NUMBERS.iter().any(|m| (m - mach).abs() < 3e-16), "{k}");
+                assert!(near(mach), "{k}");
                 graded += 1;
             }
         }
-        // Odd multiples of 0.00125 next to the graded ones.
-        let mut odd = 0;
-        for index in (777..=791).step_by(2).chain((809..=823).step_by(2)) {
-            assert!(holds(f64::from(index) / 800.0), "{index}");
-            odd += 1;
+        // Where the routine changes slope, and either side of each. The
+        // changes are found here from the routine's own window rule, not
+        // from the list the grid was built with: the lookup of a table
+        // changes window at an abscissa exactly when the centre index
+        // differs on its two sides.
+        let centre = |table: &[f64; 10], x: f64, n: usize| {
+            let first_greater = table
+                .iter()
+                .position(|&abscissa| abscissa > x)
+                .map_or(table.len() + 1, |index| index + 1);
+            window_centre(first_greater, INTERP_LOWEST_CENTRE, n)
+        };
+        let changes_at = |table: &[f64; 10], n: usize| -> Vec<f64> {
+            table
+                .iter()
+                .copied()
+                .filter(|&x| x > 0.0 && centre(table, x - 1e-9, n) != centre(table, x, n))
+                .collect()
+        };
+        let mut changes: Vec<f64> = alloc::vec![0.4, 0.6, 0.8];
+        // The nose constants, in Mach number.
+        let nose = changes_at(&AM, 10);
+        assert_eq!(nose, [0.4, 0.6, 0.68, 0.8, 0.94]);
+        changes.extend(nose);
+        // The boattail tables, in √|1 − M²|.
+        let subsonic = changes_at(&F1, 10);
+        assert_eq!(subsonic, [0.2, 0.3, 0.45, 0.6, 0.75]);
+        changes.extend(subsonic.iter().map(|f| sqrt(1.0 - f * f)));
+        let supersonic: Vec<f64> = changes_at(&F2, 9)
+            .into_iter()
+            .map(|f| sqrt(1.0 + f * f))
+            .filter(|&mach| mach <= 1.18)
+            .collect();
+        assert_eq!(supersonic.len(), 1);
+        assert!((supersonic[0] - sqrt(1.25)).abs() < 1e-15);
+        changes.extend(supersonic);
+        changes.sort_by(f64::total_cmp);
+        changes.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+        assert_eq!(changes.len(), 10);
+        let mut added = 0;
+        for &change in &changes {
+            assert!(near(change), "{change}");
+            assert!(near(change - 1.0 / 25_600.0) && near(change + 1.0 / 25_600.0));
+            added += 2;
+            // The change itself is new unless it is a multiple of 0.00125
+            // or lies in the graded part.
+            let multiple = (change * 800.0 - libm::round(change * 800.0)).abs() < 1e-9;
+            if !multiple {
+                added += 1;
+            }
         }
-        assert_eq!(multiples + 6 + changes + graded + odd, 541);
+        assert_eq!(multiples + graded + added, 1162);
     }
 
     // -----------------------------------------------------------------

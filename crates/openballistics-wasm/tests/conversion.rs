@@ -1165,7 +1165,7 @@ fn spin73_estimate_is_the_core_estimate() {
 
 #[test]
 fn moore72_estimate_is_the_core_estimate() {
-    use openballistics::drag::G7Drag;
+    use openballistics::drag::{DragModel, G7Drag};
     use openballistics::estimation::Profile;
     use openballistics::estimation::moore72::{
         MACH_NUMBERS, Moore72Geometry, coefficients_at, estimate_coefficients,
@@ -1283,19 +1283,86 @@ fn moore72_estimate_is_the_core_estimate() {
             .points()
             .collect::<Vec<_>>()
     );
-    let options: Moore72TableOptions =
-        read(r#"{ "drag": { "kind": "g7" }, "interpolation": "linear" }"#).unwrap();
+    // The lift force takes the projectile: G7 with a ballistic coefficient
+    // of 1500 kg/m² for 10 kg and 0.1 m, a form factor of 2/3.
+    let options: Moore72TableOptions = read(
+        r#"{ "projectile": { "drag": { "kind": "g7" }, "ballisticCoefficient": { "value": 1500 },
+               "spin": { "mass": 10, "diameter": 0.1, "axialMomentOfInertia": 0.01,
+                         "transverseMomentOfInertia": 0.1,
+                         "twist": { "length": 2.5, "direction": "right" } } },
+             "interpolation": "linear" }"#,
+    )
+    .unwrap();
     let lift = api::moore72_coefficient_table(&input, Moore72CoefficientInput::LiftForce, &options)
         .unwrap();
     assert_eq!(lift.interpolation, "linear");
+    let spin = SpinProperties::new(
+        Mass::from_kilograms(10.0),
+        Length::from_meters(0.1),
+        MomentOfInertia::from_kilogram_square_meters(0.01),
+        MomentOfInertia::from_kilogram_square_meters(0.1),
+        Twist::right_hand(Length::from_meters(2.5)).unwrap(),
+    )
+    .unwrap();
+    let projectile = Projectile::new(
+        G7Drag::new(),
+        BallisticCoefficient::new(ArealDensity::from_kilograms_per_square_meter(1500.0)).unwrap(),
+    )
+    .with_spin(spin.clone());
     assert_eq!(
         lift.points,
-        core.lift_force_table(&G7Drag::new(), Interpolation::Linear)
+        core.lift_force_table(&projectile, None, Interpolation::Linear)
             .unwrap()
             .points()
             .collect::<Vec<_>>()
     );
-    // The lift force without a drag model is an invalid input.
+    // The drag taken off is the projectile's own: two thirds of G7.
+    let first = lift.points[0];
+    let expected = core.nodes()[0].normal_force_slope
+        - G7Drag::new().drag_coefficient(0.0).unwrap() * 10.0 / (1500.0 * 0.1 * 0.1);
+    assert!((first.1 - expected).abs() < 1e-14);
+    // Velocity bands need the speed of sound.
+    let banded = r#""projectile": { "drag": { "kind": "g7" },
+               "ballisticCoefficient": { "bands": [[0, 1400], [300, 1500]] },
+               "spin": { "mass": 10, "diameter": 0.1, "axialMomentOfInertia": 0.01,
+                         "transverseMomentOfInertia": 0.1,
+                         "twist": { "length": 2.5, "direction": "right" } } }"#;
+    let options: Moore72TableOptions =
+        read(&format!(r#"{{ {banded}, "speedOfSound": 340 }}"#)).unwrap();
+    let lift = api::moore72_coefficient_table(&input, Moore72CoefficientInput::LiftForce, &options)
+        .unwrap();
+    let bands = BallisticCoefficient::banded(&[
+        (
+            Velocity::from_meters_per_second(0.0),
+            ArealDensity::from_kilograms_per_square_meter(1400.0),
+        ),
+        (
+            Velocity::from_meters_per_second(300.0),
+            ArealDensity::from_kilograms_per_square_meter(1500.0),
+        ),
+    ])
+    .unwrap();
+    let projectile = Projectile::new(G7Drag::new(), bands).with_spin(spin);
+    assert_eq!(
+        lift.points,
+        core.lift_force_table(
+            &projectile,
+            Some(Velocity::from_meters_per_second(340.0)),
+            Interpolation::MonotoneCubic
+        )
+        .unwrap()
+        .points()
+        .collect::<Vec<_>>()
+    );
+    assert_eq!(lift.points.len(), MACH_NUMBERS.len() + 2);
+    let options: Moore72TableOptions = read(&format!("{{ {banded} }}")).unwrap();
+    let error =
+        api::moore72_coefficient_table(&input, Moore72CoefficientInput::LiftForce, &options)
+            .unwrap_err();
+    assert_eq!(ErrorObject::from(&error).kind, "InvalidParameter");
+    // A drag model alone is not accepted.
+    assert!(read::<Moore72TableOptions>(r#"{ "drag": { "kind": "g7" } }"#).is_err());
+    // The lift force without a projectile is an invalid input.
     let error = api::moore72_coefficient_table(
         &input,
         Moore72CoefficientInput::LiftForce,

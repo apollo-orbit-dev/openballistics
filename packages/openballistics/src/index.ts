@@ -591,15 +591,19 @@ export const MOORE72_SAMPLE_MACH_SPAN: Pair = Object.freeze([0.5, 1.05] as const
  *   overturning moment slope 11 % (mean +6 %); from Mach 1.05 to 1.16
  *   the lift is 19 % low and the overturning moment 23 % high on average.
  *   Where measured coefficients exist, use them.
- * - Two departures from the printed listing: one table entry printed
- *   without its decimal point is used as 0.115 (for an afterbody shorter
- *   than 1.5 calibres this differs from the program as it ran, by up to
- *   0.115 in the normal-force slope at Mach 0.8), and the nose volume and
- *   nose-end slope are exact instead of coming from the program's grid of
- *   body points (at most 0.0016 in the moment slope for the report's
- *   sample case).
+ * - Two departures from the printed listing. One table entry printed
+ *   without its decimal point is used as 0.115, where the report's own
+ *   sample output shows that its program ran with about zero there. For
+ *   an afterbody shorter than 1.5 calibres this changes the normal-force
+ *   slope between Mach 0.6 and 1.18: by at most 0.005 for an afterbody
+ *   of 1 to 1.5 calibres, and by up to 0.133 for a shorter one (at 0.34
+ *   calibre and Mach 0.8; 0.115 at 0.5 calibre, which is 5 to 8 % of the
+ *   normal-force slope of usual bodies and more where that slope is
+ *   small). And the nose volume and nose-end slope are exact instead of
+ *   coming from the program's grid of body points (at most 0.0011 in the
+ *   moment slope for the report's sample case).
  * - A boattail steeper than about six degrees is computed as one of five
- *   degrees whatever its angle; that is the method's rule
+ *   degrees whatever its angle; that is the rule of the program's listing
  *   (`"boattailAngleLimited"`).
  *
  * Results are approximate simulations; verify them independently before
@@ -637,23 +641,43 @@ export function moore72CoefficientsAt(geometry: Moore72Geometry, mach: number): 
  *
  * - `"overturningMoment"`: the slope about the centre of gravity, by exact
  *   transfer from the nose.
- * - `"liftForce"`: C_Lα = C_Nα − C_D0, exact at zero yaw, with C_D0 from
- *   `options.drag`, which must be the projectile's own zero-yaw drag
- *   model. The drag coefficient is 10 to 30 % of the normal-force slope,
- *   so the table depends on the drag model to that extent.
+ * - `"liftForce"`: C_Lα = C_Nα − C_D0, exact at zero yaw. C_D0 is the
+ *   projectile's own zero-yaw drag coefficient, taken from
+ *   `options.projectile` as its trajectory takes it: the drag model's
+ *   coefficient times m/(C d²), with the ballistic coefficient C and the
+ *   mass and diameter of the projectile's `spin`. For a standard drag
+ *   function (G1, G7) that is the function times the projectile's form
+ *   factor, not the function itself, which is why a drag model alone is
+ *   not accepted. The drag coefficient is 10 to 30 % of the normal-force
+ *   slope, so the table depends on the drag description to that extent,
+ *   and belongs to the projectile it was made with. A velocity-banded
+ *   ballistic coefficient needs `options.speedOfSound` and gives a table
+ *   that is exact for that speed of sound only.
  *
- * The table covers Mach 0 to 1.18 only and is never extrapolated: using it
+ * The overturning moment table covers Mach 0 to 1.18. The lift force
+ * table covers the part of Mach 0 to 1.18 that the drag model covers: it
+ * starts at the drag model's lowest Mach number when that is above 0 (G1
+ * starts near Mach 0.03). The first and last of `points` give the range.
+ * A trajectory fails anyway where its Mach number leaves the drag
+ * model's range, so nothing is lost. No table is extrapolated: using one
  * above Mach 1.18 is an {@link OutOfRangeError}. A trajectory that starts
  * faster needs a table from another source above Mach 1.18; join the
- * points of both into one table. Between its Mach numbers the table gives
- * this library's interpolation, within 0.001 of the method itself.
+ * points of both into one table. Between its Mach numbers a table gives
+ * this library's interpolation, which for the bodies measured stays
+ * within 0.00003 of the method in the normal-force slope and within
+ * 0.0003 in the overturning moment slope (more for a body longer than
+ * 15 calibres with its centre of gravity at one end).
  *
  * @param geometry - The body.
  * @param coefficient - The coefficient to tabulate.
- * @param options - The drag model (for the lift force) and interpolation.
+ * @param options - The projectile and speed of sound (for the lift
+ *   force) and the interpolation.
  * @throws {@link InvalidInputError} for `"liftForce"` without
- *   `options.drag`; {@link OutOfRangeError} if the drag model does not
- *   cover Mach 0 to 1.18; otherwise as {@link estimateMoore72}.
+ *   `options.projectile`, without `spin` in it, with a `spin` of another
+ *   diameter than the geometry, or with velocity bands and no
+ *   `options.speedOfSound`; {@link OutOfRangeError} if the drag model
+ *   covers no part of Mach 0 to 1.18; otherwise as
+ *   {@link estimateMoore72}.
  */
 export function moore72CoefficientTable(
   geometry: Moore72Geometry,

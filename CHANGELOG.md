@@ -20,14 +20,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `estimate_coefficients` and `coefficients_at` give the estimate
   (`Moore72Estimate`, `Moore72Node`, `Moore72Warning`), and
   `overturning_moment_table`, `lift_force_table` (C_Lα = C_Nα − C_D0 with
-  the caller's drag model) and `apply_to` give tables for
-  `SpinProperties`. Bodies outside the offered class are refused with the
+  the projectile's own drag coefficient, taken from the `Projectile` as
+  its trajectory takes it) and `apply_to` give tables for the spin
+  properties of a `Projectile`. Bodies outside the offered class are refused with the
   new `Error::Moore72GeometryWithheld`. It is a separately named
   empirical option that nothing uses by default, and a rough estimate for
   small arms: its documentation gives a comparison with measured
   coefficients of six bullets (rms 11 to 14 % below Mach 1.05; lift about
   19 % low and overturning moment about 23 % high from Mach 1.05 to
   1.16).
+- `Projectile::own_drag_coefficient`: the zero-yaw drag coefficient of
+  the projectile itself, C_D,ref(M) m/(C d²), the one the trajectory
+  already used for its stability factors.
 - JavaScript: `estimateMoore72`, `moore72CoefficientsAt`,
   `moore72CoefficientTable`, `MOORE72_MACH_RANGE` and
   `MOORE72_SAMPLE_MACH_SPAN`, with the error kind

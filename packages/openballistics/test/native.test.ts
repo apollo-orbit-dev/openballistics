@@ -639,14 +639,34 @@ const scenarios: Record<string, () => unknown> = {
       nosePointCount: 8,
       centerOfGravityCalibers: 2.9,
     };
+    const mooreSpin = {
+      mass: 0.0113,
+      diameter: d,
+      axialMomentOfInertia: 7.2e-8,
+      transverseMomentOfInertia: 7.4e-7,
+      twist: { length: 0.3048, direction: "right" },
+    } as const;
     return {
       ogival: estimateMoore72(ogival),
       tabulated: estimateMoore72(tabulated),
       at: moore72CoefficientsAt(ogival, 0.83),
       overturningMomentTable: moore72CoefficientTable(ogival, "overturningMoment").points,
       liftForceTable: moore72CoefficientTable(ogival, "liftForce", {
-        drag: { kind: "g7" },
+        projectile: { drag: { kind: "g7" }, ballisticCoefficient: { value: 150 }, spin: mooreSpin },
         interpolation: "linear",
+      }).points,
+      liftForceTableBandedG1: moore72CoefficientTable(ogival, "liftForce", {
+        projectile: {
+          drag: { kind: "g1" },
+          ballisticCoefficient: {
+            bands: [
+              [0, 300],
+              [300, 320],
+            ],
+          },
+          spin: mooreSpin,
+        },
+        speedOfSound: 340,
       }).points,
       // The package's own copies of the library's constants.
       machRange: MOORE72_MACH_RANGE,

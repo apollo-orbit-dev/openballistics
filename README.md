@@ -611,11 +611,27 @@ pitching rate.
 The two conversions from the report's output are exact. The overturning
 moment about the centre of gravity is the moment about the nose plus the
 normal force times the distance of the centre of gravity from the nose.
-The lift force slope at zero yaw is C_Lα = C_Nα − C_D0, with C_D0 from
-**your own drag model**, which `lift_force_table` takes as an argument and
-which must cover Mach 0 to 1.18. The drag coefficient is 10 to 30 % of the
-normal-force slope, so a lift table depends on the drag model to that
-extent.
+The lift force slope at zero yaw is C_Lα = C_Nα − C_D0, where C_D0 is
+**the projectile's own zero-yaw drag coefficient**. A drag model alone
+does not give it: a standard drag function such as G7 is the drag of its
+reference projectile, and the projectile's own coefficient is that times
+its form factor. `lift_force_table` therefore takes the `Projectile` the
+trajectory is computed with and uses `Projectile::own_drag_coefficient`,
+C_D,ref(M) m/(C d²) with the ballistic coefficient C and the mass and
+diameter of the spin properties: the same drag the trajectory applies, so
+the lift table agrees with it by construction. With a velocity-banded
+ballistic coefficient the drag at a Mach number depends on the speed of
+sound, which the call then requires, and the table is exact for that
+speed of sound only. The drag coefficient is 10 to 30 % of the
+normal-force slope, so a lift table depends on the drag description to
+that extent and belongs to the projectile it was made with.
+
+The lift table covers the part of Mach 0 to 1.18 that the drag model
+covers: it starts at the drag model's lowest Mach number when that is
+above 0 (the G1 function starts near Mach 0.03), and the table's
+`mach_range` says so. Nothing is extrapolated, and nothing is lost: a
+trajectory fails with an out-of-range error where its Mach number leaves
+the drag model's range in any case.
 
 Two deliberate departures from the printed listing, both documented with
 their size in the module:
@@ -623,21 +639,33 @@ their size in the module:
 - One table entry is printed without its decimal point (`115`, between 0
   and 0.16). The library uses 0.115, which fits the neighbouring entries
   and the report's figure. The report's own sample output is reproduced
-  only if the program ran with that entry acting as about zero, so for an
-  afterbody shorter than 1.5 calibres the library differs from the program
-  as it ran: by at most 0.0005 in the normal-force slope for the report's
-  sample body, and by up to 0.115 (about 7 %) at Mach 0.8 for an afterbody
-  of half a calibre or less.
+  only if the program ran with that entry acting as about zero (the seven
+  printed values that depend on it are all matched only for a value
+  between −0.002 and +0.006). So for an afterbody shorter than 1.5
+  calibres, between Mach 0.6 and 1.18, the library differs from the
+  program as it ran. In the normal-force slope the difference is at most
+  0.005 for an afterbody of 1 to 1.5 calibres (0.0010 for the report's
+  sample body, at Mach 0.8). Below 1 calibre it grows quickly: 0.054 at
+  0.75 calibre, 0.115 at 0.5 calibre and at most 0.133 at 0.34 calibre,
+  all at Mach 0.8. At 0.5 calibre that is 5 % of a normal-force slope of
+  2.3, about 8 % for typical bodies, and far more for a body whose
+  normal-force slope is small. The program as it ran did not simply omit
+  the term there: with the entry at zero its afterbody term at Mach 0.8
+  is negative for an afterbody shorter than 0.5 calibre (−0.055 at 0.25
+  calibre).
 - The nose volume and the slope at the end of the nose are exact, instead
   of coming from the program's grid of body points, so the result has no
   mesh parameter. For the report's sample body the pitching moment slope
   differs by 0.0001 to 0.0011.
 
-A rule of the method to know: it takes one degree off the boattail angle
-and limits the result to five degrees. A boattail steeper than about six
-degrees, which is every usual small-arms boattail, is computed as one of
-five whatever its angle, and the estimate carries a
-`BoattailAngleLimited` warning.
+A rule of the method to know: the program's listing takes one degree off
+the boattail angle and limits the result to five degrees. A boattail
+steeper than about six degrees, which is every usual small-arms boattail,
+is computed as one of five whatever its angle, and the estimate carries a
+`BoattailAngleLimited` warning. (The report's text, p. 25, explains the
+rule by the boundary layer on the boattail and names slightly different
+figures: six degrees before separation and a quarter to half a degree
+for the displacement thickness.)
 
 Accuracy. The report gives no error statistics for this routine. In words
 it claims force coefficients to about ninety percent or better for most
@@ -645,7 +673,8 @@ configurations (pp. 23 and 26) and calls the agreement for its 5 inch
 shells fair (p. 24); those are statements about artillery shells. Compared
 for this library with the spark-range measurements of six small-arms
 bullets in `openballistics-data` (three 7.62 mm, three caliber .50), with
-bodies taken from the reports' sketches, the estimate relative to the
+bodies taken from the reports' sketches and the lift formed with the drag
+coefficient measured on the same rounds, the estimate relative to the
 measurement is:
 
 | Coefficient | Mach | Points | Mean | Rms | Range |
@@ -654,6 +683,14 @@ measurement is:
 | Lift force slope | 1.05 to 1.16 | 7 | −19 % | 21 % | −36 % to −7 % |
 | Overturning moment slope | 0.55 to 1.05 | 16 | +6 % | 11 % | −7 % to +27 % |
 | Overturning moment slope | 1.05 to 1.16 | 7 | +23 % | 24 % | +13 % to +36 % |
+
+The drag in the lift rows is each round's drag at its own yaw, because
+those reports give the yaw drag as plotted curves only and the rounds
+cannot be reduced to zero yaw with printed numbers; with the lowest drag
+among the rounds of each point instead, the rms below Mach 1.05 is 13.9 %
+instead of 14.4 %. The other projectiles of `openballistics-data` are
+outside the class the estimator is offered for, or have no measurement to
+compare.
 
 So for small arms this is a **rough estimate**: within about 10 to 15 %
 below Mach 1.05, and biased above it, where the overturning moment is too
@@ -666,9 +703,13 @@ coefficients exist, use them.**
 
 ```rust
 use openballistics::drag::{G7Drag, Interpolation};
-use openballistics::estimation::moore72::{Moore72Geometry, estimate_coefficients};
+use openballistics::estimation::moore72::{
+    Moore72Coefficient, Moore72Geometry, estimate_coefficients,
+};
 use openballistics::estimation::{Curvature, Profile};
-use openballistics::units::Length;
+use openballistics::stability::{SpinProperties, Twist};
+use openballistics::trajectory::{BallisticCoefficient, Projectile};
+use openballistics::units::{ArealDensity, Length, Mass, MomentOfInertia};
 
 fn main() -> Result<(), openballistics::Error> {
     // A secant-ogive nose from a meplat, a cylinder and a boattail.
@@ -681,22 +722,50 @@ fn main() -> Result<(), openballistics::Error> {
     // Centre of gravity 2.39 calibres aft of the meplat.
     let geometry = Moore72Geometry::from_profile(&profile, 2.39 * d)?;
     let estimate = estimate_coefficients(&geometry);
-    let overturning_moment = estimate.overturning_moment_table(Interpolation::Linear)?;
-    // The lift needs the drag model of the trajectory.
-    let lift_force = estimate.lift_force_table(&G7Drag::new(), Interpolation::Linear)?;
-    println!("{} {}", overturning_moment.coefficient(0.9)?, lift_force.coefficient(0.9)?);
+
+    // The projectile as its trajectory is computed (illustrative values):
+    // the lift force needs its drag, which is G7 times its form factor.
+    let spin = SpinProperties::new(
+        Mass::from_grams(11.3),
+        d,
+        MomentOfInertia::from_kilogram_square_meters(7.2e-8),
+        MomentOfInertia::from_kilogram_square_meters(7.4e-7),
+        Twist::right_hand(Length::from_inches(12.0))?,
+    )?;
+    let projectile = Projectile::new(
+        G7Drag::new(),
+        BallisticCoefficient::new(ArealDensity::from_pounds_per_square_inch(0.22))?,
+    )
+    .with_spin(spin);
+    let projectile = estimate.apply_to(
+        projectile,
+        &[Moore72Coefficient::OverturningMoment, Moore72Coefficient::LiftForce],
+        None,
+        Interpolation::Linear,
+    )?;
+    if let Some(spin) = projectile.spin() {
+        if let (Some(moment), Some(lift)) = (spin.overturning_moment(), spin.lift_force()) {
+            println!("{} {}", moment.coefficient(0.9)?, lift.coefficient(0.9)?);
+        }
+    }
     Ok(())
 }
 ```
 
-The tables cover Mach 0 to 1.18 and are never extrapolated: a trajectory
-that needs them above Mach 1.18 fails with an out-of-range error unless
-you join them with tables from another source there. Between the Mach
-numbers of the estimate (`moore72::MACH_NUMBERS`, every 0.0025 and closer
-near Mach 1) a table gives this library's interpolation, within 0.001 of
-the method itself; `coefficients_at` evaluates the method at any Mach
-number. `Moore72Estimate::apply_to` puts the tables into a
-`SpinProperties`, only the ones you name. With the SPIN-73 estimates this
+The tables are never extrapolated: a trajectory that needs them above
+Mach 1.18 fails with an out-of-range error unless you join them with
+tables from another source there. Between the Mach numbers of the estimate
+(`moore72::MACH_NUMBERS`: 1162 of them, every 0.00125, closer near Mach 1
+and on both sides of each Mach number where the method changes slope) a
+table gives this library's interpolation. Measured over 52 128 bodies of
+the offered class with both interpolation rules, it stays within 0.00003
+of the method in the normal-force slope and within 0.0003 in the
+overturning moment slope; the latter grows with the distance from the
+centre of gravity to the far end of the body and was largest for a body
+of 15 calibres with its centre of gravity at the nose. `coefficients_at`
+evaluates the method at any Mach number. `Moore72Estimate::apply_to` puts
+the tables into the spin properties of a `Projectile`, only the ones you
+name. With the SPIN-73 estimates this
 covers the tables of the modified point-mass model for a flight that stays
 below Mach 1.18; the `moore72_coefficients` example shows the combination
 and lists what is still lacking.
@@ -705,7 +774,9 @@ In JavaScript, `estimateMoore72(geometry)` returns the estimate as a plain
 object, `moore72CoefficientsAt(geometry, mach)` evaluates one Mach number,
 and `moore72CoefficientTable(geometry, coefficient, options)` returns the
 `"overturningMoment"` or `"liftForce"` table for a shot's `spin`
-(`options.drag` is required for the lift). The geometry is an object with a
+(`options.projectile`, the projectile with its drag model, ballistic
+coefficient and spin properties, is required for the lift, and
+`options.speedOfSound` with velocity bands). The geometry is an object with a
 `kind` of `"profile"`, `"geometry"`, `"points"` or `"dimensions"`. A body
 outside the offered class throws a `NotAvailableError` of kind
 `Moore72GeometryWithheld`. All are experimental, and everything above
@@ -730,7 +801,19 @@ const geometry = {
 } as const;
 console.log(estimateMoore72(geometry).warnings);
 const overturningMoment = moore72CoefficientTable(geometry, "overturningMoment");
-const liftForce = moore72CoefficientTable(geometry, "liftForce", { drag: { kind: "g7" } });
+// Illustrative values. The lift needs the projectile's own drag.
+const projectile = {
+  drag: { kind: "g7" },
+  ballisticCoefficient: { value: 154.7 },
+  spin: {
+    mass: 0.0113,
+    diameter: d,
+    axialMomentOfInertia: 7.2e-8,
+    transverseMomentOfInertia: 7.4e-7,
+    twist: { length: 0.3048, direction: "right" },
+  },
+} as const;
+const liftForce = moore72CoefficientTable(geometry, "liftForce", { projectile });
 ```
 
 ### Reference projectile data
@@ -1387,7 +1470,7 @@ serve `examples/typescript` and open `browser.html` to run it in a browser.
   and from Mach 1.05 to 1.16 the lift was about 19 % low and the
   overturning moment about 23 % high on average. A boattail steeper than
   about six degrees is computed as one of five degrees. The lift table
-  depends on the drag model you supply. They do not make a supersonic
+  depends on the drag description of the projectile it is made with. They do not make a supersonic
   spin-dependent trajectory possible from geometry alone.
 - The SPIN-73 estimates (`estimation::spin73`) are an empirical fit of
   1973 to firing-range data, with the probable errors its report states
