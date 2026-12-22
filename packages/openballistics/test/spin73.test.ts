@@ -190,6 +190,28 @@ describe("SPIN-73 estimate", () => {
     ).toBe("InvalidParameter");
   });
 
+  it("checks a stated meplat and band against the report's limits", () => {
+    // Report, Figure 1 (p. 27): meplat up to 0.35, band 1 to 1.06
+    // calibres; p. 19: comparison cases to 0.26 and 1.05.
+    expect(estimateSpin73({ ...TABLE_5, meplatDiameter: 0.26, bandDiameter: 1.05 }).warnings).toEqual([]);
+    expect(estimateSpin73({ ...TABLE_5, meplatDiameter: 0.35, bandDiameter: 1.06 }).warnings).toEqual([
+      "meplatOutsideComparisons",
+      "bandOutsideComparisons",
+    ]);
+    for (const bad of [
+      { ...TABLE_5, meplatDiameter: 0.36 },
+      { ...TABLE_5, meplatDiameter: -0.01 },
+      { ...TABLE_5, bandDiameter: 1.07 },
+      { ...TABLE_5, bandDiameter: 0.99 },
+    ]) {
+      expect((thrown(() => estimateSpin73(bad)) as InvalidInputError).kind).toBe("InvalidParameter");
+    }
+    // They change no coefficient.
+    expect(estimateSpin73({ ...TABLE_5, meplatDiameter: 0.3, bandDiameter: 1.06 }).nodes).toEqual(
+      estimateSpin73(TABLE_5).nodes,
+    );
+  });
+
   it("carries the report's probable errors (Table 1, p. 28)", () => {
     expect(SPIN73_PITCH_DAMPING_PROBABLE_ERRORS.map((e) => [e.mach, e.probableError, e.dataPoints])).toEqual([
       [0.8, 3.0, 78],

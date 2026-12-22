@@ -14,6 +14,10 @@
 //! that does not involve the estimated coefficients (the centre of gravity,
 //! from CMA = CNA x (CG - CPN) between three printed columns).
 //!
+//! No boattailed case is in this class: Table 5 has a square base, and of
+//! Tables 8 and 12 only the CLP column, which depends on the total length
+//! alone, is listed here.
+//!
 //! Each entry is (node, printed value): node 1 to 17 is the row of the
 //! printout, in the order of the report's 17 Mach numbers. Only cells that
 //! are clearly legible are listed, so some rows are absent. The values are
@@ -99,23 +103,6 @@ pub const TABLE_5_CYPA: [(usize, f64); 17] = [
     (17, -1.440),
 ];
 
-/// Table 8 (printed p. 47; the same sheet is also reproduced as Table 7,
-/// printed p. 44), column CYPA (Magnus force coefficient).
-pub const TABLE_8_CYPA: [(usize, f64); 12] = [
-    (1, -0.802),
-    (2, -0.802),
-    (3, -0.802),
-    (9, -0.802),
-    (10, -0.802),
-    (11, -0.802),
-    (12, -0.802),
-    (13, -0.802),
-    (14, -0.802),
-    (15, -0.802),
-    (16, -0.802),
-    (17, -0.802),
-];
-
 /// Table 5 (printed p. 38), column CMQ (damping moment coefficient).
 pub const TABLE_5_CMQ: [(usize, f64); 17] = [
     (1, -71.175),
@@ -136,7 +123,3 @@ pub const TABLE_5_CMQ: [(usize, f64); 17] = [
     (16, -126.066),
     (17, -117.066),
 ];
-
-/// Table 8 (printed p. 47; the same sheet is also reproduced as Table 7,
-/// printed p. 44), column CMQ (damping moment coefficient).
-pub const TABLE_8_CMQ: [(usize, f64); 4] = [(1, -7.495), (2, -7.495), (3, -7.495), (5, -12.134)];

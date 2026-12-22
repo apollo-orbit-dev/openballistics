@@ -466,14 +466,26 @@ export const SPIN73_MAGNUS_MOMENT_PROBABLE_ERRORS: readonly Spin73ProbableError[
  *   values in `nodes` are per pd/V and qd/V, half the report's
  *   (`reportRows` has the report's own numbers). For the Magnus moment and
  *   the pitch damping the factor and sign are reproduced by a check
- *   against stability results printed in the report. For the spin damping
+ *   against stability results printed in the report (its Table 14). That
+ *   check is conditional: the inputs of that table include five with
+ *   digits that are doubtful in the available copy (total, nose and
+ *   boattail lengths, diameter, axial inertia), and the air density,
+ *   which the table echoes rounded to five decimals; the check holds for
+ *   densities inside the rounding of that echo, not at the echoed value
+ *   itself. For the spin damping
  *   the factor rests on the report's printed definition. For the Magnus
  *   force the factor rests on the printed definition and the sign is
  *   inferred, since the report states no sign convention.
- * - The Magnus moment is the small-yaw value. In the report's own sample
- *   outputs the value at 5° yaw can have the opposite sign. It has been
- *   checked against the report's sample cases only conditionally on input
- *   digits that are doubtful in the available copy of the report.
+ * - The Magnus moment is the small-yaw value: the report labels it the
+ *   "zero yaw" coefficient, and the centre of pressure it is formed from
+ *   the one "at 1° yaw or less". In the report's own sample outputs the
+ *   value at 5° yaw can have the opposite sign.
+ * - Checked against the report's sample cases with clearly legible inputs:
+ *   the spin damping, and the Magnus force and pitch damping of a
+ *   square-based body. Checked only conditionally on input digits that
+ *   are doubtful in the available copy of the report: the Magnus moment
+ *   and its centre of pressure, and the boattail terms of the Magnus
+ *   force and of the pitch damping.
  *
  * Results are approximate simulations; verify them independently before
  * any real-world use.
@@ -483,7 +495,8 @@ export const SPIN73_MAGNUS_MOMENT_PROBABLE_ERRORS: readonly Spin73ProbableError[
  *   normalisation, warnings, and where each coefficient is provided.
  * @throws {@link InvalidInputError} for a geometry outside the method's
  *   dimension limits (total length 2.5 to 10, nose 1.2 to 5.5, boattail 0
- *   to 2 calibres) or otherwise invalid.
+ *   to 2 calibres; if given, meplat up to 0.35 and band 1 to 1.06
+ *   calibres) or otherwise invalid.
  */
 export function estimateSpin73(geometry: Spin73Geometry): Spin73Estimate {
   return call(() => wasm.estimateSpin73(geometry));
@@ -498,10 +511,13 @@ export function estimateSpin73(geometry: Spin73Geometry): Spin73Estimate {
  * The table holds exactly the estimated values. **What it gives between
  * the 17 Mach numbers is this library's interpolation, not part of
  * SPIN-73**; the grid is coarse above Mach 2. It covers Mach 0.01 to 5, or
- * the grid's Mach numbers inside `machRange`, and is never extrapolated.
- * A table never spans a Mach number where the coefficient is not provided:
- * for the pitch damping of a boattailed body use `machRange` with one of
- * the intervals of `availableMachRanges` (`[0.01, 1.05]` or `[3, 5]`).
+ * the grid's Mach numbers inside `machRange`, and is never extrapolated:
+ * using it below its first or above its last Mach number is an
+ * {@link OutOfRangeError}. A table never spans a Mach number where the
+ * coefficient is not provided: for the pitch damping of a boattailed body
+ * use `machRange` with one of the intervals of `availableMachRanges`
+ * (`[0.01, 1.05]` or `[3, 5]`); neither table answers between Mach 1.05
+ * and 3.
  *
  * @param geometry - The projectile geometry.
  * @param coefficient - The coefficient to tabulate.

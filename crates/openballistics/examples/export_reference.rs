@@ -28,7 +28,8 @@ use openballistics::drag::{
 };
 use openballistics::effects::{EarthRotation, MuzzleConditions, aerodynamic_jump};
 use openballistics::estimation::spin73::{
-    Spin73Coefficient, Spin73Estimate, Spin73Geometry, Spin73Warning, estimate_coefficients,
+    MACH_NUMBERS, MAGNUS_MOMENT_PROBABLE_ERRORS, PITCH_DAMPING_PROBABLE_ERRORS, Spin73Coefficient,
+    Spin73Estimate, Spin73Geometry, Spin73ProbableError, Spin73Warning, estimate_coefficients,
 };
 use openballistics::estimation::{
     Body, BoundaryLayer, Curvature, DragEstimate, DragEstimateWarning, MassProperties, Profile,
@@ -751,12 +752,23 @@ fn main() -> Result<(), Error> {
     let boattailed = estimate_coefficients(
         &Spin73Geometry::new(Length::from_meters(0.00782), 4.7, 2.3, 2.98)?.with_boattail(0.5)?,
     );
-    let long = estimate_coefficients(&Spin73Geometry::new(
-        Length::from_meters(0.105),
-        9.0,
-        2.0,
-        5.05,
-    )?);
+    let long = estimate_coefficients(
+        &Spin73Geometry::new(Length::from_meters(0.105), 9.0, 2.0, 5.05)?
+            .with_meplat_diameter(0.3)?
+            .with_band_diameter(1.06)?,
+    );
+    let probable_errors = |errors: &[Spin73ProbableError]| {
+        errors
+            .iter()
+            .map(|e| {
+                json!({
+                    "mach": e.mach,
+                    "probableError": e.probable_error,
+                    "dataPoints": e.data_points,
+                })
+            })
+            .collect::<Vec<_>>()
+    };
     let points = |table: CoefficientTable| {
         table
             .points()
@@ -774,6 +786,9 @@ fn main() -> Result<(), Error> {
                 Spin73Coefficient::PitchDamping, 3.0, 5.0, Interpolation::Linear)?),
             "longSpinDampingTable": points(long.coefficient_table(
                 Spin73Coefficient::SpinDamping, Interpolation::Linear)?),
+            "machNumbers": MACH_NUMBERS,
+            "pitchDampingProbableErrors": probable_errors(&PITCH_DAMPING_PROBABLE_ERRORS),
+            "magnusMomentProbableErrors": probable_errors(&MAGNUS_MOMENT_PROBABLE_ERRORS),
         }),
     );
 
@@ -1304,6 +1319,8 @@ fn spin73_json(estimate: &Spin73Estimate) -> Value {
             Spin73Warning::LengthOutsideComparisons => "lengthOutsideComparisons",
             Spin73Warning::NoseOutsideComparisons => "noseOutsideComparisons",
             Spin73Warning::BoattailOutsideComparisons => "boattailOutsideComparisons",
+            Spin73Warning::MeplatOutsideComparisons => "meplatOutsideComparisons",
+            Spin73Warning::BandOutsideComparisons => "bandOutsideComparisons",
             _ => "other",
         }).collect::<Vec<_>>(),
         "withinComparisonRanges": estimate.within_comparison_ranges(),

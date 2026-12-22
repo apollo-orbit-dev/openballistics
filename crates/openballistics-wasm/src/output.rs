@@ -566,7 +566,8 @@ pub struct Spin73EstimateOutput {
     /// The same in the report's normalisation.
     pub report_rows: Vec<Spin73ReportRowOutput>,
     /// Warnings: `caliberOutsideComparisons`, `lengthOutsideComparisons`,
-    /// `noseOutsideComparisons`, `boattailOutsideComparisons`, or `other`
+    /// `noseOutsideComparisons`, `boattailOutsideComparisons`,
+    /// `meplatOutsideComparisons`, `bandOutsideComparisons`, or `other`
     /// for a kind added to the core after this binding.
     pub warnings: Vec<&'static str>,
     /// Whether there is no warning.
@@ -592,6 +593,8 @@ impl From<&Spin73Estimate> for Spin73EstimateOutput {
                     Spin73Warning::LengthOutsideComparisons => "lengthOutsideComparisons",
                     Spin73Warning::NoseOutsideComparisons => "noseOutsideComparisons",
                     Spin73Warning::BoattailOutsideComparisons => "boattailOutsideComparisons",
+                    Spin73Warning::MeplatOutsideComparisons => "meplatOutsideComparisons",
+                    Spin73Warning::BandOutsideComparisons => "bandOutsideComparisons",
                     _ => "other",
                 })
                 .collect(),

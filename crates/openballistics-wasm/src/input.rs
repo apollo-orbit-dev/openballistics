@@ -1572,6 +1572,12 @@ pub struct Spin73GeometryInput {
     pub boattail_length: Option<f64>,
     /// Centre of gravity, calibres aft of the nose tip.
     pub center_of_gravity: f64,
+    /// Meplat diameter, calibres; absent if not stated.
+    #[serde(default)]
+    pub meplat_diameter: Option<f64>,
+    /// Rotating band diameter, calibres; absent if not stated.
+    #[serde(default)]
+    pub band_diameter: Option<f64>,
 }
 
 impl Spin73GeometryInput {
@@ -1587,10 +1593,17 @@ impl Spin73GeometryInput {
             self.nose_length,
             self.center_of_gravity,
         )?;
-        Ok(match self.boattail_length {
+        let mut geometry = match self.boattail_length {
             Some(length) => geometry.with_boattail(length)?,
             None => geometry,
-        })
+        };
+        if let Some(diameter) = self.meplat_diameter {
+            geometry = geometry.with_meplat_diameter(diameter)?;
+        }
+        if let Some(diameter) = self.band_diameter {
+            geometry = geometry.with_band_diameter(diameter)?;
+        }
+        Ok(geometry)
     }
 }
 

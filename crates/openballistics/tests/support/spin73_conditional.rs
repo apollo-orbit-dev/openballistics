@@ -6,8 +6,9 @@
 
 //! Cells of the sample outputs printed in R. H. Whyte, *SPIN-73, An Updated
 //! Version of the SPINNER Computer Program*, Picatinny Arsenal Technical
-//! Report 4588, November 1973, Tables 4, 9, 10 and 14, used as expected
-//! values.
+//! Report 4588, November 1973, Tables 4, 8, 9, 10 and 14, used as expected
+//! values, and the cells of one deciding column (Table 8, CMQ), which are
+//! not expected values.
 //!
 //! Class CONDITIONAL: at least one input that the column depends on has a
 //! digit that is doubtful in the input echo of the printout in the
@@ -115,6 +116,23 @@ pub const TABLE_4_CYPA: [(usize, f64); 9] = [
     (14, -1.120),
     (16, -1.120),
     (17, -1.120),
+];
+
+/// Table 8 (printed p. 47; the same sheet is also reproduced as Table 7,
+/// printed p. 44), column CYPA (Magnus force coefficient).
+pub const TABLE_8_CYPA: [(usize, f64); 12] = [
+    (1, -0.802),
+    (2, -0.802),
+    (3, -0.802),
+    (9, -0.802),
+    (10, -0.802),
+    (11, -0.802),
+    (12, -0.802),
+    (13, -0.802),
+    (14, -0.802),
+    (15, -0.802),
+    (16, -0.802),
+    (17, -0.802),
 ];
 
 /// Table 9 (printed p. 50), column CYPA (Magnus force coefficient).
@@ -309,3 +327,10 @@ pub const TABLE_14_L2: [(usize, f64); 6] = [
     (16, -0.000383),
     (17, -0.000375),
 ];
+
+/// Table 8 (printed p. 47; the same sheet is also reproduced as Table 7,
+/// printed p. 44), column CMQ (damping moment coefficient). This is the
+/// deciding column for the boattail length of Table 8: it is used to show
+/// that the length is decided, never as an expected value of the pitch
+/// damping.
+pub const TABLE_8_CMQ: [(usize, f64); 4] = [(1, -7.495), (2, -7.495), (3, -7.495), (5, -12.134)];

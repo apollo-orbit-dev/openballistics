@@ -23,8 +23,12 @@
 //!
 //! The port follows the listing statement by statement (statements 120,
 //! 137 to 146, 214 to 223 and 232 to 239), with the listing's constants
-//! and order of operations, evaluated in `f64`. The floating-point error
-//! is of order 1e-15, far below the three decimals the report prints.
+//! and order of operations, evaluated in `f64`. Each value is a short
+//! sum of products, so its rounding error is of the order of 1e-15
+//! relative to the largest term of the sum; where the terms cancel (a
+//! pitch damping or Magnus moment near zero) the error relative to the
+//! result is larger by the ratio of the two, and the absolute error stays
+//! far below the three decimals the report prints.
 //!
 //! # What it gives
 //!
@@ -81,9 +85,12 @@
 //! | Pitch damping | same check as the Magnus moment | same check; negative (it damps) |
 //! | Magnus force | the report's printed definition (p. 7); not reproduced by a check | **inferred**, see below |
 //!
-//! The check of the Magnus moment and pitch damping uses inputs of that
-//! table of which two (diameter and axial inertia) have digits that are
-//! doubtful in the available copy.
+//! That check is conditional. The inputs of that table that it uses
+//! include five with digits that are doubtful in the available copy (the
+//! total, nose and boattail lengths, the diameter and the axial inertia),
+//! and the air density, which the table echoes rounded to five decimals;
+//! the check holds for densities inside the rounding of that echo, not at
+//! the echoed value itself.
 //!
 //! The **sign of the Magnus force is inferred**: the listing forms the
 //! Magnus moment as (centre of gravity − Magnus centre of pressure) ×
@@ -103,20 +110,20 @@
 //!
 //! # The Magnus moment is a small-yaw value
 //!
-//! The report labels this Magnus moment and its centre of pressure as the
-//! values "at 1 degree yaw or less", and its program uses the moment as
-//! the zero-yaw value; here it goes to the zero-yaw Magnus moment table of
-//! [`SpinProperties`]. Two limits:
+//! The report labels this Magnus moment the "zero yaw" coefficient, and
+//! the centre of pressure from which the listing forms it the centre of
+//! pressure of the Magnus force "at 1° yaw or less" (Appendix B, printed
+//! p. 77). Its program uses the moment as the zero-yaw value; here it goes
+//! to the zero-yaw Magnus moment table of [`SpinProperties`]. Two limits:
 //!
 //! - If the constants describe a yaw of 1° rather than 0°, the program's
 //!   own yaw polynomial puts the difference at up to about 0.05 in the
 //!   report's normalisation (0.03 in this library's) for the report's
-//!   sample cases, a quarter to a third of its stated probable error.
+//!   sample cases: roughly a quarter to a half of the probable errors the
+//!   report states for this coefficient (0.18 down to 0.12).
 //! - It says nothing about larger yaw. In the report's own sample outputs
 //!   the Magnus moment at 5° yaw can have the opposite sign: for its
-//!   Table 2 at Mach 0.01 it prints −.479 at small yaw and +.193 at 5°.
-//!   Real Magnus moments of small-arms bullets are strongly nonlinear in
-//!   yaw at small angles.
+//!   Table 2 at Mach 0.01 it prints −.479 at zero yaw and +.193 at 5°.
 //!
 //! # Mach numbers
 //!
@@ -127,18 +134,26 @@
 //! **what they return between the 17 Mach numbers is this library's
 //! interpolation, not part of SPIN-73**. The spacing is coarse above
 //! Mach 2 (2.0, 2.5, 3.0, 4.0, 5.0). A table never spans a Mach number
-//! where the coefficient is not provided, and nothing is extrapolated
-//! below Mach 0.01 or above Mach 5.
+//! where the coefficient is not provided: asking for one is
+//! [`Error::Spin73CoefficientWithheld`], and
+//! [`Spin73Estimate::coefficient_table_between`] builds a separate table
+//! on each side (for the pitch damping of a boattailed body, Mach 0.01 to
+//! 1.05 and Mach 3 to 5). Nothing is extrapolated: evaluating a table
+//! below its first or above its last Mach number (below Mach 0.01 or
+//! above Mach 5 for a full table, and anywhere between 1.05 and 3 for
+//! those two) is [`Error::MachOutOfRange`].
 //!
 //! # Accuracy stated by the report
 //!
 //! The report's Table 1 (p. 28) gives the probable error of the fit for
 //! the damping moment and the Magnus moment at some Mach numbers
 //! ([`PITCH_DAMPING_PROBABLE_ERRORS`], [`MAGNUS_MOMENT_PROBABLE_ERRORS`]):
-//! 3.0 for `CMQ` (against values of about −15 to −20 for a 5.5-calibre
-//! boattailed shell) and 0.12 to 0.18 for `CNPA` (against values of about −0.1 to
-//! +0.8), in the report's normalisation. That is as large as typical
-//! values of the Magnus moment. The table gives nothing for the spin
+//! 3.0 for `CMQ` and 0.12 to 0.18 for `CNPA`, in the report's
+//! normalisation. For scale, in the same normalisation: on the clearly
+//! legible cells of the report's sample output for a 175 mm shell
+//! (Table 14, printed p. 65) `CMQ` runs from −12.101 to −20.259 and
+//! `CNPA` from −.339 to +.763. The probable error of the Magnus moment is
+//! thus as large as typical values of the coefficient. The table gives nothing for the spin
 //! damping or the Magnus force, and nothing above Mach 2.5 for any of
 //! these coefficients.
 //!
@@ -159,12 +174,17 @@
 //!
 //! The estimates reproduce the sample outputs printed in the report to
 //! their three printed decimals, on every clearly legible cell tested.
-//! For the spin damping, the Magnus force and the pitch damping this
-//! includes sample cases whose inputs are clearly legible in the available
-//! copy. **The Magnus moment and its centre of pressure have been checked
-//! against the report's sample cases only conditionally on input digits
-//! that are doubtful in the available copy**: no sample case has clearly
-//! legible echoes of all the inputs they need.
+//! For the spin damping, and for the Magnus force and the pitch damping
+//! of a square-based body, this includes sample cases whose inputs are
+//! clearly legible in the available copy. Everything else has been checked
+//! only conditionally on input digits that are doubtful in the available
+//! copy, each decided by another printed column of the same sample case:
+//!
+//! - **the Magnus moment and its centre of pressure**: no sample case has
+//!   clearly legible echoes of all the inputs they need;
+//! - **the boattail terms of the Magnus force and of the pitch damping**:
+//!   no boattailed sample case has clearly legible echoes of both its
+//!   total length and its boattail length.
 //!
 //! Most constants are read from the listing. Some are read with a doubt
 //! that the report's sample outputs resolve, and five are fixed by the
@@ -419,6 +439,8 @@ const MAX_TOTAL_LENGTH: f64 = 10.0;
 const MIN_NOSE_LENGTH: f64 = 1.2;
 const MAX_NOSE_LENGTH: f64 = 5.5;
 const MAX_BOATTAIL_LENGTH: f64 = 2.0;
+const MAX_MEPLAT_DIAMETER: f64 = 0.35;
+const MAX_BAND_DIAMETER: f64 = 1.06;
 
 // Spans of the report's comparison cases: diameters from the titles of
 // its Tables 2 to 15 (20 mm to 175 mm), proportions from its p. 19.
@@ -427,6 +449,8 @@ const MAX_COMPARISON_DIAMETER_M: f64 = 0.175;
 const MIN_COMPARISON_TOTAL_LENGTH: f64 = 3.8;
 const MIN_COMPARISON_NOSE_LENGTH: f64 = 1.6;
 const MAX_COMPARISON_BOATTAIL_LENGTH: f64 = 1.0;
+const MAX_COMPARISON_MEPLAT_DIAMETER: f64 = 0.26;
+const MAX_COMPARISON_BAND_DIAMETER: f64 = 1.05;
 
 const LONG_BODY_REASON: &str = "for a body longer than 6 calibres the report's correction of the Magnus centre of pressure could not be recovered in full from the available copy of the report";
 const BOATTAIL_REASON: &str = "the report's pitch damping constants for a boattailed body are not printed for these Mach numbers in the available copy of the report";
@@ -452,7 +476,10 @@ fn invalid(parameter: &'static str, value: f64, expected: &'static str) -> Error
 /// - centre of gravity: distance aft of the nose tip.
 ///
 /// The offered coefficients use nothing else: not the meplat or band
-/// diameter, the ogive radius, the mass or the inertias. The reference
+/// diameter, the ogive radius, the mass or the inertias. The meplat and
+/// band diameters can still be given ([`Self::with_meplat_diameter`],
+/// [`Self::with_band_diameter`]), so that the report's limits on them are
+/// checked; they do not change any coefficient. The reference
 /// diameter does not enter the coefficients either; it is kept to mark
 /// geometries outside the span of the report's comparison cases
 /// ([`Spin73Warning::CaliberOutsideComparisons`]).
@@ -483,6 +510,8 @@ pub struct Spin73Geometry {
     nose_length: f64,
     boattail_length: f64,
     center_of_gravity: f64,
+    meplat_diameter: Option<f64>,
+    band_diameter: Option<f64>,
 }
 
 impl Spin73Geometry {
@@ -497,6 +526,13 @@ impl Spin73Geometry {
     ///
     /// The limits on the lengths are the dimension limits of the report's
     /// Figure 1 (printed p. 27), taken as inclusive.
+    ///
+    /// That figure also limits the meplat diameter (at most 0.35 calibre)
+    /// and the rotating band diameter (at most 1.06 calibres). They cannot
+    /// be checked here, because this constructor does not take those
+    /// dimensions: a body built with it alone is accepted whatever its
+    /// meplat and band. Give them with [`Self::with_meplat_diameter`] and
+    /// [`Self::with_band_diameter`] to have them checked.
     ///
     /// # Errors
     ///
@@ -551,6 +587,8 @@ impl Spin73Geometry {
             nose_length,
             boattail_length: 0.0,
             center_of_gravity,
+            meplat_diameter: None,
+            band_diameter: None,
         })
     }
 
@@ -580,6 +618,56 @@ impl Spin73Geometry {
         Ok(self)
     }
 
+    /// States the meplat diameter, in calibres: 0 (a pointed nose) to
+    /// 0.35, the dimension limit of the report's Figure 1 (printed p. 27),
+    /// taken as inclusive.
+    ///
+    /// The meplat diameter does not enter any coefficient offered here. It
+    /// is checked against that limit, and a meplat wider than 0.26
+    /// calibre, the widest of the report's comparison cases (p. 19),
+    /// raises [`Spin73Warning::MeplatOutsideComparisons`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidParameter`] if the value is not finite or
+    /// is outside its range.
+    pub fn with_meplat_diameter(mut self, diameter: f64) -> Result<Self, Error> {
+        if !(diameter.is_finite() && (0.0..=MAX_MEPLAT_DIAMETER).contains(&diameter)) {
+            return Err(invalid(
+                "meplat diameter",
+                diameter,
+                "a meplat diameter from 0 to 0.35 calibre (the dimension limits of SPIN-73)",
+            ));
+        }
+        self.meplat_diameter = Some(diameter);
+        Ok(self)
+    }
+
+    /// States the rotating band diameter, in calibres: 1 (no band) to
+    /// 1.06, the dimension limits of the report's Figure 1 (printed
+    /// p. 27), taken as inclusive.
+    ///
+    /// The band diameter does not enter any coefficient offered here. It
+    /// is checked against those limits, and a band wider than 1.05
+    /// calibres, the widest of the report's comparison cases (p. 19),
+    /// raises [`Spin73Warning::BandOutsideComparisons`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidParameter`] if the value is not finite or
+    /// is outside its range.
+    pub fn with_band_diameter(mut self, diameter: f64) -> Result<Self, Error> {
+        if !(diameter.is_finite() && (1.0..=MAX_BAND_DIAMETER).contains(&diameter)) {
+            return Err(invalid(
+                "band diameter",
+                diameter,
+                "a rotating band diameter from 1 to 1.06 calibres (the dimension limits of SPIN-73)",
+            ));
+        }
+        self.band_diameter = Some(diameter);
+        Ok(self)
+    }
+
     /// The SPIN-73 geometry of a body described for the drag estimator,
     /// with the centre of gravity of its mass properties.
     ///
@@ -594,17 +682,23 @@ impl Spin73Geometry {
     /// to the other, and the only check possible is that the centre of
     /// gravity lies inside the body.
     ///
-    /// Ignored, because SPIN-73's offered coefficients do not use them:
-    /// the base diameter of a boattail, the meplat and band diameters, the
-    /// headshape and the boundary layer. A "boattail" with a base diameter
-    /// of exactly 1 calibre is a cylinder and gives a boattail length
-    /// of 0.
+    /// The meplat and band diameters of `geometry` are carried over and
+    /// checked against the report's limits (as
+    /// [`Self::with_meplat_diameter`] and [`Self::with_band_diameter`]);
+    /// they do not change any coefficient. Ignored, because SPIN-73 has no
+    /// input for them or its offered coefficients do not use them: the
+    /// base diameter of a boattail, the headshape and the boundary layer.
+    /// A "boattail" with a base diameter of exactly 1 calibre is a
+    /// cylinder and gives a boattail length of 0.
     ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidParameter`] for a flare (base diameter
     /// above 1 calibre), which SPIN-73 cannot describe, and for anything
-    /// [`Self::new`] and [`Self::with_boattail`] refuse.
+    /// [`Self::new`], [`Self::with_boattail`],
+    /// [`Self::with_meplat_diameter`] and [`Self::with_band_diameter`]
+    /// refuse (a meplat wider than 0.35 calibre, a band wider than 1.06
+    /// calibres).
     pub fn from_geometry(
         geometry: &ProjectileGeometry,
         mass_properties: &MassProperties,
@@ -631,7 +725,9 @@ impl Spin73Geometry {
             geometry.nose_length(),
             center_of_gravity,
         )?
-        .with_boattail(boattail_length)
+        .with_boattail(boattail_length)?
+        .with_meplat_diameter(geometry.meplat_diameter())?
+        .with_band_diameter(geometry.band_diameter())
     }
 
     /// The reference diameter.
@@ -664,6 +760,18 @@ impl Spin73Geometry {
         self.center_of_gravity
     }
 
+    /// The meplat diameter, calibres, if it was stated.
+    #[must_use]
+    pub fn meplat_diameter(&self) -> Option<f64> {
+        self.meplat_diameter
+    }
+
+    /// The rotating band diameter, calibres, if it was stated.
+    #[must_use]
+    pub fn band_diameter(&self) -> Option<f64> {
+        self.band_diameter
+    }
+
     /// Where the geometry lies outside the spans of the report's
     /// comparison cases.
     fn warnings(&self) -> Vec<Spin73Warning> {
@@ -681,6 +789,18 @@ impl Spin73Geometry {
         if self.boattail_length > MAX_COMPARISON_BOATTAIL_LENGTH {
             warnings.push(Spin73Warning::BoattailOutsideComparisons);
         }
+        if self
+            .meplat_diameter
+            .is_some_and(|d| d > MAX_COMPARISON_MEPLAT_DIAMETER)
+        {
+            warnings.push(Spin73Warning::MeplatOutsideComparisons);
+        }
+        if self
+            .band_diameter
+            .is_some_and(|d| d > MAX_COMPARISON_BAND_DIAMETER)
+        {
+            warnings.push(Spin73Warning::BandOutsideComparisons);
+        }
         warnings
     }
 }
@@ -694,19 +814,30 @@ struct Spin73GeometryData {
     nose_length: f64,
     boattail_length: f64,
     center_of_gravity: f64,
+    #[serde(default)]
+    meplat_diameter: Option<f64>,
+    #[serde(default)]
+    band_diameter: Option<f64>,
 }
 
 #[cfg(feature = "serde")]
 impl TryFrom<Spin73GeometryData> for Spin73Geometry {
     type Error = Error;
     fn try_from(data: Spin73GeometryData) -> Result<Self, Error> {
-        Self::new(
+        let mut geometry = Self::new(
             data.reference_diameter,
             data.total_length,
             data.nose_length,
             data.center_of_gravity,
         )?
-        .with_boattail(data.boattail_length)
+        .with_boattail(data.boattail_length)?;
+        if let Some(diameter) = data.meplat_diameter {
+            geometry = geometry.with_meplat_diameter(diameter)?;
+        }
+        if let Some(diameter) = data.band_diameter {
+            geometry = geometry.with_band_diameter(diameter)?;
+        }
+        Ok(geometry)
     }
 }
 
@@ -719,6 +850,8 @@ impl From<Spin73Geometry> for Spin73GeometryData {
             nose_length: g.nose_length,
             boattail_length: g.boattail_length,
             center_of_gravity: g.center_of_gravity,
+            meplat_diameter: g.meplat_diameter,
+            band_diameter: g.band_diameter,
         }
     }
 }
@@ -784,6 +917,11 @@ pub enum Spin73Warning {
     NoseOutsideComparisons,
     /// The boattail is longer than 1.0 calibre (report, p. 19).
     BoattailOutsideComparisons,
+    /// The stated meplat diameter is above 0.26 calibre (report, p. 19).
+    MeplatOutsideComparisons,
+    /// The stated rotating band diameter is above 1.05 calibres (report,
+    /// p. 19).
+    BandOutsideComparisons,
 }
 
 /// The SPIN-73 estimate at one Mach number, in this library's conventions
@@ -820,11 +958,14 @@ pub struct Spin73Node {
     /// reproduced by a separate check. The Magnus force affects the
     /// Bradley and Lieske–Reiter yaw of repose of the modified point-mass
     /// model and the force equation of the six-degree-of-freedom model.
-    /// The report gives no probable error for it.
+    /// The report gives no probable error for it. Its boattail term has
+    /// been checked against the report's sample cases only conditionally
+    /// on input digits that are doubtful in the available copy of the
+    /// report.
     pub magnus_force: f64,
     /// Centre of pressure of the Magnus force at small yaw, in calibres
-    /// aft of the nose tip (the report's `CPF`, statements 220–222; "at
-    /// 1 degree yaw or less").
+    /// aft of the nose tip (the report's `CPF`, statements 220–222,
+    /// labelled "at 1° yaw or less" in its Appendix B, printed p. 77).
     ///
     /// `None` for a body longer than 6 calibres. Checked against the
     /// report's sample cases only conditionally on input digits that are
@@ -834,9 +975,11 @@ pub struct Spin73Node {
     /// of gravity, **at small yaw**.
     ///
     /// Half the report's `CNPA` (statement 223): (centre of gravity −
-    /// Magnus centre of pressure) × Magnus force. The report's program
-    /// uses it as the zero-yaw value and labels it "1 degree or less"; it
-    /// is not valid at larger yaw, where the report's own sample outputs
+    /// Magnus centre of pressure) × Magnus force. The report labels it the
+    /// "zero yaw" Magnus moment coefficient and its program uses it as
+    /// such; the centre of pressure it is formed from is labelled "at 1°
+    /// yaw or less" (Appendix B, printed p. 77). It is not valid at larger
+    /// yaw, where the report's own sample outputs
     /// show that the Magnus moment can change sign (see the
     /// [module documentation](self)). The report's probable error for it
     /// ([`MAGNUS_MOMENT_PROBABLE_ERRORS`]) is as large as typical values.
@@ -853,7 +996,10 @@ pub struct Spin73Node {
     /// it is taken as the sum by its role in the report's stability
     /// formulas. Probable error: [`PITCH_DAMPING_PROBABLE_ERRORS`].
     ///
-    /// `None` for a boattailed body at Mach 1.1 to 2.5.
+    /// `None` for a boattailed body at Mach 1.1 to 2.5. For a boattailed
+    /// body at the other Mach numbers it has been checked against the
+    /// report's sample cases only conditionally on input digits that are
+    /// doubtful in the available copy of the report.
     pub pitch_damping: Option<f64>,
 }
 
@@ -1303,8 +1449,10 @@ impl Spin73Estimate {
 /// that is not provided is `None` in its [`Spin73Node`].
 ///
 /// Method: closed-form polynomials, evaluated exactly as the listing gives
-/// them. The floating-point error is of order 1e-15, negligible beside the
-/// probable errors the report states for its fit.
+/// them. The rounding error is of the order of 1e-15 relative to the
+/// largest term of each sum (larger relative to a result near zero, where
+/// terms cancel), negligible beside the probable errors the report states
+/// for its fit.
 ///
 /// **Experimental.**
 #[must_use]

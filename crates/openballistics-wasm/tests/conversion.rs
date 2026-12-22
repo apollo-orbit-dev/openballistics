@@ -1125,6 +1125,33 @@ fn spin73_estimate_is_the_core_estimate() {
         )
         .is_err()
     );
+    // Stated meplat and band diameters are passed on and checked.
+    let detailed: Spin73GeometryInput = read(
+        r#"{ "referenceDiameter": 0.105, "totalLength": 5, "noseLength": 2.5,
+             "centerOfGravity": 3, "meplatDiameter": 0.3, "bandDiameter": 1.06 }"#,
+    )
+    .unwrap();
+    let built = detailed.build().unwrap();
+    assert_eq!(built.meplat_diameter(), Some(0.3));
+    assert_eq!(built.band_diameter(), Some(1.06));
+    assert_eq!(
+        api::estimate_spin73(&detailed).unwrap().warnings,
+        ["meplatOutsideComparisons", "bandOutsideComparisons"]
+    );
+    assert_eq!(square.build().unwrap().meplat_diameter(), None);
+    for (field, parameter) in [
+        (r#""meplatDiameter": 0.36"#, "meplat diameter"),
+        (r#""bandDiameter": 1.07"#, "band diameter"),
+    ] {
+        let wide: Spin73GeometryInput = read(&format!(
+            r#"{{ "referenceDiameter": 0.105, "totalLength": 5, "noseLength": 2.5,
+                 "centerOfGravity": 3, {field} }}"#
+        ))
+        .unwrap();
+        let object = ErrorObject::from(&api::estimate_spin73(&wide).unwrap_err());
+        assert_eq!(object.kind, "InvalidParameter");
+        assert_eq!(object.parameter, Some(parameter));
+    }
     let bad: Spin73GeometryInput = read(
         r#"{ "referenceDiameter": 0.105, "totalLength": 11, "noseLength": 2.5,
              "centerOfGravity": 3 }"#,

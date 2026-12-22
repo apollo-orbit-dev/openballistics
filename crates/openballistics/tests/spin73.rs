@@ -19,6 +19,12 @@
 //!   which other printed column decided it; that column is not an expected
 //!   value for its table.
 //!
+//! No boattailed sample case has clearly legible echoes of both its total
+//! length and its boattail length, so the `strict_*` tests hold no
+//! boattailed case: the boattail terms of the Magnus force and of the pitch
+//! damping are checked by `conditional_*` tests only, like the Magnus
+//! moment and its centre of pressure.
+//!
 //! Comparison rule: the report prints three decimals, so a computed value
 //! must lie within 0.0005 (plus 1e-9 for the `f64` evaluation) of the
 //! printed one. The library's coefficients are per pd/V and qd/V, half the
@@ -137,10 +143,13 @@ fn pitch_damping(n: &Spin73Node) -> Option<f64> {
 /// length (2.000) is doubtful; no column tested with this case depends on
 /// it.
 const TABLE_5: (f64, f64, f64, f64) = (9.0, 2.0, 0.0, 5.05);
-/// Table 8 (printed p. 47): total length 4.700 (legible), boattail 0.500
-/// (legible), centre of gravity 2.980 (by relation; the relation leaves
-/// 2.980 or 2.981, and the echo's last digit reads 0). The nose length
-/// (2.300) is doubtful; no column tested with this case depends on it.
+/// Table 8 (printed p. 47; the same sheet is reproduced again as Table 7,
+/// printed p. 44): total length 4.700 (legible). Boattail 0.500: doubtful
+/// (the first decimal reads 5 or 9 in one of the two reproductions),
+/// decided by the CMQ column. Centre of gravity 2.980 (by relation; the
+/// relation leaves 2.980 or 2.981, and the echo's last digit reads 0). The
+/// nose length (2.300) is doubtful; no column tested with this case depends
+/// on it.
 const TABLE_8: (f64, f64, f64, f64) = (4.7, 2.3, 0.5, 2.98);
 /// Table 12 (printed p. 59): total length 4.510 (legible). Nose length,
 /// boattail and centre of gravity are doubtful; only the spin damping,
@@ -230,75 +239,56 @@ fn strict_spin_damping_reproduces_tables_5_8_and_12() {
 }
 
 /// STRICT. The Magnus force depends on the total length and the boattail
-/// length, both clearly legible on Tables 5 and 8. 29 cells, all 17 Mach
-/// numbers covered.
+/// length, both clearly legible on Table 5 (a square base). 17 cells, all
+/// 17 Mach numbers. The boattail term is not tested in this class.
 #[test]
-fn strict_magnus_force_reproduces_tables_5_and_8() {
-    let mut cells = 0;
-    cells += check(
+fn strict_magnus_force_reproduces_table_5() {
+    let cells = check(
         "Table 5 CYPA",
         &case(TABLE_5),
         &strict::TABLE_5_CYPA,
         2.0,
         magnus_force,
     );
-    cells += check(
-        "Table 8 CYPA",
-        &case(TABLE_8),
-        &strict::TABLE_8_CYPA,
-        2.0,
-        magnus_force,
-    );
-    assert_eq!(cells, 29);
-    assert_eq!(strict::TABLE_5_CYPA.len(), 17);
+    assert_eq!(cells, 17);
 }
 
 /// STRICT. The pitch damping depends on the total length, the boattail
 /// length and the centre of gravity. Table 5 (square base, longer than 6
-/// calibres) gives all 17 Mach numbers; Table 8 (boattail) gives nodes 1,
-/// 2, 3 and 5. 21 cells.
+/// calibres) gives all 17 Mach numbers. 17 cells. The boattail terms are
+/// not tested in this class.
 #[test]
-fn strict_pitch_damping_reproduces_tables_5_and_8() {
-    let mut cells = 0;
-    cells += check(
+fn strict_pitch_damping_reproduces_table_5() {
+    let cells = check(
         "Table 5 CMQ",
         &case(TABLE_5),
         &strict::TABLE_5_CMQ,
         2.0,
         pitch_damping,
     );
-    cells += check(
-        "Table 8 CMQ",
-        &case(TABLE_8),
-        &strict::TABLE_8_CMQ,
-        2.0,
-        pitch_damping,
-    );
-    assert_eq!(cells, 21);
-    assert_eq!(strict::TABLE_5_CMQ.len(), 17);
-    let nodes: Vec<usize> = strict::TABLE_8_CMQ.iter().map(|&(n, _)| n).collect();
-    assert_eq!(nodes, [1, 2, 3, 5]);
+    assert_eq!(cells, 17);
 }
 
 /// The STRICT cases give placeholder values to the inputs their columns do
-/// not depend on (the doubtful nose length; for Table 12 also the boattail
-/// and the centre of gravity). This shows that those inputs cannot affect
-/// the columns tested: changing them leaves the values bit for bit equal.
+/// not depend on (the doubtful nose length of Table 5; for Tables 8 and 12
+/// everything but the total length). This shows that those inputs cannot
+/// affect the columns tested: changing them leaves the values bit for bit
+/// equal.
 #[test]
 fn strict_columns_do_not_depend_on_the_inputs_left_doubtful() {
-    for (vl, vb, cg) in [(9.0, 0.0, 5.05), (4.7, 0.5, 2.98)] {
-        let a = estimate(vl, 1.2, vb, cg);
-        let b = estimate(vl, 3.7, vb, cg);
-        for (x, y) in a.nodes().iter().zip(b.nodes()) {
-            assert_eq!(x.spin_damping, y.spin_damping);
-            assert_eq!(x.magnus_force, y.magnus_force);
-            assert_eq!(x.pitch_damping, y.pitch_damping);
-        }
-    }
-    let a = estimate(4.51, 2.45, 0.45, 2.96);
-    let b = estimate(4.51, 1.3, 0.0, 1.0);
+    let a = estimate(9.0, 1.2, 0.0, 5.05);
+    let b = estimate(9.0, 3.7, 0.0, 5.05);
     for (x, y) in a.nodes().iter().zip(b.nodes()) {
         assert_eq!(x.spin_damping, y.spin_damping);
+        assert_eq!(x.magnus_force, y.magnus_force);
+        assert_eq!(x.pitch_damping, y.pitch_damping);
+    }
+    for (vl, (vn, vb, cg)) in [(4.7, (2.3, 0.5, 2.98)), (4.51, (2.45, 0.45, 2.96))] {
+        let a = estimate(vl, vn, vb, cg);
+        let b = estimate(vl, 1.3, 0.0, 1.0);
+        for (x, y) in a.nodes().iter().zip(b.nodes()) {
+            assert_eq!(x.spin_damping, y.spin_damping);
+        }
     }
 }
 
@@ -335,23 +325,66 @@ fn conditional_spin_damping_reproduces_tables_4_9_10_and_14() {
     assert_eq!(cells, 63);
 }
 
-/// CONDITIONAL. Magnus force on Tables 4, 9 and 14. Doubtful inputs: the
-/// total length of each (7.000, 5.580, 5.510) and the boattail length of
-/// Tables 9 and 14 (0.590, 1.000). All are decided by the CMQ column of
-/// the same table, which is therefore not an expected value there. Table
-/// 10 is absent because its total length is decided by this very column.
-/// 37 cells.
+/// CONDITIONAL. Magnus force on Tables 4, 8, 9 and 14. Doubtful inputs:
+/// the total length of Tables 4, 9 and 14 (7.000, 5.580, 5.510) and the
+/// boattail length of Tables 8, 9 and 14 (0.500, 0.590, 1.000). All are
+/// decided by the CMQ column of the same table, which is therefore not an
+/// expected value there (for Table 8 see
+/// `conditional_table_8_boattail_length_is_decided_by_its_cmq_column`).
+/// Table 10 is absent because its total length is decided by this very
+/// column. 49 cells.
 #[test]
-fn conditional_magnus_force_reproduces_tables_4_9_and_14() {
+fn conditional_magnus_force_reproduces_tables_4_8_9_and_14() {
     let mut cells = 0;
     for (label, inputs, printed) in [
         ("Table 4 CYPA", TABLE_4, &conditional::TABLE_4_CYPA[..]),
+        ("Table 8 CYPA", TABLE_8, &conditional::TABLE_8_CYPA[..]),
         ("Table 9 CYPA", TABLE_9, &conditional::TABLE_9_CYPA[..]),
         ("Table 14 CYPA", TABLE_14, &conditional::TABLE_14_CYPA[..]),
     ] {
         cells += check(label, &case(inputs), printed, 2.0, magnus_force);
     }
-    assert_eq!(cells, 37);
+    assert_eq!(cells, 49);
+    assert_eq!(conditional::TABLE_8_CYPA.len(), 12);
+}
+
+/// The evidence that decides the doubtful boattail length of Table 8. This
+/// is not a test of the pitch damping against the report: the CMQ column
+/// of Table 8 is the deciding column and is used for nothing else.
+///
+/// The boattail echo of Table 8 reads 0.500, with a first decimal that
+/// could be a 9 in one of the two reproductions of the sheet. With the
+/// clearly legible total length 4.700 and the centre of gravity 2.980, the
+/// four clearly legible CMQ cells of the table (-7.495 at Mach 0.01, 0.6
+/// and 0.8; -12.134 at Mach 0.95) are reproduced to their three decimals
+/// by exactly one boattail length with three decimals between 0 and 2
+/// calibres: 0.500. The other reading, 0.900, misses the first cell by
+/// more than 2. With the other value that the relation allows for the
+/// centre of gravity, 2.981, no boattail length reproduces the four cells.
+#[test]
+fn conditional_table_8_boattail_length_is_decided_by_its_cmq_column() {
+    let reproduces = |boattail: f64, center_of_gravity: f64| {
+        let e = estimate(4.7, 2.3, boattail, center_of_gravity);
+        conditional::TABLE_8_CMQ.iter().all(|&(node, printed)| {
+            let computed = 2.0 * e.nodes()[node - 1].pitch_damping.unwrap();
+            (computed - printed).abs() <= PRINT_TOLERANCE
+        })
+    };
+    let nodes: Vec<usize> = conditional::TABLE_8_CMQ.iter().map(|&(n, _)| n).collect();
+    assert_eq!(nodes, [1, 2, 3, 5]);
+    let thousandths = |center_of_gravity: f64| -> Vec<u32> {
+        (0..=2000)
+            .filter(|&i| reproduces(f64::from(i) / 1000.0, center_of_gravity))
+            .collect()
+    };
+    assert_eq!(thousandths(2.98), [500]);
+    assert!(thousandths(2.981).is_empty());
+    // The other reading of the echo.
+    let other = 2.0
+        * estimate(4.7, 2.3, 0.9, 2.98).nodes()[0]
+            .pitch_damping
+            .unwrap();
+    assert!((other - -7.495).abs() > 2.0);
 }
 
 /// CONDITIONAL. Magnus centre of pressure (bodies of at most 6 calibres)
@@ -457,7 +490,9 @@ fn conditional_pitch_damping_reproduces_table_10() {
 /// CLP   = -0.0200 x 5.51 / 5.51                          = -0.0200
 /// ```
 ///
-/// The report prints -.982, 4.278, .763, -19.826 and -.020 on that row.
+/// The report prints -.982 for CYPA and -.020 for CLP on that row. Its
+/// CMQ and CPF-1 cells are not compared: those columns decide doubtful
+/// input digits of this table (and CNPA follows from CPF-1 and CYPA).
 #[test]
 fn conditional_worked_example_of_table_14_at_mach_3() {
     let e = case(TABLE_14);
@@ -468,15 +503,38 @@ fn conditional_worked_example_of_table_14_at_mach_3() {
     assert!((row.cnpa.unwrap() - 0.76327).abs() < 5e-6);
     assert!((row.cmq.unwrap() - -19.82603).abs() < 5e-6);
     assert!((row.clp - -0.02).abs() < 1e-12);
-    for (computed, printed) in [
-        (row.cypa, -0.982),
-        (row.cpf.unwrap(), 4.278),
-        (row.cnpa.unwrap(), 0.763),
-        (row.cmq.unwrap(), -19.826),
-        (row.clp, -0.020),
-    ] {
+    for (computed, printed) in [(row.cypa, -0.982), (row.clp, -0.020)] {
         assert!((computed - printed).abs() <= PRINT_TOLERANCE);
     }
+}
+
+/// The densities ρ > 0 for which |ρ c − printed| ≤ half_unit + ρ t, as a
+/// closed interval (empty if the lower end is above the upper end).
+fn admissible_densities(c: f64, t: f64, printed: f64, half_unit: f64) -> (f64, f64) {
+    let (mut low, mut high) = (0.0_f64, f64::INFINITY);
+    // (c − t) ρ ≤ printed + half_unit and −(c + t) ρ ≤ −(printed − half_unit).
+    for (k, b) in [
+        (c - t, printed + half_unit),
+        (-(c + t), half_unit - printed),
+    ] {
+        if k > 0.0 {
+            high = high.min(b / k);
+        } else if k < 0.0 {
+            low = low.max(b / k);
+        } else if b < 0.0 {
+            high = f64::NEG_INFINITY;
+        }
+    }
+    (low, high)
+}
+
+/// One L1 or L2 cell of the stability sheet: the densities at which it
+/// holds with the library's coefficients, and with twice those.
+struct DampingCell {
+    column: &'static str,
+    node: usize,
+    admissible: (f64, f64),
+    doubled: (f64, f64),
 }
 
 /// CONDITIONAL. Ties the factor ½ and the signs of the Magnus moment and
@@ -491,12 +549,10 @@ fn conditional_worked_example_of_table_14_at_mach_3() {
 /// Inputs echoed on the sheet: transverse inertia 10850 lb-in², weight
 /// 148 lb, centre of gravity 3.500: clearly legible. Diameter 6.885 in and
 /// axial inertia 954 lb-in²: doubtful digits; the diameter is the only
-/// reading that reproduces the SPIN column of the same sheet. Air density
-/// .00238 slug/ft³: last digit doubtful (8 or 6), printed to five decimals.
-/// Geometry: total length 5.510 and boattail 1.000 (doubtful, decided by
-/// the CMQ column), nose length 2.910 (doubtful, decided by the CPF-1
-/// column). None of the columns asserted here (SBAR, L1, L2) is a deciding
-/// column.
+/// reading that reproduces the SPIN column of the same sheet. Geometry:
+/// total length 5.510 and boattail 1.000 (doubtful, decided by the CMQ
+/// column), nose length 2.910 (doubtful, decided by the CPF-1 column).
+/// None of the columns asserted here (SBAR, L1, L2) is a deciding column.
 ///
 /// Formulas, from the report (p. 17 and listing statements 135, 257 to
 /// 259), with the library's coefficients L (per pd/V, qd/V; the report's
@@ -509,16 +565,30 @@ fn conditional_worked_example_of_table_14_at_mach_3() {
 /// - L2 = F [−CNA (1 + τ) + k₂⁻² (1 − τ) L_Mq − 2 k₁⁻² τ L_Mpα];
 /// - L1 = F [−CNA (1 − τ) + k₂⁻² (1 + τ) L_Mq + 2 k₁⁻² τ L_Mpα].
 ///
-/// Tolerances: half a unit of the last printed place of the column, plus
-/// the effect of half a unit of the last printed place of each printed
-/// input of the formula (CX, CNA, GYRO to three decimals; for L1 and L2
-/// also the air density, which is echoed to five decimals and to which they
-/// are proportional), from the partial derivatives.
+/// Rounding bound of a cell: half a unit of the last printed place of the
+/// column, plus the effect of half a unit of the last printed place of
+/// each printed cell the formula uses (CX, CNA, GYRO, to three decimals),
+/// from the partial derivatives. Nothing else is allowed for.
+///
+/// The air density. L1 and L2 are proportional to the density ρ, and the
+/// sheet echoes it rounded to five decimals, .00238 slug/ft³ (the last
+/// digit is itself doubtful in the available copy). The program computed
+/// with an unrounded density that the available copy does not give with
+/// certainty. The test therefore does not pick a density per cell: it asks
+/// for ONE density, inside the rounding interval of the echo (0.002375 to
+/// 0.002385), at which all eleven L1 and L2 cells hold within the rounding
+/// bound above. Such densities exist: they are those from 0.0023743 to
+/// 0.0023781 (evaluated separately from this library, from the formulas
+/// above and the statements of the method, and asserted below), so the common density lies between
+/// 0.002375 and 0.0023781. The echoed value 0.00238 itself is not one of
+/// them: at 0.00238, L1 at Mach 0.9 and 4.0 and L2 at Mach 3.0 miss their
+/// rounding bound. The check is thus conditional on the unrounded density,
+/// as well as on the doubtful inputs named above.
 ///
 /// Negative control: with the report's coefficients taken as if they were
 /// per pd/V (twice the library's values), every row misses the printed
-/// SBAR, and every row misses the printed L2, by more than ten times the
-/// tolerance.
+/// SBAR by more than ten times its bound, and no L1 or L2 cell holds at
+/// any density inside the rounding interval of the echo.
 #[test]
 fn conditional_table_14_stability_sheet_fixes_the_factor_one_half() {
     let e = case(TABLE_14);
@@ -526,25 +596,26 @@ fn conditional_table_14_stability_sheet_fixes_the_factor_one_half() {
     let axial_inertia = 954.0;
     let transverse_inertia = 10850.0;
     let weight = 148.0;
-    let density = 0.00238;
-    let density_half_unit = 0.000_005;
+    let echoed_density = 0.00238;
+    let echo_interval = (0.002_375, 0.002_385);
     let gravity = 32.174;
     // 0.7854 is the constant of the report's program (its π/4), kept as
     // printed.
     #[allow(clippy::approx_constant)]
     let area_ft2 = 0.7854 * (diameter_in / 12.0) * (diameter_in / 12.0);
-    let fact = density * gravity * area_ft2 / (4.0 * weight);
+    // FACT of the listing per unit of density.
+    let fact = gravity * area_ft2 / (4.0 * weight);
     let k1 = weight * diameter_in * diameter_in / axial_inertia;
     let k2 = weight * diameter_in * diameter_in / transverse_inertia;
     let half = 0.0005;
+    let half_damping = 0.5e-6;
 
     let cell = |cells: &[(usize, f64)], node: usize| -> Option<f64> {
         cells.iter().find(|&&(n, _)| n == node).map(|&(_, v)| v)
     };
 
     let mut sbar_cells = 0;
-    let mut l1_cells = 0;
-    let mut l2_cells = 0;
+    let mut damping: Vec<DampingCell> = Vec::new();
     for &(node, sbar) in &conditional::TABLE_14_SBAR {
         let n = &e.nodes()[node - 1];
         let cx = cell(&conditional::TABLE_14_CX, node).unwrap();
@@ -554,7 +625,7 @@ fn conditional_table_14_stability_sheet_fixes_the_factor_one_half() {
         let lq = n.pitch_damping.unwrap();
         let ll = n.spin_damping;
 
-        // Dynamic stability factor.
+        // Dynamic stability factor (independent of the density).
         let s_d = |f: f64| {
             let top = cna - cx + k1 * f * lm;
             let bottom = cna - cx - k2 * f * lq + k1 * f * ll;
@@ -574,45 +645,82 @@ fn conditional_table_14_stability_sheet_fixes_the_factor_one_half() {
         );
         sbar_cells += 1;
 
-        // Damping factors.
+        // Damping factors per unit of density, and their rounding bounds
+        // per unit of density (CNA and GYRO each half a printed unit).
         let tau = 1.0 / (1.0 - 1.0 / gyro).sqrt();
         let dtau = 0.5 * tau * tau * tau / (gyro * gyro) * half;
         let precession = |f: f64| {
-            fact * (-cna * (1.0 + tau) + k2 * (1.0 - tau) * f * lq - 2.0 * k1 * tau * f * lm)
+            let value =
+                fact * (-cna * (1.0 + tau) + k2 * (1.0 - tau) * f * lq - 2.0 * k1 * tau * f * lm);
+            let bound = half * (fact * (1.0 + tau)).abs()
+                + dtau * (fact * (-cna - k2 * f * lq - 2.0 * k1 * f * lm)).abs();
+            (value, bound)
         };
         let nutation = |f: f64| {
-            fact * (-cna * (1.0 - tau) + k2 * (1.0 + tau) * f * lq + 2.0 * k1 * tau * f * lm)
+            let value =
+                fact * (-cna * (1.0 - tau) + k2 * (1.0 + tau) * f * lq + 2.0 * k1 * tau * f * lm);
+            let bound = half * (fact * (1.0 - tau)).abs()
+                + dtau * (fact * (cna + k2 * f * lq + 2.0 * k1 * f * lm)).abs();
+            (value, bound)
         };
-        if let Some(l2) = cell(&conditional::TABLE_14_L2, node) {
-            let value = precession(1.0);
-            let tolerance = 0.5e-6
-                + half * (fact * (1.0 + tau)).abs()
-                + dtau * (fact * (-cna - k2 * lq - 2.0 * k1 * lm)).abs()
-                + value.abs() * density_half_unit / density;
-            assert!(
-                (value - l2).abs() <= tolerance,
-                "L2 node {node}: computed {value}, printed {l2}"
-            );
-            assert!(
-                (precession(2.0) - l2).abs() >= 10.0 * tolerance,
-                "L2 node {node}: the doubled coefficients are not excluded"
-            );
-            l2_cells += 1;
-        }
         if let Some(l1) = cell(&conditional::TABLE_14_L1, node) {
-            let value = nutation(1.0);
-            let tolerance = 0.5e-6
-                + half * (fact * (1.0 - tau)).abs()
-                + dtau * (fact * (cna + k2 * lq + 2.0 * k1 * lm)).abs()
-                + value.abs() * density_half_unit / density;
-            assert!(
-                (value - l1).abs() <= tolerance,
-                "L1 node {node}: computed {value}, printed {l1}"
-            );
-            l1_cells += 1;
+            let (c, t) = nutation(1.0);
+            let (c2, t2) = nutation(2.0);
+            damping.push(DampingCell {
+                column: "L1",
+                node,
+                admissible: admissible_densities(c, t, l1, half_damping),
+                doubled: admissible_densities(c2, t2, l1, half_damping),
+            });
+        }
+        if let Some(l2) = cell(&conditional::TABLE_14_L2, node) {
+            let (c, t) = precession(1.0);
+            let (c2, t2) = precession(2.0);
+            damping.push(DampingCell {
+                column: "L2",
+                node,
+                admissible: admissible_densities(c, t, l2, half_damping),
+                doubled: admissible_densities(c2, t2, l2, half_damping),
+            });
         }
     }
-    assert_eq!((sbar_cells, l1_cells, l2_cells), (7, 5, 6));
+    assert_eq!(sbar_cells, 7);
+    assert_eq!(damping.iter().filter(|d| d.column == "L1").count(), 5);
+    assert_eq!(damping.iter().filter(|d| d.column == "L2").count(), 6);
+
+    // One density satisfies all eleven cells, and it lies inside the
+    // rounding interval of the echo.
+    let low = damping.iter().map(|d| d.admissible.0).fold(0.0, f64::max);
+    let high = damping
+        .iter()
+        .map(|d| d.admissible.1)
+        .fold(f64::INFINITY, f64::min);
+    assert!(low <= high, "no common density: {low} to {high}");
+    assert!(low.max(echo_interval.0) <= high.min(echo_interval.1));
+    // The common interval, evaluated separately from this library:
+    // 0.00237428 to 0.00237807.
+    assert!((low - 0.002_374_28).abs() < 5e-9, "{low}");
+    assert!((high - 0.002_378_07).abs() < 5e-9, "{high}");
+    // The echoed five-decimal value is not such a density: exactly three
+    // cells exclude it.
+    let excluding: Vec<(&str, usize)> = damping
+        .iter()
+        .filter(|d| !(d.admissible.0 <= echoed_density && echoed_density <= d.admissible.1))
+        .map(|d| (d.column, d.node))
+        .collect();
+    assert_eq!(excluding, [("L1", 4), ("L2", 15), ("L1", 16)]);
+
+    // Negative control: with doubled coefficients no cell holds at any
+    // density inside the rounding interval of the echo.
+    for d in &damping {
+        let (low, high) = d.doubled;
+        assert!(
+            low.max(echo_interval.0) > high.min(echo_interval.1),
+            "{} node {}: the doubled coefficients are not excluded",
+            d.column,
+            d.node
+        );
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -961,6 +1069,79 @@ fn tables_hold_the_node_values_and_do_not_extrapolate() {
     assert_eq!(mach, [0.9, 0.95, 1.0, 1.05, 1.1, 1.2]);
 }
 
+/// A table never interpolates across Mach numbers where the coefficient is
+/// not provided, and is never extrapolated.
+#[test]
+fn tables_do_not_bridge_withheld_mach_numbers_or_extrapolate() {
+    let boattail = estimate(5.0, 2.5, 0.5, 3.0);
+    let pitch = Spin73Coefficient::PitchDamping;
+    for interpolation in [Interpolation::Linear, Interpolation::MonotoneCubic] {
+        // No table over all Mach numbers, nor over any interval that holds
+        // a Mach number from 1.1 to 2.5 of the grid.
+        assert!(matches!(
+            boattail.coefficient_table(pitch, interpolation),
+            Err(Error::Spin73CoefficientWithheld { .. })
+        ));
+        for (a, b) in [
+            (0.01, 5.0),
+            (1.05, 3.0),
+            (1.0, 1.1),
+            (2.5, 3.0),
+            (0.0, 10.0),
+        ] {
+            assert!(
+                matches!(
+                    boattail.coefficient_table_between(pitch, a, b, interpolation),
+                    Err(Error::Spin73CoefficientWithheld {
+                        min: 1.1,
+                        max: 2.5,
+                        ..
+                    })
+                ),
+                "{a} to {b}"
+            );
+        }
+        // The two tables on either side end at Mach 1.05 and start at
+        // Mach 3: neither answers in between.
+        let low = boattail
+            .coefficient_table_between(pitch, 0.01, 1.05, interpolation)
+            .unwrap();
+        let high = boattail
+            .coefficient_table_between(pitch, 3.0, 5.0, interpolation)
+            .unwrap();
+        assert!(low.coefficient(1.05).is_ok());
+        assert!(high.coefficient(3.0).is_ok());
+        for mach in [1.050_001, 1.1, 1.75, 2.5, 2.999_999] {
+            for table in [&low, &high] {
+                assert!(
+                    matches!(table.coefficient(mach), Err(Error::MachOutOfRange { .. })),
+                    "Mach {mach}"
+                );
+            }
+        }
+        // Below Mach 0.01 and above Mach 5 nothing answers, for a full
+        // table as for these two.
+        let full = boattail
+            .coefficient_table(Spin73Coefficient::MagnusMoment, interpolation)
+            .unwrap();
+        assert!(full.coefficient(0.01).is_ok());
+        assert!(full.coefficient(5.0).is_ok());
+        for mach in [0.0, 0.009_999, 5.000_001, 6.0] {
+            for table in [&full, &low, &high] {
+                assert!(
+                    matches!(table.coefficient(mach), Err(Error::MachOutOfRange { .. })),
+                    "Mach {mach}"
+                );
+            }
+        }
+        // A wider interval does not widen the table.
+        let wide = boattail
+            .coefficient_table_between(pitch, 2.6, 9.0, interpolation)
+            .unwrap();
+        assert_eq!(wide.mach_range(), (3.0, 5.0));
+    }
+}
+
 // ---------------------------------------------------------------------
 // Applying the estimate to spin properties.
 // ---------------------------------------------------------------------
@@ -1156,6 +1337,138 @@ fn from_geometry_takes_the_center_of_gravity_of_the_mass_properties() {
         Spin73Geometry::from_geometry(&blunt, &properties),
         Err(Error::InvalidParameter {
             parameter: "nose length",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn meplat_and_band_diameters_are_checked_against_the_report_limits() {
+    // Report, Figure 1 (printed p. 27): meplat diameter up to 0.35 calibre,
+    // band diameter 1.0 to 1.06 calibres. Report, p. 19: the comparison
+    // cases reach a meplat of 0.26 and a band of 1.05.
+    let g = new(5.0, 2.0, 3.0).unwrap();
+    assert_eq!(g.meplat_diameter(), None);
+    assert_eq!(g.band_diameter(), None);
+    assert!(estimate_coefficients(&g).warnings().is_empty());
+
+    for ok in [0.0, 0.26, 0.35] {
+        assert_eq!(
+            g.with_meplat_diameter(ok).unwrap().meplat_diameter(),
+            Some(ok)
+        );
+    }
+    for bad in [-0.001, 0.350_001, 1.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(
+            invalid_parameter(g.with_meplat_diameter(bad)),
+            "meplat diameter"
+        );
+    }
+    for ok in [1.0, 1.05, 1.06] {
+        assert_eq!(g.with_band_diameter(ok).unwrap().band_diameter(), Some(ok));
+    }
+    for bad in [0.999_999, 1.060_001, 2.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(
+            invalid_parameter(g.with_band_diameter(bad)),
+            "band diameter"
+        );
+    }
+    let message = g.with_meplat_diameter(0.4).unwrap_err().to_string();
+    assert!(message.contains("0.35"), "{message}");
+    let message = g.with_band_diameter(1.1).unwrap_err().to_string();
+    assert!(message.contains("1.06"), "{message}");
+
+    // Warnings beyond the comparison cases, on each side of the bound.
+    let warned = |g: Spin73Geometry| estimate_coefficients(&g).warnings().to_vec();
+    assert!(warned(g.with_meplat_diameter(0.26).unwrap()).is_empty());
+    assert_eq!(
+        warned(g.with_meplat_diameter(0.261).unwrap()),
+        [Spin73Warning::MeplatOutsideComparisons]
+    );
+    assert!(warned(g.with_band_diameter(1.05).unwrap()).is_empty());
+    assert_eq!(
+        warned(g.with_band_diameter(1.051).unwrap()),
+        [Spin73Warning::BandOutsideComparisons]
+    );
+    let both = g
+        .with_meplat_diameter(0.3)
+        .unwrap()
+        .with_band_diameter(1.06)
+        .unwrap();
+    assert_eq!(
+        warned(both),
+        [
+            Spin73Warning::MeplatOutsideComparisons,
+            Spin73Warning::BandOutsideComparisons
+        ]
+    );
+    // They change no coefficient.
+    assert_eq!(
+        estimate_coefficients(&both).nodes(),
+        estimate_coefficients(&g).nodes()
+    );
+}
+
+#[test]
+fn from_geometry_carries_and_checks_the_meplat_and_band_diameters() {
+    let diameter = Length::from_millimeters(30.0);
+    let shape = ProjectileGeometry::new(diameter, 5.0, 2.0, 0.0, BoundaryLayer::TurbulentTurbulent)
+        .unwrap();
+    let properties = Body::new(
+        Profile::from_geometry(&shape).unwrap(),
+        Density::from_kilograms_per_cubic_meter(7800.0),
+    )
+    .unwrap()
+    .mass_properties();
+    // The same mass properties are passed throughout: only the checks on
+    // the meplat and band are under test.
+    let from = |shape: &ProjectileGeometry| Spin73Geometry::from_geometry(shape, &properties);
+
+    // The drag estimator's defaults: no meplat, no band.
+    let plain = from(&shape).unwrap();
+    assert_eq!(plain.meplat_diameter(), Some(0.0));
+    assert_eq!(plain.band_diameter(), Some(1.0));
+    assert!(estimate_coefficients(&plain).warnings().is_empty());
+
+    // Inside the comparison spans, on their bounds.
+    let inside = shape
+        .with_meplat_diameter(0.26)
+        .unwrap()
+        .with_band_diameter(1.05)
+        .unwrap();
+    let g = from(&inside).unwrap();
+    assert_eq!(g.meplat_diameter(), Some(0.26));
+    assert_eq!(g.band_diameter(), Some(1.05));
+    assert!(estimate_coefficients(&g).warnings().is_empty());
+
+    // Beyond the comparison spans, inside the limits of Figure 1: warned.
+    let beyond = shape
+        .with_meplat_diameter(0.35)
+        .unwrap()
+        .with_band_diameter(1.06)
+        .unwrap();
+    assert_eq!(
+        estimate_coefficients(&from(&beyond).unwrap()).warnings(),
+        [
+            Spin73Warning::MeplatOutsideComparisons,
+            Spin73Warning::BandOutsideComparisons
+        ]
+    );
+
+    // Beyond the limits of Figure 1: refused.
+    let wide_meplat = shape.with_meplat_diameter(0.36).unwrap();
+    assert!(matches!(
+        from(&wide_meplat),
+        Err(Error::InvalidParameter {
+            parameter: "meplat diameter",
+            ..
+        })
+    ));
+    let wide_band = shape.with_band_diameter(1.07).unwrap();
+    assert!(matches!(
+        from(&wide_band),
+        Err(Error::InvalidParameter {
+            parameter: "band diameter",
             ..
         })
     ));

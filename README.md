@@ -451,7 +451,7 @@ tables on.
 |---|---|
 | Spin damping moment coefficient C_lp | all 17 Mach numbers |
 | Magnus force coefficient C_Npα | all 17 Mach numbers |
-| Magnus moment coefficient C_Mpα at small yaw, and its centre of pressure | bodies of at most 6 calibres only |
+| Magnus moment coefficient C_Mpα at small yaw, and the Magnus centre of pressure | bodies of at most 6 calibres only |
 | Pitch damping sum C_Mq + C_Mα̇ | square base: all 17 Mach numbers; boattail: Mach 0.01 to 1.05 and 3 to 5 only |
 
 What is not provided, and why. The listing in the available copy of the
@@ -475,7 +475,12 @@ comparison with its tables). What the conversions rest on:
 - Magnus moment and pitch damping: the factor ½ and the sign are
   reproduced by a check: with the halved values, the linear theory gives
   the stability and damping factors the report prints for one of its
-  sample cases.
+  sample cases (its Table 14). That check is conditional: the inputs of
+  that case include five with digits that are doubtful in the available
+  copy (total, nose and boattail lengths, diameter, axial inertia), and
+  the air density, which the table echoes rounded to five decimals; the
+  check holds for densities inside the rounding of that echo, not at the
+  echoed value itself.
 - Spin damping: the factor ½ follows from the report's printed definition
   of its coefficient and has not been reproduced by a separate check.
 - Magnus force: the factor ½ follows from the report's printed definition;
@@ -488,17 +493,22 @@ comparison with its tables). What the conversions rest on:
   alone or the sum C_Mq + C_Mα̇; it is taken as the sum, by its role in
   the report's stability formulas.
 
-The Magnus moment is the small-yaw value (the report labels it "1 degree
-or less" and its program uses it as the zero-yaw value). It says nothing
-about larger yaw: in the report's own sample outputs the value at 5° can
-have the opposite sign (−.479 at small yaw against +.193 at 5° for its
-Table 2 at Mach 0.01, in the report's normalisation).
+The Magnus moment is the small-yaw value: the report labels it the "zero
+yaw" coefficient and its program uses it as such, and it labels the
+centre of pressure from which the moment is formed as the one "at 1° yaw
+or less". It says nothing about larger yaw: in the report's own sample
+outputs the value at 5° can have the opposite sign (−.479 at zero yaw
+against +.193 at 5° for its Table 2 at Mach 0.01, in the report's
+normalisation).
 
 Accuracy as the report states it (its Table 1), in its own normalisation:
-a probable error of 3.0 for the damping moment coefficient (values are
-about −15 to −20 for a 5.5-calibre shell) and 0.12 to 0.18 for the Magnus
-moment coefficient (values are about −0.1 to +0.8), so the Magnus moment
-error is as large as typical values. It gives none for the spin damping or
+a probable error of 3.0 for the damping moment coefficient and 0.12 to
+0.18 for the Magnus moment coefficient. For scale, in the same
+normalisation, the clearly legible values of the report's sample output
+for a 175 mm shell (its Table 14, p. 65) run from −12.101 to −20.259 for
+the damping moment coefficient and from −.339 to +.763 for the Magnus
+moment coefficient, so the Magnus moment error is as large as typical
+values. It gives none for the spin damping or
 the Magnus force and none above Mach 2.5; the constants
 `PITCH_DAMPING_PROBABLE_ERRORS` and `MAGNUS_MOMENT_PROBABLE_ERRORS` hold
 the table. The report's comparison cases are thirteen projectiles of
@@ -507,13 +517,25 @@ boattails up to 1 calibre; it does not state the calibre range of its
 data and shows no small-arms case. `Spin73Estimate::warnings` marks a
 geometry outside those spans (every rifle bullet, by its calibre). Bodies
 outside the report's dimension limits (total length 2.5 to 10, nose 1.2 to
-5.5, boattail 0 to 2 calibres) are refused.
+5.5, boattail 0 to 2 calibres) are refused. The report also limits the
+meplat diameter (0.35 calibre; its comparison cases reach 0.26) and the
+rotating band diameter (1.06 calibres; comparison cases to 1.05). Neither
+enters these coefficients, and `Spin73Geometry::new` does not take them,
+so it cannot check them: state them with `with_meplat_diameter` and
+`with_band_diameter` (or build the geometry with `from_geometry`, which
+carries them over) to have them refused beyond the limits and warned
+beyond the comparison cases.
 
 `Spin73Estimate::nodes` gives the values at the 17 Mach numbers, which is
 all the method defines. `coefficient_table` and `apply_to` turn them into
 tables for `SpinProperties`; **the values between the 17 Mach numbers are
 this library's interpolation, not part of SPIN-73**, and the grid is
-coarse above Mach 2. `apply_to` sets only the tables you name.
+coarse above Mach 2. `apply_to` sets only the tables you name. A table
+never spans Mach numbers where the coefficient is not provided: for the
+pitch damping of a boattailed body `coefficient_table` is an error and
+`coefficient_table_between` builds one table for Mach 0.01 to 1.05 and
+another for Mach 3 to 5, neither of which answers in between. No table
+is extrapolated below its first or above its last Mach number.
 
 In JavaScript, `estimateSpin73(geometry)` returns the same estimate as a
 plain object (`null` where a coefficient is not provided) and
@@ -868,17 +890,24 @@ serve `examples/typescript` and open `browser.html` to run it in a browser.
   decimals. Many digits of the inputs echoed on those printouts are
   doubtful in the available copy of the report, so the checks are kept in
   two separate groups. With inputs that are clearly legible: the spin
-  damping (46 printed values), the Magnus force (29) and the pitch damping
-  (21). Only with inputs of which at least one digit is doubtful and was
-  decided by another printed column of the same case: further values of
-  those three (63, 37 and 9), and every check of the Magnus centre of
-  pressure (33) and of the Magnus moment (27). **The Magnus moment and its
-  centre of pressure have therefore been checked against the report's
-  sample cases only conditionally on input digits that are doubtful in
-  the available copy.** The pitch damping of a boattailed body at Mach 4
-  has no printed value to compare with. The factor ½ and sign of the
-  Magnus moment and pitch damping are checked against the stability sheet
-  of the report's Table 14, again with some doubtful input digits.
+  damping (46 printed values), and the Magnus force (17) and pitch damping
+  (17) of a square-based body. Only with inputs of which at least one
+  digit is doubtful and was decided by another printed column of the same
+  case: further values of those three (63, 49 and 9), and every check of
+  the Magnus centre of pressure (33) and of the Magnus moment (27). **The
+  Magnus moment and its centre of pressure, and the boattail terms of the
+  Magnus force and of the pitch damping, have therefore been checked
+  against the report's sample cases only conditionally on input digits
+  that are doubtful in the available copy**: no boattailed sample case
+  has clearly legible echoes of both its total length and its boattail
+  length. The pitch damping of a boattailed body at Mach 4 is compared
+  with no printed value: the report prints it clearly for two sample
+  cases, but for both of them the pitch damping column is the one that
+  decides a doubtful input digit, so it cannot also serve as a check. The
+  factor ½ and sign of the Magnus moment and pitch damping are checked
+  against the stability sheet of the report's Table 14, conditionally on
+  five doubtful inputs and on the unrounded value of the air density that
+  the sheet echoes to five decimals.
 - The reference projectile data are checked against the reports: the
   number of rounds and the sum of every printed column of every table,
   computed by a separately written program from the transcribed tables;
@@ -961,7 +990,9 @@ serve `examples/typescript` and open `browser.html` to run it in a browser.
   part of the method could not be recovered from the available copy of
   the report; they give no lift force, overturning moment, yaw drag or
   pitch damping force at all. The Magnus moment is a small-yaw value, and
-  the sign of the Magnus force is inferred. Values between the method's
+  the sign of the Magnus force is inferred. Their boattail terms and the
+  Magnus moment have been checked against the report only conditionally
+  on doubtful input digits. Values between the method's
   17 Mach numbers are interpolated by this library.
 - Lead assumes a target moving across the line of sight at constant speed;
   motion toward or away from the shooter is not modelled. The

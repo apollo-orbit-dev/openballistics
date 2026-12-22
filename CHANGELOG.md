@@ -25,9 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `apply_to` build coefficient tables for `SpinProperties`. Coefficients
   are converted from the report's pd/2V and qd/2V normalisation to the
   library's. Not provided, because part of the method could not be
-  recovered from the available copy of the report: the Magnus moment of
-  bodies longer than 6 calibres and the pitch damping of boattailed
-  bodies from Mach 1.1 to 2.5.
+  recovered from the available copy of the report: the Magnus moment and
+  the Magnus centre of pressure of bodies longer than 6 calibres, and the
+  pitch damping of boattailed bodies from Mach 1.1 to 2.5.
+  `Spin73Geometry::with_meplat_diameter` and `with_band_diameter` state
+  the meplat and rotating band diameters, which enter no coefficient, so
+  that the report's limits on them are checked; `from_geometry` carries
+  them over.
 - `Error::Spin73CoefficientWithheld`, returned when a SPIN-73 coefficient
   table is requested over Mach numbers where the coefficient is not
   provided.
@@ -37,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SPIN73_MAGNUS_MOMENT_PROBABLE_ERRORS` and the types `Spin73Geometry`,
   `Spin73Estimate`, `Spin73Node`, `Spin73ReportRow`, `Spin73Coefficient`,
   `Spin73Warning`, `Spin73TableOptions` and `Spin73ProbableError`. The
+  geometry takes optional `meplatDiameter` and `bandDiameter`. The
   error kind `Spin73CoefficientWithheld` is thrown as a
   `NotAvailableError`.
 

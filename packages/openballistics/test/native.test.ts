@@ -35,6 +35,9 @@ import {
   estimateSpin73,
   estimatedDragTable,
   REPORT_MACH_NUMBERS,
+  SPIN73_MACH_NUMBERS,
+  SPIN73_MAGNUS_MOMENT_PROBABLE_ERRORS,
+  SPIN73_PITCH_DAMPING_PROBABLE_ERRORS,
   errorBudget,
   fitTruing,
   init,
@@ -548,7 +551,14 @@ const scenarios: Record<string, () => unknown> = {
       boattailLength: 0.5,
       centerOfGravity: 2.98,
     };
-    const long: Spin73Geometry = { referenceDiameter: 0.105, totalLength: 9, noseLength: 2, centerOfGravity: 5.05 };
+    const long: Spin73Geometry = {
+      referenceDiameter: 0.105,
+      totalLength: 9,
+      noseLength: 2,
+      centerOfGravity: 5.05,
+      meplatDiameter: 0.3,
+      bandDiameter: 1.06,
+    };
     return {
       boattailed: estimateSpin73(boattailed),
       long: estimateSpin73(long),
@@ -558,6 +568,10 @@ const scenarios: Record<string, () => unknown> = {
         machRange: [3, 5],
       }).points,
       longSpinDampingTable: spin73CoefficientTable(long, "spinDamping", { interpolation: "linear" }).points,
+      // The package's own copies of the library's constants.
+      machNumbers: SPIN73_MACH_NUMBERS,
+      pitchDampingProbableErrors: SPIN73_PITCH_DAMPING_PROBABLE_ERRORS,
+      magnusMomentProbableErrors: SPIN73_MAGNUS_MOMENT_PROBABLE_ERRORS,
     };
   },
 

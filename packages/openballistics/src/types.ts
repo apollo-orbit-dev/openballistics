@@ -1639,8 +1639,9 @@ export type ReferenceSpinProperties = SpinProperties & {
  * Projectile geometry for {@link estimateSpin73}, as the SPIN-73 method
  * describes it. The reference diameter is in metres; every other length is
  * in calibres (multiples of the reference diameter). The method has no
- * input for the base diameter of a boattail, the meplat, the band or the
- * ogive radius.
+ * input for the base diameter of a boattail or the ogive radius that
+ * these coefficients use. The report also limits the meplat and rotating
+ * band diameters; they are checked only if you give them.
  */
 export interface Spin73Geometry {
   /**
@@ -1666,6 +1667,20 @@ export interface Spin73Geometry {
    * than the total length.
    */
   readonly centerOfGravity: number;
+  /**
+   * Meplat diameter, calibres: 0 to 0.35 (the report's limit). It enters
+   * no coefficient; when given it is checked, and a meplat wider than
+   * 0.26 (the widest of the report's comparison cases) raises a warning.
+   * Omitted: not checked.
+   */
+  readonly meplatDiameter?: number;
+  /**
+   * Rotating band diameter, calibres: 1 to 1.06 (the report's limit). It
+   * enters no coefficient; when given it is checked, and a band wider
+   * than 1.05 (the widest of the report's comparison cases) raises a
+   * warning. Omitted: not checked.
+   */
+  readonly bandDiameter?: number;
 }
 
 /** A coefficient that {@link estimateSpin73} estimates. */
@@ -1678,6 +1693,8 @@ export type Spin73Coefficient = "spinDamping" | "magnusForce" | "magnusMoment" |
  * `"lengthOutsideComparisons"`: total length below 3.8 calibres.
  * `"noseOutsideComparisons"`: nose length below 1.6 calibres.
  * `"boattailOutsideComparisons"`: boattail longer than 1 calibre.
+ * `"meplatOutsideComparisons"`: stated meplat wider than 0.26 calibre.
+ * `"bandOutsideComparisons"`: stated band wider than 1.05 calibres.
  * `"other"`: a kind added to the library after this package.
  */
 export type Spin73Warning =
@@ -1685,6 +1702,8 @@ export type Spin73Warning =
   | "lengthOutsideComparisons"
   | "noseOutsideComparisons"
   | "boattailOutsideComparisons"
+  | "meplatOutsideComparisons"
+  | "bandOutsideComparisons"
   | "other";
 
 /**
@@ -1708,19 +1727,25 @@ export interface Spin73Node {
    * the sign is inferred from the report's relation between the Magnus
    * moment, its centre of pressure and the Magnus force. Used by the
    * Bradley and Lieske–Reiter yaw of repose and by the
-   * six-degree-of-freedom model. The report gives no probable error for it.
+   * six-degree-of-freedom model. The report gives no probable error for
+   * it. Its boattail term has been checked against the report's sample
+   * cases only conditionally on input digits that are doubtful in the
+   * available copy of the report.
    */
   readonly magnusForce: number;
   /**
-   * Centre of pressure of the Magnus force at small yaw, calibres aft of
-   * the nose tip; `null` for a body longer than 6 calibres.
+   * Centre of pressure of the Magnus force at small yaw (the report
+   * labels it "at 1° yaw or less"), calibres aft of the nose tip; `null`
+   * for a body longer than 6 calibres. Checked against the report's
+   * sample cases only conditionally on input digits that are doubtful in
+   * the available copy of the report.
    */
   readonly magnusCenterOfPressure: number | null;
   /**
    * Magnus moment coefficient C_Mpα about the centre of gravity at small
-   * yaw; `null` for a body longer than 6 calibres. Not valid at larger
-   * yaw: in the report's own sample outputs the value at 5° can have the
-   * opposite sign. Checked against the report's sample cases only
+   * yaw; `null` for a body longer than 6 calibres. The report labels it
+   * the "zero yaw" coefficient. Not valid at larger yaw: in the report's
+   * own sample outputs the value at 5° can have the opposite sign. Checked against the report's sample cases only
    * conditionally on input digits that are doubtful in the available copy
    * of the report.
    */
@@ -1729,7 +1754,10 @@ export interface Spin73Node {
    * Pitch damping moment coefficient sum C_Mq + C_Mα̇; negative when it
    * damps; `null` for a boattailed body from Mach 1.1 to 2.5. The report
    * does not say that its damping moment coefficient is the sum; it is
-   * taken as the sum by its role in the report's stability formulas.
+   * taken as the sum by its role in the report's stability formulas. For
+   * a boattailed body it has been checked against the report's sample
+   * cases only conditionally on input digits that are doubtful in the
+   * available copy of the report.
    */
   readonly pitchDamping: number | null;
 }

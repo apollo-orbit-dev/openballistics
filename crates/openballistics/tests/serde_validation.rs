@@ -324,6 +324,37 @@ fn spin73_geometry_round_trips_and_is_validated() {
             "{bad}"
         );
     }
+    // The stated meplat and band diameters are kept and validated; older
+    // data without them still reads.
+    let detailed = boattailed
+        .with_meplat_diameter(0.12)
+        .unwrap()
+        .with_band_diameter(1.02)
+        .unwrap();
+    let json = serde_json::to_string(&detailed).unwrap();
+    let back: Spin73Geometry = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, detailed);
+    for (from, to) in [
+        ("\"meplat_diameter\":0.12", "\"meplat_diameter\":0.36"),
+        ("\"band_diameter\":1.02", "\"band_diameter\":1.07"),
+    ] {
+        assert!(json.contains(from), "{json}");
+        let bad = json.replace(from, to);
+        assert!(
+            serde_json::from_str::<Spin73Geometry>(&bad).is_err(),
+            "{bad}"
+        );
+    }
+    let bare = r#"{"reference_diameter":0.105,"total_length":4.7,"nose_length":2.3,"boattail_length":0.5,"center_of_gravity":2.98}"#;
+    assert!(
+        serde_json::to_string(&boattailed)
+            .unwrap()
+            .contains("\"reference_diameter\":0.105")
+    );
+    assert_eq!(
+        serde_json::from_str::<Spin73Geometry>(bare).unwrap(),
+        boattailed
+    );
     for c in [
         Spin73Coefficient::SpinDamping,
         Spin73Coefficient::MagnusForce,
