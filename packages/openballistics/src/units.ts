@@ -201,10 +201,10 @@ export const toPoundsPerSquareInch = (kilogramsPerSquareMeter: number): number =
 
 // Volume (m³).
 
-/** Cubic centimetres to m³ (exact). */
-export const fromCubicCentimeters = (value: number): number => value * 1e-6;
-/** m³ to cubic centimetres. */
-export const toCubicCentimeters = (cubicMeters: number): number => cubicMeters / 1e-6;
+/** Cubic centimetres to m³ (1 cm³ = 10⁻⁶ m³ exactly; correctly rounded). */
+export const fromCubicCentimeters = (value: number): number => value / 1e6;
+/** m³ to cubic centimetres (correctly rounded). */
+export const toCubicCentimeters = (cubicMeters: number): number => cubicMeters * 1e6;
 /** Cubic inches to m³ (exact). */
 export const fromCubicInches = (value: number): number =>
   value * (METERS_PER_INCH * METERS_PER_INCH * METERS_PER_INCH);

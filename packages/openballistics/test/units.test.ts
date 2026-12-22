@@ -72,6 +72,10 @@ describe("units", () => {
     expect(rel(units.toCubicCentimeters(units.fromCubicInches(1)), 16.387064)).toBeLessThan(1e-15);
     expect(rel(units.toCubicCentimeters(1), 1e6)).toBeLessThan(1e-15);
     expect(rel(units.toCubicInches(units.fromCubicCentimeters(16.387064)), 1)).toBeLessThan(1e-15);
+    // Correctly rounded, as in the Rust library: dividing by the exact 1e6.
+    // (5 * 1e-6 is 4.9999999999999996e-6; 0.000019 / 1e-6 is 19.000000000000004.)
+    expect(units.fromCubicCentimeters(5)).toBe(0.000005);
+    expect(units.toCubicCentimeters(0.000019)).toBe(19);
   });
 
   it("moment of inertia and angular velocity definitions", () => {

@@ -641,14 +641,17 @@ quantity!(
 
 impl Volume {
     /// Creates a volume from cubic centimetres (1 cm³ = 10⁻⁶ m³ exactly).
+    ///
+    /// Divides by 10⁶, which is exact in binary, so the result is the
+    /// correctly rounded value; 10⁻⁶ is not exact in binary.
     #[must_use]
     pub fn from_cubic_centimeters(value: f64) -> Self {
-        Self(value * 1e-6)
+        Self(value / 1e6)
     }
-    /// Returns the volume in cubic centimetres.
+    /// Returns the volume in cubic centimetres (correctly rounded).
     #[must_use]
     pub fn cubic_centimeters(self) -> f64 {
-        self.0 / 1e-6
+        self.0 * 1e6
     }
     /// Creates a volume from cubic inches (exact: (0.0254 m)³).
     #[must_use]
@@ -832,6 +835,18 @@ mod tests {
                 Volume::from_cubic_centimeters(16.387_064).cubic_inches(),
                 1.0
             ) < 1e-15
+        );
+        // Correctly rounded: 5 cm³ is the double nearest 0.000005 m³
+        // (multiplying by the inexact 1e-6 gives 4.9999999999999996e-6),
+        // and 0.000019 m³ the double nearest 19 cm³ (dividing by 1e-6
+        // gives 19.000000000000004).
+        assert_eq!(
+            Volume::from_cubic_centimeters(5.0).cubic_meters(),
+            0.000_005
+        );
+        assert_eq!(
+            Volume::from_cubic_meters(0.000_019).cubic_centimeters(),
+            19.0
         );
     }
 
