@@ -48,6 +48,12 @@ import type {
   ReferenceProjectileId,
   ReferenceSpinProperties,
   Shot,
+  Moore72Coefficient,
+  Moore72Estimate,
+  Moore72Geometry,
+  Moore72Node,
+  Moore72TableOptions,
+  Pair,
   Spin73Coefficient,
   Spin73Estimate,
   Spin73Geometry,
@@ -541,6 +547,120 @@ export function spin73CoefficientTable(
   options?: Spin73TableOptions,
 ): CoefficientTable {
   return call(() => wasm.spin73CoefficientTable(geometry, coefficient, options));
+}
+
+/** The closed Mach interval over which {@link estimateMoore72} is offered. */
+export const MOORE72_MACH_RANGE: Pair = Object.freeze([0, 1.18] as const);
+
+/**
+ * The closed Mach interval of the sample output printed in the report
+ * behind {@link estimateMoore72}. Outside it no printed result checks the
+ * estimator.
+ */
+export const MOORE72_SAMPLE_MACH_SPAN: Pair = Object.freeze([0.5, 1.05] as const);
+
+/**
+ * Estimates the zero-yaw normal-force slope, its centre of pressure and
+ * the pitching and overturning moment slopes of a body from Mach 0 to
+ * 1.18, from its geometry: a partial port of the empirical normal-force
+ * routine (`NORMFO`) of the program listed in F. G. Moore, *Body Alone
+ * Aerodynamics of Guided and Unguided Projectiles at Subsonic, Transonic
+ * and Supersonic Mach Numbers*, NWL Technical Report TR-2796, U.S. Naval
+ * Weapons Laboratory (November 1972). **Experimental**: it may change in a
+ * minor release.
+ *
+ * This is an empirical fit to artillery shells, not a physical model, and
+ * nothing in the library uses it unless you call it and pass its tables
+ * on. Read before use:
+ *
+ * - Offered for one class of body only: a nose that starts at a flat
+ *   meplat, one cylindrical afterbody and one conical boattail (see
+ *   {@link Moore72Geometry}). A pointed nose, a rounded nose cap, a nose
+ *   of several segments, a body without a boattail or without a cylinder,
+ *   a flare, a boattail that is not one cone or is shallower than one
+ *   degree, an afterbody longer than 8 calibres, and a rotating band or
+ *   any step are refused with a {@link NotAvailableError} that names what
+ *   was found. Nothing above Mach 1.18, no drag, and no coefficient that
+ *   depends on spin or pitching rate.
+ * - Accuracy: the report gives no error statistics for this routine; in
+ *   words it claims about ninety percent or better for the force
+ *   coefficients of most configurations, for artillery shells. Compared
+ *   for this library with spark-range measurements of six small-arms
+ *   bullets (7.62 mm and caliber .50), the estimate is rough: below Mach
+ *   1.05 the lift force slope has an rms error of 14 % and the
+ *   overturning moment slope 11 % (mean +6 %); from Mach 1.05 to 1.16
+ *   the lift is 19 % low and the overturning moment 23 % high on average.
+ *   Where measured coefficients exist, use them.
+ * - Two departures from the printed listing: one table entry printed
+ *   without its decimal point is used as 0.115 (for an afterbody shorter
+ *   than 1.5 calibres this differs from the program as it ran, by up to
+ *   0.115 in the normal-force slope at Mach 0.8), and the nose volume and
+ *   nose-end slope are exact instead of coming from the program's grid of
+ *   body points (at most 0.0016 in the moment slope for the report's
+ *   sample case).
+ * - A boattail steeper than about six degrees is computed as one of five
+ *   degrees whatever its angle; that is the method's rule
+ *   (`"boattailAngleLimited"`).
+ *
+ * Results are approximate simulations; verify them independently before
+ * any real-world use.
+ *
+ * @param geometry - The body, in one of four forms.
+ * @returns The estimate at the Mach numbers of the library's grid, the
+ *   body as the estimator reads it, and warnings.
+ * @throws {@link NotAvailableError} (kind `Moore72GeometryWithheld`, with
+ *   `feature` and `reason`) for a body outside the offered class;
+ *   {@link InvalidInputError} for an invalid geometry.
+ */
+export function estimateMoore72(geometry: Moore72Geometry): Moore72Estimate {
+  return call(() => wasm.estimateMoore72(geometry));
+}
+
+/**
+ * The Moore 1972 estimate (see {@link estimateMoore72}) at one Mach number
+ * from 0 to 1.18: the method evaluated there, not an interpolation.
+ * **Experimental.**
+ *
+ * @param geometry - The body.
+ * @param mach - Mach number, 0 to 1.18.
+ * @throws {@link OutOfRangeError} (kind `MachOutOfRange`) outside Mach 0
+ *   to 1.18; otherwise as {@link estimateMoore72}.
+ */
+export function moore72CoefficientsAt(geometry: Moore72Geometry, mach: number): Moore72Node {
+  return call(() => wasm.moore72CoefficientsAt(geometry, mach));
+}
+
+/**
+ * A coefficient table from the Moore 1972 estimate (see
+ * {@link estimateMoore72}), ready to use as the `liftForce` or
+ * `overturningMoment` field of a projectile's `spin`. **Experimental.**
+ *
+ * - `"overturningMoment"`: the slope about the centre of gravity, by exact
+ *   transfer from the nose.
+ * - `"liftForce"`: C_Lα = C_Nα − C_D0, exact at zero yaw, with C_D0 from
+ *   `options.drag`, which must be the projectile's own zero-yaw drag
+ *   model. The drag coefficient is 10 to 30 % of the normal-force slope,
+ *   so the table depends on the drag model to that extent.
+ *
+ * The table covers Mach 0 to 1.18 only and is never extrapolated: using it
+ * above Mach 1.18 is an {@link OutOfRangeError}. A trajectory that starts
+ * faster needs a table from another source above Mach 1.18; join the
+ * points of both into one table. Between its Mach numbers the table gives
+ * this library's interpolation, within 0.001 of the method itself.
+ *
+ * @param geometry - The body.
+ * @param coefficient - The coefficient to tabulate.
+ * @param options - The drag model (for the lift force) and interpolation.
+ * @throws {@link InvalidInputError} for `"liftForce"` without
+ *   `options.drag`; {@link OutOfRangeError} if the drag model does not
+ *   cover Mach 0 to 1.18; otherwise as {@link estimateMoore72}.
+ */
+export function moore72CoefficientTable(
+  geometry: Moore72Geometry,
+  coefficient: Moore72Coefficient,
+  options?: Moore72TableOptions,
+): CoefficientTable {
+  return call(() => wasm.moore72CoefficientTable(geometry, coefficient, options));
 }
 
 /**

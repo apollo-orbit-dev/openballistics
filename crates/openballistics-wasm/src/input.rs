@@ -23,6 +23,7 @@ use openballistics::drag::{
     Interpolation, SmallSphereDrag,
 };
 use openballistics::effects::{EarthRotation, MuzzleConditions};
+use openballistics::estimation::moore72::{Moore72Coefficient, Moore72Geometry};
 use openballistics::estimation::spin73::{Spin73Coefficient, Spin73Geometry};
 use openballistics::estimation::{Body, BoundaryLayer, Curvature, Profile, ProjectileGeometry};
 use openballistics::gravity::NormalGravity;
@@ -1645,4 +1646,170 @@ pub struct Spin73TableOptions {
     /// absent for all 17 Mach numbers.
     #[serde(default)]
     pub mach_range: Option<(f64, f64)>,
+}
+
+/// Projectile geometry for the Moore 1972 normal-force estimator, in one
+/// of four forms.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Moore72GeometryInput {
+    /// The exact profile of the body.
+    Profile {
+        /// The profile, m.
+        profile: ProfileInput,
+        /// Axial coordinate of the centre of gravity in the coordinate of
+        /// the profile, m.
+        center_of_gravity: f64,
+    },
+    /// The drag estimator's description of the body.
+    Geometry {
+        /// The geometry.
+        geometry: ProjectileGeometryInput,
+        /// Centre of gravity, calibres aft of the meplat face.
+        center_of_gravity_calibers: f64,
+    },
+    /// A table of profile points.
+    Points {
+        /// Reference diameter, m.
+        reference_diameter: f64,
+        /// The `[x, radius]` points, calibres.
+        points: Vec<(f64, f64)>,
+        /// The number of points along the nose: a whole number. (Read as
+        /// a number because a field of a tagged object arrives as one.)
+        nose_point_count: f64,
+        /// Centre of gravity, calibres aft of the first point.
+        center_of_gravity_calibers: f64,
+    },
+    /// The numbers the routine reads, stated directly.
+    Dimensions {
+        /// Reference diameter, m.
+        reference_diameter: f64,
+        /// Nose length, calibres.
+        nose_length: f64,
+        /// Slope of the profile at the aft end of the nose.
+        nose_end_slope: f64,
+        /// Nose volume, cubic calibres.
+        nose_volume: f64,
+        /// Afterbody length, calibres.
+        afterbody_length: f64,
+        /// Boattail length, calibres.
+        boattail_length: f64,
+        /// Base diameter, calibres.
+        base_diameter: f64,
+        /// Centre of gravity, calibres aft of the meplat face.
+        center_of_gravity_calibers: f64,
+        /// Meplat diameter, calibres; absent if not stated.
+        #[serde(default)]
+        meplat_diameter: Option<f64>,
+    },
+}
+
+impl Moore72GeometryInput {
+    /// Builds the core value.
+    ///
+    /// # Errors
+    ///
+    /// Any error of the core constructors.
+    pub fn build(&self) -> Result<Moore72Geometry, BindingError> {
+        Ok(match self {
+            Self::Profile {
+                profile,
+                center_of_gravity,
+            } => Moore72Geometry::from_profile(
+                &profile.build()?,
+                Length::from_meters(*center_of_gravity),
+            )?,
+            Self::Geometry {
+                geometry,
+                center_of_gravity_calibers,
+            } => Moore72Geometry::from_geometry(&geometry.build()?, *center_of_gravity_calibers)?,
+            Self::Points {
+                reference_diameter,
+                points,
+                nose_point_count,
+                center_of_gravity_calibers,
+            } => {
+                let count = *nose_point_count;
+                let whole = (0.0..=9_007_199_254_740_992.0).contains(&count) && count % 1.0 == 0.0;
+                if !whole {
+                    return Err(BindingError::InvalidInput(format!(
+                        "geometry.nosePointCount: expected a whole number of points, got {count}"
+                    )));
+                }
+                // Exact: a whole number of at most 2^53.
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let count = count as usize;
+                Moore72Geometry::from_points(
+                    Length::from_meters(*reference_diameter),
+                    points,
+                    count,
+                    *center_of_gravity_calibers,
+                )?
+            }
+            Self::Dimensions {
+                reference_diameter,
+                nose_length,
+                nose_end_slope,
+                nose_volume,
+                afterbody_length,
+                boattail_length,
+                base_diameter,
+                center_of_gravity_calibers,
+                meplat_diameter,
+            } => {
+                let geometry = Moore72Geometry::new(
+                    Length::from_meters(*reference_diameter),
+                    *nose_length,
+                    *nose_end_slope,
+                    *nose_volume,
+                    *afterbody_length,
+                    *boattail_length,
+                    *base_diameter,
+                    *center_of_gravity_calibers,
+                )?;
+                match meplat_diameter {
+                    Some(diameter) => geometry.with_meplat_diameter(*diameter)?,
+                    None => geometry,
+                }
+            }
+        })
+    }
+}
+
+/// A coefficient of the Moore 1972 estimator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Moore72CoefficientInput {
+    /// Lift force coefficient slope; needs a drag model.
+    LiftForce,
+    /// Overturning moment coefficient slope about the centre of gravity.
+    OverturningMoment,
+}
+
+impl Moore72CoefficientInput {
+    /// The core value.
+    #[must_use]
+    pub fn build(self) -> Moore72Coefficient {
+        match self {
+            Self::LiftForce => Moore72Coefficient::LiftForce,
+            Self::OverturningMoment => Moore72Coefficient::OverturningMoment,
+        }
+    }
+}
+
+/// Options for building a coefficient table from a Moore 1972 estimate.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Moore72TableOptions {
+    /// The projectile's zero-yaw drag model; required for the lift force.
+    #[serde(default)]
+    pub drag: Option<DragInput>,
+    /// The interpolation method.
+    #[serde(default)]
+    pub interpolation: InterpolationInput,
 }

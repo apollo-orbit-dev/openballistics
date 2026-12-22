@@ -1162,3 +1162,264 @@ fn spin73_estimate_is_the_core_estimate() {
         "InvalidParameter"
     );
 }
+
+#[test]
+fn moore72_estimate_is_the_core_estimate() {
+    use openballistics::drag::G7Drag;
+    use openballistics::estimation::Profile;
+    use openballistics::estimation::moore72::{
+        MACH_NUMBERS, Moore72Geometry, coefficients_at, estimate_coefficients,
+    };
+    use openballistics_wasm::input::{
+        Moore72CoefficientInput, Moore72GeometryInput, Moore72TableOptions,
+    };
+    use openballistics_wasm::output::Moore72WarningOutput;
+
+    // A cone frustum nose, a cylinder and a boattail; one calibre = 0.1 m.
+    let input: Moore72GeometryInput = read(
+        r#"{ "kind": "profile",
+             "profile": { "start": { "x": 0.0, "radius": 0.01 },
+                          "segments": [ { "kind": "line", "x": 0.25, "radius": 0.05 },
+                                        { "kind": "line", "x": 0.45, "radius": 0.05 },
+                                        { "kind": "line", "x": 0.5, "radius": 0.04 } ] },
+             "centerOfGravity": 0.29 }"#,
+    )
+    .unwrap();
+    let m = Length::from_meters;
+    let profile = Profile::builder(m(0.0), m(0.01))
+        .line_to(m(0.25), m(0.05))
+        .line_to(m(0.45), m(0.05))
+        .line_to(m(0.5), m(0.04))
+        .build()
+        .unwrap();
+    let geometry = Moore72Geometry::from_profile(&profile, m(0.29)).unwrap();
+    assert_eq!(input.build().unwrap(), geometry);
+    let core = estimate_coefficients(&geometry);
+    let output = api::estimate_moore72(&input).unwrap();
+    assert_eq!(output.nodes.len(), MACH_NUMBERS.len());
+    for (o, c) in output.nodes.iter().zip(core.nodes()) {
+        assert_eq!(
+            (
+                o.mach,
+                o.normal_force_slope,
+                o.center_of_pressure,
+                o.pitching_moment_slope_about_nose,
+                o.overturning_moment_slope,
+                o.nose_normal_force_slope,
+                o.afterbody_normal_force_slope,
+                o.boattail_normal_force_slope,
+                o.within_sample_mach_span,
+            ),
+            (
+                c.mach,
+                c.normal_force_slope,
+                c.center_of_pressure,
+                c.pitching_moment_slope_about_nose,
+                c.overturning_moment_slope,
+                c.nose_normal_force_slope,
+                c.afterbody_normal_force_slope,
+                c.boattail_normal_force_slope,
+                c.within_sample_mach_span,
+            )
+        );
+    }
+    assert_eq!(output.mach_range, (0.0, 1.18));
+    assert_eq!(output.sample_mach_span, (0.5, 1.05));
+    assert_eq!(output.geometry.reference_diameter, 0.1);
+    assert_eq!(output.geometry.nose_end_slope, geometry.nose_end_slope());
+    assert_eq!(output.geometry.nose_volume, geometry.nose_volume());
+    assert_eq!(output.geometry.effective_boattail_slope, -0.0872);
+    assert_eq!(output.geometry.meplat_diameter, geometry.meplat_diameter());
+    // The boattail slope is −0.2: limited, and the warning carries both.
+    assert_eq!(output.warnings.len(), 2);
+    match output.warnings[0] {
+        Moore72WarningOutput::BoattailAngleLimited {
+            given_slope,
+            used_slope,
+        } => {
+            assert!((given_slope - -0.2).abs() < 1e-14);
+            assert_eq!(used_slope, -0.0872);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        output.warnings[1],
+        Moore72WarningOutput::AboveSampleMachSpan {
+            above: 1.05,
+            to: 1.18
+        }
+    );
+    let json = serde_json::to_string(&output.warnings).unwrap();
+    assert!(
+        json.contains(r#"{"kind":"aboveSampleMachSpan","above":1.05,"to":1.18}"#),
+        "{json}"
+    );
+    assert!(json.contains(r#""kind":"boattailAngleLimited","givenSlope":"#));
+
+    let at = api::moore72_coefficients_at(&input, 0.83).unwrap();
+    let core_at = coefficients_at(&geometry, 0.83).unwrap();
+    assert_eq!(at.normal_force_slope, core_at.normal_force_slope);
+    assert_eq!(
+        at.overturning_moment_slope,
+        core_at.overturning_moment_slope
+    );
+    assert_eq!(
+        ErrorObject::from(&api::moore72_coefficients_at(&input, 1.19).unwrap_err()).kind,
+        "MachOutOfRange"
+    );
+
+    // Tables.
+    let moment = api::moore72_coefficient_table(
+        &input,
+        Moore72CoefficientInput::OverturningMoment,
+        &Moore72TableOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(moment.interpolation, "monotoneCubic");
+    assert_eq!(
+        moment.points,
+        core.overturning_moment_table(Interpolation::MonotoneCubic)
+            .unwrap()
+            .points()
+            .collect::<Vec<_>>()
+    );
+    let options: Moore72TableOptions =
+        read(r#"{ "drag": { "kind": "g7" }, "interpolation": "linear" }"#).unwrap();
+    let lift = api::moore72_coefficient_table(&input, Moore72CoefficientInput::LiftForce, &options)
+        .unwrap();
+    assert_eq!(lift.interpolation, "linear");
+    assert_eq!(
+        lift.points,
+        core.lift_force_table(&G7Drag::new(), Interpolation::Linear)
+            .unwrap()
+            .points()
+            .collect::<Vec<_>>()
+    );
+    // The lift force without a drag model is an invalid input.
+    let error = api::moore72_coefficient_table(
+        &input,
+        Moore72CoefficientInput::LiftForce,
+        &Moore72TableOptions::default(),
+    )
+    .unwrap_err();
+    assert_eq!(ErrorObject::from(&error).kind, "InvalidInput");
+    assert!(read::<Moore72TableOptions>(r#"{ "machRange": [0, 1] }"#).is_err());
+}
+
+#[test]
+fn moore72_geometry_forms_reach_the_core_constructors() {
+    use openballistics::estimation::moore72::Moore72Geometry;
+    use openballistics::estimation::{BoundaryLayer, ProjectileGeometry};
+    use openballistics_wasm::input::Moore72GeometryInput;
+
+    let described: Moore72GeometryInput = read(
+        r#"{ "kind": "geometry",
+             "geometry": { "referenceDiameter": 0.1, "totalLength": 5.0, "noseLength": 2.5,
+                           "headshape": 0.5, "boundaryLayer": "turbulentTurbulent",
+                           "boattailLength": 0.5, "baseDiameter": 0.9, "meplatDiameter": 0.2 },
+             "centerOfGravityCalibers": 2.9 }"#,
+    )
+    .unwrap();
+    let core = ProjectileGeometry::new(
+        Length::from_meters(0.1),
+        5.0,
+        2.5,
+        0.5,
+        BoundaryLayer::TurbulentTurbulent,
+    )
+    .unwrap()
+    .with_boattail(0.5, 0.9)
+    .unwrap()
+    .with_meplat_diameter(0.2)
+    .unwrap();
+    assert_eq!(
+        described.build().unwrap(),
+        Moore72Geometry::from_geometry(&core, 2.9).unwrap()
+    );
+
+    let points = [
+        (0.0, 0.0828),
+        (0.3950, 0.1711),
+        (0.7900, 0.2498),
+        (1.1849, 0.3188),
+        (1.5800, 0.3784),
+        (1.9749, 0.4287),
+        (2.3700, 0.4698),
+        (2.7499, 0.5),
+        (4.1997, 0.5),
+        (5.2, 0.3683),
+    ];
+    let table: Moore72GeometryInput = read(
+        r#"{ "kind": "points", "referenceDiameter": 0.127, "nosePointCount": 8,
+             "points": [[0.0, 0.0828], [0.3950, 0.1711], [0.7900, 0.2498], [1.1849, 0.3188],
+                        [1.5800, 0.3784], [1.9749, 0.4287], [2.3700, 0.4698], [2.7499, 0.5],
+                        [4.1997, 0.5], [5.2, 0.3683]],
+             "centerOfGravityCalibers": 2.9 }"#,
+    )
+    .unwrap();
+    assert_eq!(
+        table.build().unwrap(),
+        Moore72Geometry::from_points(Length::from_meters(0.127), &points, 8, 2.9).unwrap()
+    );
+
+    let stated = r#"{ "kind": "dimensions", "referenceDiameter": 0.1, "noseLength": 2.5,
+        "noseEndSlope": 0.16, "noseVolume": 0.81, "afterbodyLength": 2.0,
+        "boattailLength": 0.5, "baseDiameter": 0.9, "centerOfGravityCalibers": 2.9"#;
+    let plain: Moore72GeometryInput = read(&format!("{stated} }}")).unwrap();
+    let core = Moore72Geometry::new(
+        Length::from_meters(0.1),
+        2.5,
+        0.16,
+        0.81,
+        2.0,
+        0.5,
+        0.9,
+        2.9,
+    )
+    .unwrap();
+    assert_eq!(plain.build().unwrap(), core);
+    let with_meplat: Moore72GeometryInput =
+        read(&format!("{stated}, \"meplatDiameter\": 0.6 }}")).unwrap();
+    assert_eq!(
+        with_meplat.build().unwrap(),
+        core.with_meplat_diameter(0.6).unwrap()
+    );
+    // A point count that is not a whole number is an invalid input.
+    let fractional: Moore72GeometryInput = read(
+        r#"{ "kind": "points", "referenceDiameter": 0.127, "nosePointCount": 7.5,
+             "points": [[0.0, 0.1], [1.0, 0.5]], "centerOfGravityCalibers": 0.5 }"#,
+    )
+    .unwrap();
+    assert_eq!(
+        ErrorObject::from(&fractional.build().unwrap_err()).kind,
+        "InvalidInput"
+    );
+    // An unknown field or kind is rejected.
+    assert!(read::<Moore72GeometryInput>(&format!("{stated}, \"bandDiameter\": 1.02 }}")).is_err());
+    assert!(read::<Moore72GeometryInput>(r#"{ "kind": "sketch" }"#).is_err());
+
+    // A withheld body carries the feature and the reason.
+    let long: Moore72GeometryInput = read(
+        &stated
+            .replace("\"afterbodyLength\": 2.0", "\"afterbodyLength\": 9.0")
+            .add_close(),
+    )
+    .unwrap();
+    let object = ErrorObject::from(&api::estimate_moore72(&long).unwrap_err());
+    assert_eq!(object.kind, "Moore72GeometryWithheld");
+    assert_eq!(object.feature, Some("an afterbody longer than 8 calibres"));
+    assert!(object.reason.is_some());
+    assert!(object.message.contains("not offered for"));
+}
+
+/// Closes a JSON object written without its last brace.
+trait AddClose {
+    fn add_close(self) -> String;
+}
+
+impl AddClose for String {
+    fn add_close(mut self) -> String {
+        self.push_str(" }");
+        self
+    }
+}

@@ -42,9 +42,10 @@ use crate::analysis::{AnalysisInput, ConfigurationInput, TruingInput, VelocityAt
 use crate::error::{BindingError, ErrorObject};
 use crate::input::{
     AtmosphereInput, BodyInput, CoefficientsInput, DragInput, EstimatedDragTableOptions,
-    MuzzleConditionsInput, MuzzleVelocityInput, ProfileInput, ProjectileGeometryInput, ShotInput,
-    Spin73CoefficientInput, Spin73GeometryInput, Spin73TableOptions, SpinInput,
-    StabilityParametersInput, ZeroOffsetInput, describe,
+    Moore72CoefficientInput, Moore72GeometryInput, Moore72TableOptions, MuzzleConditionsInput,
+    MuzzleVelocityInput, ProfileInput, ProjectileGeometryInput, ShotInput, Spin73CoefficientInput,
+    Spin73GeometryInput, Spin73TableOptions, SpinInput, StabilityParametersInput, ZeroOffsetInput,
+    describe,
 };
 use crate::value::Value;
 
@@ -270,6 +271,67 @@ pub fn spin73_coefficient_table_js(
         &geometry,
         coefficient,
         options,
+    ))
+}
+
+/// The Moore 1972 estimate of the normal-force slope, centre of pressure
+/// and moment slopes of a geometry below Mach 1.2. See
+/// `openballistics::estimation::moore72::estimate_coefficients`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = estimateMoore72)]
+pub fn estimate_moore72_js(geometry: JsValue) -> Result<JsValue, JsValue> {
+    let geometry: Moore72GeometryInput = from_js("geometry", geometry)?;
+    // A meplat diameter that is not stated is `null`, not a missing field.
+    api::estimate_moore72(&geometry)
+        .map_err(|e| error_to_js(&e))?
+        .serialize(
+            &serde_wasm_bindgen::Serializer::new()
+                .serialize_maps_as_objects(true)
+                .serialize_missing_as_null(true),
+        )
+        .map_err(|e| error_to_js(&describe("result", &e)))
+}
+
+/// The Moore 1972 estimate at one Mach number. See
+/// `openballistics::estimation::moore72::coefficients_at`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = moore72CoefficientsAt)]
+pub fn moore72_coefficients_at_js(geometry: JsValue, mach: f64) -> Result<JsValue, JsValue> {
+    let geometry: Moore72GeometryInput = from_js("geometry", geometry)?;
+    to_js(api::moore72_coefficients_at(&geometry, mach))
+}
+
+/// A coefficient table (a coefficient table input object) of one Moore
+/// 1972 coefficient. See
+/// `openballistics::estimation::moore72::Moore72Estimate::lift_force_table`
+/// and `overturning_moment_table`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = moore72CoefficientTable)]
+pub fn moore72_coefficient_table_js(
+    geometry: JsValue,
+    coefficient: JsValue,
+    options: JsValue,
+) -> Result<JsValue, JsValue> {
+    let geometry: Moore72GeometryInput = from_js("geometry", geometry)?;
+    let coefficient: Moore72CoefficientInput = from_js("coefficient", coefficient)?;
+    let options: Moore72TableOptions = if options.is_undefined() || options.is_null() {
+        Moore72TableOptions::default()
+    } else {
+        from_js("options", options)?
+    };
+    to_js(api::moore72_coefficient_table(
+        &geometry,
+        coefficient,
+        &options,
     ))
 }
 

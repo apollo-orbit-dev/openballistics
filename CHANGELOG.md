@@ -28,7 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   coefficients of six bullets (rms 11 to 14 % below Mach 1.05; lift about
   19 % low and overturning moment about 23 % high from Mach 1.05 to
   1.16).
-- Example `moore72_coefficients`.
+- JavaScript: `estimateMoore72`, `moore72CoefficientsAt`,
+  `moore72CoefficientTable`, `MOORE72_MACH_RANGE` and
+  `MOORE72_SAMPLE_MACH_SPAN`, with the error kind
+  `Moore72GeometryWithheld` thrown as a `NotAvailableError`.
+- Examples `moore72_coefficients` (Rust) and `moore72-coefficients.ts`.
 
 ## [0.11.0] - 2026-12-22
 

@@ -11,6 +11,10 @@ use alloc::vec::Vec;
 use openballistics::atmosphere::Atmosphere;
 use openballistics::drag::{DragModel, Interpolation};
 use openballistics::effects::aerodynamic_jump as core_jump;
+use openballistics::estimation::moore72::{
+    Moore72Coefficient, coefficients_at as core_moore72_at,
+    estimate_coefficients as core_estimate_moore72,
+};
 use openballistics::estimation::spin73::estimate_coefficients as core_estimate_spin73;
 use openballistics::estimation::{Profile, estimate_drag as core_estimate_drag};
 use openballistics::gravity::normal_gravity as core_normal_gravity;
@@ -23,14 +27,16 @@ use openballistics::units::{
 use crate::error::BindingError;
 use crate::input::{
     AtmosphereInput, BodyInput, CoefficientsInput, DragInput, EstimatedDragTableOptions,
-    InterpolationInput, MuzzleConditionsInput, MuzzleVelocityInput, ProfileInput,
-    ProjectileGeometryInput, ShotInput, Spin73CoefficientInput, Spin73GeometryInput,
-    Spin73TableOptions, SpinInput, StabilityParametersInput, ZeroOffsetInput,
+    InterpolationInput, Moore72CoefficientInput, Moore72GeometryInput, Moore72TableOptions,
+    MuzzleConditionsInput, MuzzleVelocityInput, ProfileInput, ProjectileGeometryInput, ShotInput,
+    Spin73CoefficientInput, Spin73GeometryInput, Spin73TableOptions, SpinInput,
+    StabilityParametersInput, ZeroOffsetInput,
 };
 use crate::output::{
     AerodynamicJumpOutput, AirOutput, DragEstimateOutput, DragTableOutput, LeadOutput,
-    LinearStabilityOutput, MassPropertiesOutput, ProfileOutput, Spin73CoefficientTableOutput,
-    Spin73EstimateOutput, TrajectoryPointOutput, ZeroSolutionOutput,
+    LinearStabilityOutput, MassPropertiesOutput, Moore72EstimateOutput, Moore72NodeOutput,
+    ProfileOutput, Spin73CoefficientTableOutput, Spin73EstimateOutput, TrajectoryPointOutput,
+    ZeroSolutionOutput,
 };
 
 /// The trajectory at distances `ranges` (m) along the line of sight.
@@ -350,6 +356,67 @@ pub fn spin73_coefficient_table(
             estimate.coefficient_table_between(coefficient.build(), min, max, interpolation)?
         }
         None => estimate.coefficient_table(coefficient.build(), interpolation)?,
+    };
+    Ok(Spin73CoefficientTableOutput {
+        points: table.points().collect(),
+        interpolation: name,
+    })
+}
+
+/// The Moore 1972 estimate of the normal-force slope, centre of pressure
+/// and moment slopes of a geometry at the Mach numbers of its grid.
+///
+/// # Errors
+///
+/// Any error building the geometry.
+pub fn estimate_moore72(
+    geometry: &Moore72GeometryInput,
+) -> Result<Moore72EstimateOutput, BindingError> {
+    Ok((&core_estimate_moore72(&geometry.build()?)).into())
+}
+
+/// The Moore 1972 estimate at one Mach number from 0 to 1.18.
+///
+/// # Errors
+///
+/// Any error building the geometry or evaluating the estimator.
+pub fn moore72_coefficients_at(
+    geometry: &Moore72GeometryInput,
+    mach: f64,
+) -> Result<Moore72NodeOutput, BindingError> {
+    Ok((&core_moore72_at(&geometry.build()?, mach)?).into())
+}
+
+/// A coefficient table of one Moore 1972 coefficient over Mach 0 to 1.18.
+/// The lift force needs `options.drag`.
+///
+/// # Errors
+///
+/// Any error building the geometry, the drag model or the table.
+pub fn moore72_coefficient_table(
+    geometry: &Moore72GeometryInput,
+    coefficient: Moore72CoefficientInput,
+    options: &Moore72TableOptions,
+) -> Result<Spin73CoefficientTableOutput, BindingError> {
+    let estimate = core_estimate_moore72(&geometry.build()?);
+    let (interpolation, name) = match options.interpolation {
+        InterpolationInput::MonotoneCubic => (Interpolation::MonotoneCubic, "monotoneCubic"),
+        InterpolationInput::Linear => (Interpolation::Linear, "linear"),
+    };
+    let table = match coefficient.build() {
+        Moore72Coefficient::OverturningMoment => {
+            estimate.overturning_moment_table(interpolation)?
+        }
+        Moore72Coefficient::LiftForce => {
+            let Some(drag) = &options.drag else {
+                return Err(BindingError::InvalidInput(
+                    "options.drag: the lift force needs the projectile's zero-yaw drag model (C_L\u{3b1} = C_N\u{3b1} \u{2212} C_D0)"
+                        .into(),
+                ));
+            };
+            estimate.lift_force_table(&drag.build()?, interpolation)?
+        }
+        _ => return Err(BindingError::Unsupported("a new Moore 1972 coefficient")),
     };
     Ok(Spin73CoefficientTableOutput {
         points: table.points().collect(),

@@ -8,6 +8,10 @@ use alloc::vec::Vec;
 use openballistics::atmosphere::Air;
 
 use openballistics::effects::AerodynamicJump;
+use openballistics::estimation::moore72::{
+    MACH_RANGE as MOORE72_MACH_RANGE, Moore72Estimate, Moore72Geometry, Moore72Node,
+    Moore72Warning, SAMPLE_MACH_SPAN as MOORE72_SAMPLE_MACH_SPAN,
+};
 use openballistics::estimation::spin73::{
     Spin73Coefficient, Spin73Estimate, Spin73Node, Spin73ReportRow, Spin73Warning,
 };
@@ -617,4 +621,197 @@ pub struct Spin73CoefficientTableOutput {
     pub points: Vec<(f64, f64)>,
     /// `monotoneCubic` or `linear`.
     pub interpolation: &'static str,
+}
+
+/// The Moore 1972 estimate at one Mach number.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Moore72NodeOutput {
+    /// Mach number.
+    pub mach: f64,
+    /// Normal-force coefficient slope.
+    pub normal_force_slope: f64,
+    /// Centre of pressure, calibres aft of the meplat face.
+    pub center_of_pressure: f64,
+    /// Pitching-moment coefficient slope about the meplat face.
+    pub pitching_moment_slope_about_nose: f64,
+    /// Overturning moment coefficient slope about the centre of gravity.
+    pub overturning_moment_slope: f64,
+    /// Nose term of the normal-force slope.
+    pub nose_normal_force_slope: f64,
+    /// Afterbody term of the normal-force slope.
+    pub afterbody_normal_force_slope: f64,
+    /// Boattail term of the normal-force slope.
+    pub boattail_normal_force_slope: f64,
+    /// Whether the Mach number is within the report's sample output.
+    pub within_sample_mach_span: bool,
+}
+
+impl From<&Moore72Node> for Moore72NodeOutput {
+    fn from(n: &Moore72Node) -> Self {
+        Self {
+            mach: n.mach,
+            normal_force_slope: n.normal_force_slope,
+            center_of_pressure: n.center_of_pressure,
+            pitching_moment_slope_about_nose: n.pitching_moment_slope_about_nose,
+            overturning_moment_slope: n.overturning_moment_slope,
+            nose_normal_force_slope: n.nose_normal_force_slope,
+            afterbody_normal_force_slope: n.afterbody_normal_force_slope,
+            boattail_normal_force_slope: n.boattail_normal_force_slope,
+            within_sample_mach_span: n.within_sample_mach_span,
+        }
+    }
+}
+
+/// A warning of a Moore 1972 estimate, with the values it concerns.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Moore72WarningOutput {
+    /// The boattail is steeper than the method credits.
+    BoattailAngleLimited {
+        /// The slope of the boattail as given.
+        given_slope: f64,
+        /// The slope used.
+        used_slope: f64,
+    },
+    /// The nose is shorter than 1.5 calibres.
+    NoseShorterThanFitted {
+        /// Nose length, calibres.
+        nose_length: f64,
+    },
+    /// The meplat is wider than 0.5 calibre.
+    MeplatLargerThanFitted {
+        /// Meplat diameter, calibres.
+        meplat_diameter: f64,
+    },
+    /// The afterbody is longer than 7 calibres.
+    AfterbodyBeyondFigure {
+        /// Afterbody length, calibres.
+        afterbody_length: f64,
+    },
+    /// Raised by every estimate: nothing printed checks the port above
+    /// Mach `above`.
+    AboveSampleMachSpan {
+        /// Upper end of the report's sample output.
+        above: f64,
+        /// Upper end of the estimator's Mach range.
+        to: f64,
+    },
+    /// A kind added to the core after this binding.
+    Other {},
+}
+
+impl From<&Moore72Warning> for Moore72WarningOutput {
+    fn from(w: &Moore72Warning) -> Self {
+        match *w {
+            Moore72Warning::BoattailAngleLimited {
+                given_slope,
+                used_slope,
+            } => Self::BoattailAngleLimited {
+                given_slope,
+                used_slope,
+            },
+            Moore72Warning::NoseShorterThanFitted { nose_length } => {
+                Self::NoseShorterThanFitted { nose_length }
+            }
+            Moore72Warning::MeplatLargerThanFitted { meplat_diameter } => {
+                Self::MeplatLargerThanFitted { meplat_diameter }
+            }
+            Moore72Warning::AfterbodyBeyondFigure { afterbody_length } => {
+                Self::AfterbodyBeyondFigure { afterbody_length }
+            }
+            Moore72Warning::AboveSampleMachSpan { above, to } => {
+                Self::AboveSampleMachSpan { above, to }
+            }
+            _ => Self::Other {},
+        }
+    }
+}
+
+/// The body as the Moore 1972 estimator reads it; lengths in calibres.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Moore72GeometryOutput {
+    /// Reference diameter, m.
+    pub reference_diameter: f64,
+    /// Total length.
+    pub total_length: f64,
+    /// Nose length.
+    pub nose_length: f64,
+    /// Slope of the profile at the aft end of the nose.
+    pub nose_end_slope: f64,
+    /// Nose volume, cubic calibres.
+    pub nose_volume: f64,
+    /// Afterbody length.
+    pub afterbody_length: f64,
+    /// Boattail length.
+    pub boattail_length: f64,
+    /// Base diameter as given.
+    pub base_diameter: f64,
+    /// Slope of the boattail as given.
+    pub boattail_slope: f64,
+    /// Base diameter after the listing's effective-boattail rule.
+    pub effective_base_diameter: f64,
+    /// Boattail slope after that rule.
+    pub effective_boattail_slope: f64,
+    /// Centre of gravity, calibres aft of the meplat face.
+    pub center_of_gravity: f64,
+    /// Meplat diameter; `null` if not stated.
+    pub meplat_diameter: Option<f64>,
+}
+
+impl From<&Moore72Geometry> for Moore72GeometryOutput {
+    fn from(g: &Moore72Geometry) -> Self {
+        Self {
+            reference_diameter: g.reference_diameter().meters(),
+            total_length: g.total_length(),
+            nose_length: g.nose_length(),
+            nose_end_slope: g.nose_end_slope(),
+            nose_volume: g.nose_volume(),
+            afterbody_length: g.afterbody_length(),
+            boattail_length: g.boattail_length(),
+            base_diameter: g.base_diameter(),
+            boattail_slope: g.boattail_slope(),
+            effective_base_diameter: g.effective_base_diameter(),
+            effective_boattail_slope: g.effective_boattail_slope(),
+            center_of_gravity: g.center_of_gravity(),
+            meplat_diameter: g.meplat_diameter(),
+        }
+    }
+}
+
+/// A Moore 1972 estimate.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Moore72EstimateOutput {
+    /// The body as the estimator reads it.
+    pub geometry: Moore72GeometryOutput,
+    /// The estimate at each Mach number of the grid.
+    pub nodes: Vec<Moore72NodeOutput>,
+    /// The warnings; never empty.
+    pub warnings: Vec<Moore72WarningOutput>,
+    /// The closed Mach interval of the estimator.
+    pub mach_range: (f64, f64),
+    /// The closed Mach interval of the report's sample output.
+    pub sample_mach_span: (f64, f64),
+}
+
+impl From<&Moore72Estimate> for Moore72EstimateOutput {
+    fn from(e: &Moore72Estimate) -> Self {
+        Self {
+            geometry: e.geometry().into(),
+            nodes: e.nodes().iter().map(Moore72NodeOutput::from).collect(),
+            warnings: e
+                .warnings()
+                .iter()
+                .map(Moore72WarningOutput::from)
+                .collect(),
+            mach_range: MOORE72_MACH_RANGE,
+            sample_mach_span: MOORE72_SAMPLE_MACH_SPAN,
+        }
+    }
 }

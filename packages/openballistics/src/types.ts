@@ -2114,3 +2114,191 @@ export interface RepeatShotScatter {
   /** The number of rounds in those nodes. */
   readonly rounds: number;
 }
+
+/**
+ * Projectile geometry for {@link estimateMoore72}, in one of four forms.
+ * The estimator is offered for one class of body: a nose that starts at a
+ * flat meplat and rises to the cylinder, one cylindrical afterbody (more
+ * than 0.01 and at most 8 calibres), and one conical boattail (at least
+ * 0.02 calibre long and steeper than one degree). The reference diameter
+ * is the diameter of the cylinder; a calibre is one reference diameter.
+ *
+ * - `"profile"`: the exact profile (m), made of a start point at a radius
+ *   above 0 (the meplat), one nose segment (a line or an arc), one line at
+ *   the largest radius (the cylinder) and one line narrowing to the base.
+ *   The slope at the end of the nose and the nose volume are exact.
+ *   `centerOfGravity` is the axial coordinate of the centre of gravity in
+ *   the coordinate of the profile, m (as `massProperties` gives it).
+ * - `"geometry"`: the drag estimator's description of the body, which must
+ *   have a meplat and a boattail and no rotating band.
+ * - `"points"`: a table of `[x, radius]` points in calibres, x increasing
+ *   from the meplat: `nosePointCount` points (at least 5) along the nose
+ *   from the edge of the meplat to the start of the cylinder (radius
+ *   exactly 0.5), then the end of the cylinder (radius exactly 0.5), then
+ *   the base. The slope and volume are those of the source report's own
+ *   five-point interpolation of the points.
+ * - `"dimensions"`: the numbers the method reads, stated directly. The
+ *   shape is not checked: you assert the body is of the class above.
+ *
+ * `centerOfGravityCalibers` is in calibres aft of the meplat face (of the
+ * first point, for `"points"`).
+ */
+export type Moore72Geometry =
+  | { readonly kind: "profile"; readonly profile: Profile; readonly centerOfGravity: number }
+  | {
+      readonly kind: "geometry";
+      readonly geometry: ProjectileGeometry;
+      readonly centerOfGravityCalibers: number;
+    }
+  | {
+      readonly kind: "points";
+      /** Reference diameter, m: positive. It does not enter the coefficients. */
+      readonly referenceDiameter: number;
+      readonly points: readonly Pair[];
+      readonly nosePointCount: number;
+      readonly centerOfGravityCalibers: number;
+    }
+  | {
+      readonly kind: "dimensions";
+      /** Reference diameter, m: positive. It does not enter the coefficients. */
+      readonly referenceDiameter: number;
+      /** Nose length, meplat face to the start of the cylinder, calibres. */
+      readonly noseLength: number;
+      /**
+       * Tangent of the angle between the profile and the axis at the aft
+       * end of the nose: 0 for a nose that meets the cylinder tangentially.
+       */
+      readonly noseEndSlope: number;
+      /** Nose volume, cubic calibres: at most π/4 times the nose length. */
+      readonly noseVolume: number;
+      /** Afterbody (cylinder) length, calibres: more than 0.01, at most 8. */
+      readonly afterbodyLength: number;
+      /** Boattail length, calibres: at least 0.02. */
+      readonly boattailLength: number;
+      /** Actual base diameter, calibres. */
+      readonly baseDiameter: number;
+      readonly centerOfGravityCalibers: number;
+      /** Meplat diameter, calibres; it enters no coefficient, only a warning. */
+      readonly meplatDiameter?: number;
+    };
+
+/** A coefficient that {@link moore72CoefficientTable} tabulates. */
+export type Moore72Coefficient = "liftForce" | "overturningMoment";
+
+/**
+ * A condition under which a Moore 1972 estimate is outside what the source
+ * report states or shows; the estimate is still computed.
+ *
+ * - `"boattailAngleLimited"`: the boattail is steeper than the method
+ *   credits (its slope less one degree is beyond −0.0872, five degrees),
+ *   so `usedSlope` was used and the estimate does not depend on the actual
+ *   angle. Every usual small-arms boattail raises this.
+ * - `"noseShorterThanFitted"`: nose shorter than 1.5 calibres, the limit
+ *   the report states for its nose term.
+ * - `"meplatLargerThanFitted"`: meplat wider than 0.5 calibre. The
+ *   report's limit is stated for spherically blunted cones and is applied
+ *   to the meplat by analogy.
+ * - `"afterbodyBeyondFigure"`: afterbody longer than 7 calibres, where the
+ *   report's figure ends.
+ * - `"aboveSampleMachSpan"`: raised by every estimate. Above Mach `above`
+ *   (1.05) and up to `to` (1.18) no printed result of the report checks
+ *   the estimator, and its comparison with measured small-arms
+ *   coefficients is at its worst.
+ * - `"other"`: a kind added to the library after this package.
+ */
+export type Moore72Warning =
+  | { readonly kind: "boattailAngleLimited"; readonly givenSlope: number; readonly usedSlope: number }
+  | { readonly kind: "noseShorterThanFitted"; readonly noseLength: number }
+  | { readonly kind: "meplatLargerThanFitted"; readonly meplatDiameter: number }
+  | { readonly kind: "afterbodyBeyondFigure"; readonly afterbodyLength: number }
+  | { readonly kind: "aboveSampleMachSpan"; readonly above: number; readonly to: number }
+  | { readonly kind: "other" };
+
+/**
+ * The Moore 1972 estimate at one Mach number, at zero yaw. Slopes are per
+ * radian, referred to the area π d²/4 and the diameter d of the cylinder.
+ */
+export interface Moore72Node {
+  /** Mach number. */
+  readonly mach: number;
+  /** Normal-force coefficient slope C_Nα: the sum of the three terms below. */
+  readonly normalForceSlope: number;
+  /**
+   * Centre of pressure of the normal force, calibres aft of the meplat
+   * face. It can be negative (ahead of the nose) near Mach 0.9 to 1.0,
+   * because the boattail term is a negative force far aft.
+   */
+  readonly centerOfPressure: number;
+  /** Pitching-moment coefficient slope about the meplat face, nose-up positive. */
+  readonly pitchingMomentSlopeAboutNose: number;
+  /**
+   * Overturning moment coefficient slope C_Mα about the centre of gravity,
+   * in this library's convention: C_Nα times the distance of the centre
+   * of gravity aft of the centre of pressure.
+   */
+  readonly overturningMomentSlope: number;
+  /** Nose term of the normal-force slope. */
+  readonly noseNormalForceSlope: number;
+  /** Afterbody term; exactly 0 below Mach 0.4, by the method's definition. */
+  readonly afterbodyNormalForceSlope: number;
+  /** Boattail term; negative. */
+  readonly boattailNormalForceSlope: number;
+  /** Whether the Mach number is within the report's sample output (0.5 to 1.05). */
+  readonly withinSampleMachSpan: boolean;
+}
+
+/** The body as the Moore 1972 estimator reads it; lengths in calibres. */
+export interface Moore72GeometrySummary {
+  /** Reference diameter, m. */
+  readonly referenceDiameter: number;
+  readonly totalLength: number;
+  readonly noseLength: number;
+  /** Slope of the profile at the aft end of the nose. */
+  readonly noseEndSlope: number;
+  /** Nose volume, cubic calibres. */
+  readonly noseVolume: number;
+  readonly afterbodyLength: number;
+  readonly boattailLength: number;
+  /** Base diameter as given. */
+  readonly baseDiameter: number;
+  /** Slope of the boattail cone as given (negative). */
+  readonly boattailSlope: number;
+  /** Base diameter after the method's effective-boattail rule. */
+  readonly effectiveBaseDiameter: number;
+  /** Boattail slope after that rule: at least −0.0872. */
+  readonly effectiveBoattailSlope: number;
+  /** Centre of gravity, calibres aft of the meplat face. */
+  readonly centerOfGravity: number;
+  /** Meplat diameter; `null` if not stated. */
+  readonly meplatDiameter: number | null;
+}
+
+/** The result of {@link estimateMoore72}. */
+export interface Moore72Estimate {
+  /** The body as the estimator reads it. */
+  readonly geometry: Moore72GeometrySummary;
+  /**
+   * The estimate at each Mach number of the library's grid for this
+   * estimator, from 0 to 1.18 in increasing order: every 0.0025, closer
+   * near Mach 1 and where the estimate changes slope.
+   */
+  readonly nodes: readonly Moore72Node[];
+  /** Never empty: `"aboveSampleMachSpan"` is always present. */
+  readonly warnings: readonly Moore72Warning[];
+  /** The closed Mach interval of the estimator: `[0, 1.18]`. */
+  readonly machRange: Pair;
+  /** The closed Mach interval of the report's sample output: `[0.5, 1.05]`. */
+  readonly sampleMachSpan: Pair;
+}
+
+/** Options for {@link moore72CoefficientTable}. */
+export interface Moore72TableOptions {
+  /**
+   * The projectile's own zero-yaw drag model, the one its trajectory is
+   * computed with. Required for `"liftForce"` (C_Lα = C_Nα − C_D0); it
+   * must cover Mach 0 to 1.18.
+   */
+  readonly drag?: DragModel;
+  /** Interpolation between the estimated points (default `"monotoneCubic"`). */
+  readonly interpolation?: Interpolation;
+}

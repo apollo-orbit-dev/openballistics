@@ -168,6 +168,9 @@ pub struct ErrorObject {
     /// The perturbed value of that node.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub perturbed: Option<f64>,
+    /// The feature of a body for which an estimator is not offered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature: Option<&'static str>,
 }
 
 impl From<&BindingError> for ErrorObject {
@@ -423,6 +426,12 @@ impl From<&BindingError> for ErrorObject {
                 coefficient: Some(coefficient),
                 min: Some(min),
                 max: Some(max),
+                reason: Some(reason),
+                ..base
+            },
+            Error::Moore72GeometryWithheld { feature, reason } => Self {
+                kind: "Moore72GeometryWithheld",
+                feature: Some(feature),
                 reason: Some(reason),
                 ..base
             },

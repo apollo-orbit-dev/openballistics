@@ -68,6 +68,10 @@
  *   method could not be recovered from the available copy of its report.
  *   Nothing is estimated in its place. Thrown as a
  *   {@link NotAvailableError}: the input was valid.
+ * - `Moore72GeometryWithheld`: the Moore 1972 normal-force estimator is
+ *   not offered for a feature of the body given (`feature`; `reason`): a
+ *   pointed nose, a rotating band, no boattail and the like. Nothing is
+ *   estimated in its place. Thrown as a {@link NotAvailableError}.
  * - `Other`: an error kind added to the library after this package's
  *   mapping; see the message.
  */
@@ -164,6 +168,7 @@ export type ErrorDetails =
       readonly max: number;
       readonly reason: string;
     }
+  | { readonly kind: "Moore72GeometryWithheld"; readonly feature: string; readonly reason: string }
   | { readonly kind: "Other" };
 
 /** The kind of an error: a stable name. */
@@ -204,7 +209,9 @@ export class InvalidInputError extends OpenBallisticsError {}
  * quantity and the reason. Kind `Spin73CoefficientWithheld`: the SPIN-73
  * estimator does not provide the coefficient over the Mach numbers asked
  * for, for that geometry; `details` names the coefficient, the Mach
- * numbers and the reason. Nothing is estimated in place of what is
+ * numbers and the reason. Kind `Moore72GeometryWithheld`: the Moore 1972
+ * estimator is not offered for the body given; `details` names the
+ * feature and the reason. Nothing is estimated in place of what is
  * missing.
  */
 export class NotAvailableError extends OpenBallisticsError {}
@@ -269,6 +276,7 @@ const CATEGORY: { readonly [K in ErrorKind]: typeof OpenBallisticsError } = {
   RegionNotNested: InvalidInputError,
   ReferenceDataNotAvailable: NotAvailableError,
   Spin73CoefficientWithheld: NotAvailableError,
+  Moore72GeometryWithheld: NotAvailableError,
   Other: OpenBallisticsError,
 };
 

@@ -798,6 +798,56 @@ fn main() -> Result<(), Error> {
         }),
     );
 
+    // Moore 1972 normal-force estimates: a secant-ogive body given by its
+    // profile, and a body given by a table of points.
+    {
+        use openballistics::estimation::moore72;
+        let d = Length::from_meters(0.00782);
+        let profile = Profile::builder(0.0 * d, 0.09 * d)
+            .arc_to(
+                2.16 * d,
+                0.5 * d,
+                7.0 * d,
+                openballistics::estimation::Curvature::Convex,
+            )
+            .line_to(3.45 * d, 0.5 * d)
+            .line_to(4.19 * d, 0.3762 * d)
+            .build()?;
+        let ogival = moore72::Moore72Geometry::from_profile(&profile, 2.39 * d)?;
+        let tabulated = moore72::Moore72Geometry::from_points(
+            Length::from_meters(0.127),
+            &[
+                (0.0, 0.0828),
+                (0.3950, 0.1711),
+                (0.7900, 0.2498),
+                (1.1849, 0.3188),
+                (1.5800, 0.3784),
+                (1.9749, 0.4287),
+                (2.3700, 0.4698),
+                (2.7499, 0.5),
+                (4.1997, 0.5),
+                (5.2, 0.3683),
+            ],
+            8,
+            2.9,
+        )?;
+        let estimate = moore72::estimate_coefficients(&ogival);
+        out.insert(
+            "moore72".into(),
+            json!({
+                "ogival": moore72_json(&estimate),
+                "tabulated": moore72_json(&moore72::estimate_coefficients(&tabulated)),
+                "at": moore72_node_json(&moore72::coefficients_at(&ogival, 0.83)?),
+                "overturningMomentTable": points(
+                    estimate.overturning_moment_table(Interpolation::MonotoneCubic)?),
+                "liftForceTable": points(estimate.lift_force_table(
+                    &openballistics::drag::G7Drag::new(), Interpolation::Linear)?),
+                "machRange": [moore72::MACH_RANGE.0, moore72::MACH_RANGE.1],
+                "sampleMachSpan": [moore72::SAMPLE_MACH_SPAN.0, moore72::SAMPLE_MACH_SPAN.1],
+            }),
+        );
+    }
+
     let rifle = rifle()?;
     let z = rifle.zero(
         Length::from_yards(100.0),
@@ -1563,6 +1613,58 @@ fn spin73_json(estimate: &Spin73Estimate) -> Value {
             "magnusMoment": ranges(Spin73Coefficient::MagnusMoment),
             "pitchDamping": ranges(Spin73Coefficient::PitchDamping),
         },
+    })
+}
+
+fn moore72_node_json(n: &openballistics::estimation::moore72::Moore72Node) -> Value {
+    json!({
+        "mach": n.mach,
+        "normalForceSlope": n.normal_force_slope,
+        "centerOfPressure": n.center_of_pressure,
+        "pitchingMomentSlopeAboutNose": n.pitching_moment_slope_about_nose,
+        "overturningMomentSlope": n.overturning_moment_slope,
+        "noseNormalForceSlope": n.nose_normal_force_slope,
+        "afterbodyNormalForceSlope": n.afterbody_normal_force_slope,
+        "boattailNormalForceSlope": n.boattail_normal_force_slope,
+        "withinSampleMachSpan": n.within_sample_mach_span,
+    })
+}
+
+fn moore72_json(estimate: &openballistics::estimation::moore72::Moore72Estimate) -> Value {
+    use openballistics::estimation::moore72::{MACH_RANGE, Moore72Warning, SAMPLE_MACH_SPAN};
+    let g = estimate.geometry();
+    json!({
+        "geometry": {
+            "referenceDiameter": g.reference_diameter().meters(),
+            "totalLength": g.total_length(),
+            "noseLength": g.nose_length(),
+            "noseEndSlope": g.nose_end_slope(),
+            "noseVolume": g.nose_volume(),
+            "afterbodyLength": g.afterbody_length(),
+            "boattailLength": g.boattail_length(),
+            "baseDiameter": g.base_diameter(),
+            "boattailSlope": g.boattail_slope(),
+            "effectiveBaseDiameter": g.effective_base_diameter(),
+            "effectiveBoattailSlope": g.effective_boattail_slope(),
+            "centerOfGravity": g.center_of_gravity(),
+            "meplatDiameter": g.meplat_diameter(),
+        },
+        "nodes": estimate.nodes().iter().map(moore72_node_json).collect::<Vec<_>>(),
+        "warnings": estimate.warnings().iter().map(|w| match *w {
+            Moore72Warning::BoattailAngleLimited { given_slope, used_slope } => json!({
+                "kind": "boattailAngleLimited", "givenSlope": given_slope, "usedSlope": used_slope }),
+            Moore72Warning::NoseShorterThanFitted { nose_length } => json!({
+                "kind": "noseShorterThanFitted", "noseLength": nose_length }),
+            Moore72Warning::MeplatLargerThanFitted { meplat_diameter } => json!({
+                "kind": "meplatLargerThanFitted", "meplatDiameter": meplat_diameter }),
+            Moore72Warning::AfterbodyBeyondFigure { afterbody_length } => json!({
+                "kind": "afterbodyBeyondFigure", "afterbodyLength": afterbody_length }),
+            Moore72Warning::AboveSampleMachSpan { above, to } => json!({
+                "kind": "aboveSampleMachSpan", "above": above, "to": to }),
+            _ => json!({ "kind": "other" }),
+        }).collect::<Vec<_>>(),
+        "machRange": [MACH_RANGE.0, MACH_RANGE.1],
+        "sampleMachSpan": [SAMPLE_MACH_SPAN.0, SAMPLE_MACH_SPAN.1],
     })
 }
 

@@ -701,6 +701,38 @@ covers the tables of the modified point-mass model for a flight that stays
 below Mach 1.18; the `moore72_coefficients` example shows the combination
 and lists what is still lacking.
 
+In JavaScript, `estimateMoore72(geometry)` returns the estimate as a plain
+object, `moore72CoefficientsAt(geometry, mach)` evaluates one Mach number,
+and `moore72CoefficientTable(geometry, coefficient, options)` returns the
+`"overturningMoment"` or `"liftForce"` table for a shot's `spin`
+(`options.drag` is required for the lift). The geometry is an object with a
+`kind` of `"profile"`, `"geometry"`, `"points"` or `"dimensions"`. A body
+outside the offered class throws a `NotAvailableError` of kind
+`Moore72GeometryWithheld`. All are experimental, and everything above
+applies to them:
+
+```ts
+import { estimateMoore72, init, moore72CoefficientTable } from "openballistics";
+
+await init();
+const d = 0.00782;
+const geometry = {
+  kind: "profile",
+  profile: {
+    start: { x: 0, radius: 0.09 * d },
+    segments: [
+      { kind: "arc", x: 2.16 * d, radius: 0.5 * d, arcRadius: 7 * d, curvature: "convex" },
+      { kind: "line", x: 3.45 * d, radius: 0.5 * d },
+      { kind: "line", x: 4.19 * d, radius: 0.3762 * d },
+    ],
+  },
+  centerOfGravity: 2.39 * d,
+} as const;
+console.log(estimateMoore72(geometry).warnings);
+const overturningMoment = moore72CoefficientTable(geometry, "overturningMoment");
+const liftForce = moore72CoefficientTable(geometry, "liftForce", { drag: { kind: "g7" } });
+```
+
 ### Reference projectile data
 
 The crate `openballistics-data` holds the measurements of three reports by
@@ -1067,6 +1099,7 @@ projectile, atmosphere, wind, sight geometry and integrator, and
 `estimatedDragTable`, `unverifiedMachBand`,
 `massProperties`, `profileFromGeometry`, `radiusAt`, `radiusAheadOf`,
 `estimateSpin73`, `spin73CoefficientTable`,
+`estimateMoore72`, `moore72CoefficientsAt`, `moore72CoefficientTable`,
 `convertBallisticCoefficient`, `muzzleVelocityAt`, `linearStability`,
 `linearStabilityFromParameters`, `aerodynamicJump`, `fitTruing`,
 `ballisticCoefficientFromVelocities`, `monteCarlo`, `sensitivities`,
@@ -1110,6 +1143,7 @@ after building the package:
 ```sh
 node examples/typescript/quick-start.ts
 node examples/typescript/spin-drift-band.ts
+node examples/typescript/moore72-coefficients.ts
 npm run check-bundle --workspace openballistics-examples
 ```
 

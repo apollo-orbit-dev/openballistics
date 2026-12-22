@@ -88,6 +88,7 @@ jobs:
       - run: npm run typecheck --workspace openballistics-examples
       - run: node examples/typescript/quick-start.ts
       - run: node examples/typescript/spin-drift-band.ts
+      - run: node examples/typescript/moore72-coefficients.ts
       - run: npm run check-bundle --workspace openballistics-examples
 
   deny:

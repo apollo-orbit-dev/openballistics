@@ -22,6 +22,7 @@ import {
   type ProjectileGeometry,
   type Shot,
   type UncertaintyAnalysis,
+  type Moore72Geometry,
   type Spin73Geometry,
   type SpinProperties,
   type YawOfRepose,
@@ -32,7 +33,12 @@ import {
   convertBallisticCoefficient,
   dragCoefficient,
   estimateDrag,
+  MOORE72_MACH_RANGE,
+  MOORE72_SAMPLE_MACH_SPAN,
+  estimateMoore72,
   estimateSpin73,
+  moore72CoefficientTable,
+  moore72CoefficientsAt,
   estimatedDragTable,
   REPORT_MACH_NUMBERS,
   SPIN73_MACH_NUMBERS,
@@ -607,6 +613,46 @@ const scenarios: Record<string, () => unknown> = {
   convertedBallisticCoefficient: () =>
     convertBallisticCoefficient(300, table("monotoneCubic"), { kind: "constant", dragCoefficient: 0.3 }, 1.2),
   dragCoefficient: () => dragCoefficient(table("monotoneCubic"), 0.95),
+
+  moore72: () => {
+    // A secant-ogive body by its profile; one calibre is 7.82 mm.
+    const d = 0.00782;
+    const ogival: Moore72Geometry = {
+      kind: "profile",
+      profile: {
+        start: { x: 0.0 * d, radius: 0.09 * d },
+        segments: [
+          { kind: "arc", x: 2.16 * d, radius: 0.5 * d, arcRadius: 7.0 * d, curvature: "convex" },
+          { kind: "line", x: 3.45 * d, radius: 0.5 * d },
+          { kind: "line", x: 4.19 * d, radius: 0.3762 * d },
+        ],
+      },
+      centerOfGravity: 2.39 * d,
+    };
+    const tabulated: Moore72Geometry = {
+      kind: "points",
+      referenceDiameter: 0.127,
+      points: [
+        [0.0, 0.0828], [0.395, 0.1711], [0.79, 0.2498], [1.1849, 0.3188], [1.58, 0.3784],
+        [1.9749, 0.4287], [2.37, 0.4698], [2.7499, 0.5], [4.1997, 0.5], [5.2, 0.3683],
+      ],
+      nosePointCount: 8,
+      centerOfGravityCalibers: 2.9,
+    };
+    return {
+      ogival: estimateMoore72(ogival),
+      tabulated: estimateMoore72(tabulated),
+      at: moore72CoefficientsAt(ogival, 0.83),
+      overturningMomentTable: moore72CoefficientTable(ogival, "overturningMoment").points,
+      liftForceTable: moore72CoefficientTable(ogival, "liftForce", {
+        drag: { kind: "g7" },
+        interpolation: "linear",
+      }).points,
+      // The package's own copies of the library's constants.
+      machRange: MOORE72_MACH_RANGE,
+      sampleMachSpan: MOORE72_SAMPLE_MACH_SPAN,
+    };
+  },
 
   analyticDragCoefficients: () => {
     const mach = [0.0, 0.5, 0.8, 1.0, 1.0981, 1.1, 1.5, 2.4, 3.2];
