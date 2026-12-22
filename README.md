@@ -1,44 +1,71 @@
+![OpenBallistics](assets/banner.png)
+
 # OpenBallistics
+
+**Open exterior ballistics for Rust and JavaScript, built for accuracy first.**
+Three solver tiers, cited equations, honest error bars.
 
 OpenBallistics is an exterior ballistics library for small arms, written in
 Rust and usable from JavaScript and TypeScript through WebAssembly. It computes point-mass, modified point-mass and (optionally) six-degree-of-freedom trajectories from a drag model, a ballistic
 coefficient and the state of the air, with every equation taken from a cited
 source and every numerical step under error control.
 
+## Why OpenBallistics
+
+- **Spin drift from physics, not a fitted formula.** Go beyond point-mass:
+  the modified point-mass and six-degree-of-freedom solvers produce spin
+  drift, yaw of repose and aerodynamic jump from the forces on the bullet.
+- **Every equation has a source.** Each one is traced to McCoy's *Modern
+  Exterior Ballistics*, a public technical report or a published standard,
+  and tested against published examples and closed-form results.
+- **Answers come with error bars.** Monte Carlo, hit probability and an
+  error budget show how far to trust a solution and which input to measure
+  better.
+- **It tells you when it's estimating.** Estimated and borrowed
+  coefficients stay marked on the trajectory points, Monte Carlo results
+  and error budgets computed with them, and nothing is extrapolated
+  silently.
+- **Real measured data included.** Spark-range measurements for ten
+  military and match projectiles, ready to run.
+- **True it to your rifle.** Fit muzzle velocity, ballistic coefficient and
+  the drag curve to your observed impacts, with confidence intervals.
+- **One engine everywhere.** Rust, Node, browsers and embedded targets,
+  with native and WebAssembly results that agree to twelve digits.
+
 ## Features
 
-- Point-mass trajectories (`openballistics::trajectory`): drag, gravity and
+- **Point-mass trajectories** (`openballistics::trajectory`): drag, gravity and
   wind in three dimensions, at any elevation. Results at the distances along
   the line of sight you ask for, landed on exactly rather than interpolated:
   horizontal range, height, height above the line of sight, windage,
   velocity, airspeed, Mach number, time of flight and kinetic energy.
-- Shot geometry: inclined line of sight (uphill or downhill, integrated in
+- **Shot geometry**: inclined line of sight (uphill or downhill, integrated in
   the earth frame with no inclined-fire approximation), cant, sight height
   and lateral sight offset, and bore elevation and windage angles relative
   to the line of sight.
-- Zeroing: the bore elevation and windage that hit a point at a given
+- **Zeroing**: the bore elevation and windage that hit a point at a given
   distance (with an optional offset), and the inverse, the near and far
   ranges where a given bore angle crosses the line of sight.
-- Wind: constant, from compass or clock directions, piecewise constant in
+- **Wind**: constant, from compass or clock directions, piecewise constant in
   range (segment boundaries landed on exactly), linear in height between
   given heights, or any custom model through a trait. Vertical wind is
   supported.
-- Earth rotation (`openballistics::effects`): the Coriolis acceleration
+- **Earth rotation** (`openballistics::effects`): the Coriolis acceleration
   from the full rotation vector for a given latitude and azimuth of the
   line of sight, at any elevation, switched on per shot.
-- Gravity (`openballistics::gravity`): constant by default, or WGS 84
+- **Gravity** (`openballistics::gravity`): constant by default, or WGS 84
   normal gravity evaluated at the projectile's position along the path from
   the muzzle's latitude and height above the ellipsoid, in every trajectory
   model; `normal_gravity` gives its value at any point from −1 km to 100 km
   above the ellipsoid.
-- Spin and stability (`openballistics::stability`): from the projectile's
+- **Spin and stability** (`openballistics::stability`): from the projectile's
   mass, moments of inertia, twist and aerodynamic coefficient tables, the
   spin rate is integrated along the path (spin damping at the local air
   density, airspeed and Mach number), and each output point reports the
   gyroscopic and dynamic stability factors of the linearized theory. A
   function gives the full linear theory for one state, including the exact
   epicyclic frequencies and damping exponents.
-- Modified point-mass trajectories (`Model::ModifiedPointMass`): the lift,
+- **Modified point-mass trajectories** (`Model::ModifiedPointMass`): the lift,
   Magnus force and yaw drag due to the yaw of repose act on the path, so
   spin drift follows from the physics rather than an empirical formula.
   Three formulas for the yaw of repose (McCoy (9.56), the default, (9.57)
@@ -46,7 +73,7 @@ source and every numerical step under error control.
   vertical and horizontal components. Coefficients may depend on the yaw
   (yaw drag, the yaw term of the overturning moment, and a Magnus moment
   table in Mach number and angle of attack).
-- Six-degree-of-freedom rigid-body trajectories (`Model::SixDegreesOfFreedom`,
+- **Six-degree-of-freedom rigid-body trajectories** (`Model::SixDegreesOfFreedom`,
   behind the `six-dof` Cargo feature; always available in the JavaScript
   package): the axis direction and angular momentum are integrated with the
   position and velocity under the full aerodynamic force and moment system
@@ -55,14 +82,14 @@ source and every numerical step under error control.
   aerodynamic jump come out of the motion. Each output point reports the
   angle of attack and its components, the axis vector and the angular
   velocity.
-- Aerodynamic jump due to the wind across the bore at the muzzle, applied
+- **Aerodynamic jump** due to the wind across the bore at the muzzle, applied
   to the launch direction when switched on.
-- Lead on a target crossing the line of sight at constant speed.
-- Muzzle velocity from propellant temperature, from a user-supplied linear
+- **Lead** on a target crossing the line of sight at constant speed.
+- **Muzzle velocity from propellant temperature**, from a user-supplied linear
   sensitivity or table.
-- Ballistic coefficients that are constant or change with speed (velocity
+- **Ballistic coefficients** that are constant or change with speed (velocity
   bands), and conversion of a ballistic coefficient between drag references.
-- Truing (`openballistics::truing`, experimental): fit the muzzle
+- **Truing** (`openballistics::truing`, experimental): fit the muzzle
   velocity, a ballistic-coefficient scale factor and drag-curve corrections
   at chosen Mach numbers to observed heights, windages, velocities and
   times of flight from one or several shots, by weighted nonlinear least
@@ -71,7 +98,7 @@ source and every numerical step under error control.
   confidence intervals (normal, or Student-t when only relative
   uncertainties are known), and refuses parameters the data cannot
   determine. Also the ballistic coefficient from two measured velocities.
-- Uncertainty analysis (`openballistics::uncertainty`, experimental):
+- **Uncertainty analysis** (`openballistics::uncertainty`, experimental):
   Monte Carlo over normal or uniform uncertainties in muzzle velocity,
   ballistic coefficient, wind, temperature, pressure, humidity, aim, cant
   and range, with a caller-supplied random source (reproducible for a
@@ -86,48 +113,50 @@ source and every numerical step under error control.
   coefficients or not), so that spin drift comes with a band; samples the
   model rejects can be counted instead of ending the analysis, and
   samples that the linear theory calls unstable are flagged.
-- Statistical functions (`openballistics::statistics`, experimental): the
+- **Statistical functions** (`openballistics::statistics`, experimental): the
   normal and Student-t distributions and quantiles, the regularized
   incomplete beta function and its inverse, and binomial confidence
   intervals.
-- Adaptive fourth-order Runge–Kutta integration with step-doubling error
+- **Adaptive fourth-order Runge–Kutta integration** with step-doubling error
   control (default), or a fixed step.
-- Drag models (`openballistics::drag`): tabulated drag coefficient versus
+- **Drag models** (`openballistics::drag`): tabulated drag coefficient versus
   Mach curves with validated input, shape-preserving cubic or linear
   interpolation, and no silent extrapolation; a constant drag coefficient;
   built-in reference drag functions from public sources (the G1 standard
   drag function; the G2, G5, G6, G7 and G8 standard drag functions,
   experimental; the Ingalls drag function and Miller's small-sphere drag
   function); and a trait for custom models.
-- Drag estimation from geometry (`openballistics::estimation`): the
+- **Drag estimation from geometry** (`openballistics::estimation`): the
   zero-yaw drag coefficient and its components (head, skin friction,
   rotating band, boattail, base) from a projectile's dimensions, by
   McCoy's MC DRAG method, usable directly as a drag table.
-- Mass properties from geometry (`openballistics::estimation`): mass,
+- **Mass properties from geometry** (`openballistics::estimation`): mass,
   volume, centre of gravity and axial and transverse moments of inertia of
   an axisymmetric body built from straight and circular-arc profile
   segments, with inserts of other densities (core, penetrator, polymer
   tip) and cavities.
-- Empirical estimates of the spin damping, Magnus force, Magnus moment and
-  pitch damping coefficients from geometry
+- **Spin damping, Magnus and pitch damping estimates**: empirical
+  estimates of the spin damping, Magnus force, Magnus moment and pitch
+  damping coefficients from geometry
   (`openballistics::estimation::spin73`, experimental): a partial port of
   SPIN-73 (Picatinny Arsenal Technical Report 4588, 1973), as a separately
   named option that nothing uses by default.
-- Empirical estimates of the lift force and overturning moment
-  coefficients below Mach 1.2 from geometry
+- **Lift and overturning moment estimates**: empirical estimates of the
+  lift force and overturning moment coefficients below Mach 1.2 from
+  geometry
   (`openballistics::estimation::moore72`, experimental): a partial port of
   the normal-force routine of F. G. Moore's NWL Technical Report TR-2796
   (1972), for bodies with a meplat, a cylinder and a conical boattail, as
   a separately named option that nothing uses by default. A rough estimate
   for small arms.
-- Reference projectile data (the separate crate `openballistics-data`):
+- **Reference projectile data** (the separate crate `openballistics-data`):
   the spark-range measurements of ten 7.62 mm, caliber .50 and 5.56 mm
   projectiles (one of them, the APIT M20, in two tracer states) from
   three public reports of the US Army Ballistic Research
   Laboratory, round by round as printed, with the measured mass
   properties and tables of the overturning moment and lift force
   coefficients at the tested Mach numbers.
-- Borrowed coefficients (`openballistics-data`, experimental): the
+- **Borrowed coefficients** (`openballistics-data`, experimental): the
   measured lift force and overturning moment coefficients of a reference
   projectile taken over for a similar bullet, the overturning moment
   transferred to the bullet's own centre of gravity, with the differences
@@ -135,7 +164,7 @@ source and every numerical step under error control.
   trajectory points, Monte Carlo results and error budgets computed with
   them say that they rest on borrowed coefficients. A named approximation
   that nothing uses by default.
-- Atmospheres (`openballistics::atmosphere`): the U.S. Standard Atmosphere,
+- **Atmospheres** (`openballistics::atmosphere`): the U.S. Standard Atmosphere,
   1976 (identical to the ICAO standard atmosphere to 32 km); a site
   atmosphere from measured station pressure, temperature and humidity (or
   dew point), with moist-air density from the CIPM-2007 equation, or from a
@@ -143,12 +172,13 @@ source and every numerical step under error control.
   site; a uniform atmosphere for idealised problems; and a trait for custom
   models. Density and speed of sound vary
   with altitude along the path.
-- Unit-safe quantities (`openballistics::units`): every value carries its
+- **Unit-safe quantities** (`openballistics::units`): every value carries its
   unit, is stored in SI, and converts exactly to the customary units used in
   shooting (inches, yards, feet per second, grains, MOA, milliradians, inches
   of mercury and others).
-- `no_std` support (with `alloc`) and optional `serde` serialization.
-- A JavaScript and TypeScript package (`packages/openballistics`) built on a
+- **`no_std` support** (with `alloc`) and optional `serde` serialization.
+- **JavaScript and TypeScript package** (`packages/openballistics`): built
+  on a
   WebAssembly compilation of the library, for Node and browsers, with the
   same results as the native build.
 
