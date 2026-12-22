@@ -410,10 +410,34 @@ impl CoefficientTable {
         kind: CoefficientKind,
         change: &dyn Fn(f64) -> Result<NodeChange, Error>,
     ) -> Result<Self, Error> {
+        self.with_node_values(kind, &|mach, nominal| Ok(change(mach)?.apply(nominal)))
+    }
+
+    /// The table with every node value multiplied by `factor`: one
+    /// multiplication per node, so each new value is the correctly rounded
+    /// product C_i · `factor`. Everything else is kept as by
+    /// [`perturbed`](Self::perturbed); a factor of 1 gives the table itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::CoefficientPerturbationInvalid`] if a product, or
+    /// the slope between two neighbouring products, is not finite.
+    pub(crate) fn scaled(&self, kind: CoefficientKind, factor: f64) -> Result<Self, Error> {
+        self.with_node_values(kind, &|_, nominal| Ok(nominal * factor))
+    }
+
+    /// The table with every node value C_i at Mach M_i replaced by
+    /// `new_value(M_i, C_i)`, as described for
+    /// [`perturbed`](Self::perturbed).
+    fn with_node_values(
+        &self,
+        kind: CoefficientKind,
+        new_value: &dyn Fn(f64, f64) -> Result<f64, Error>,
+    ) -> Result<Self, Error> {
         let mut value = Vec::with_capacity(self.value.len());
         let mut changed = false;
         for (&mach, &nominal) in self.mach.iter().zip(self.value.iter()) {
-            let perturbed = change(mach)?.apply(nominal);
+            let perturbed = new_value(mach, nominal)?;
             if !perturbed.is_finite() {
                 return Err(perturbation_invalid(
                     kind,
@@ -1396,6 +1420,28 @@ impl SpinProperties {
             if let Some(table) = &mut self.yaw_dependent_magnus_moment {
                 *table = table.perturbed(kind, change)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Multiplies the node values of the lift force or the overturning
+    /// moment table by `factor`
+    /// ([`CoefficientTable::scaled`]): the scale factor of a fitted
+    /// correction ([`crate::truing`]). The yaw term of the overturning
+    /// moment is a table of its own and is not scaled. A table that is not
+    /// given stays absent, and no other kind is scaled.
+    ///
+    /// # Errors
+    ///
+    /// As for [`CoefficientTable::scaled`].
+    pub(crate) fn scale(&mut self, kind: CoefficientKind, factor: f64) -> Result<(), Error> {
+        let slot = match kind {
+            CoefficientKind::LiftForce => &mut self.lift_force,
+            CoefficientKind::OverturningMoment => &mut self.overturning_moment,
+            _ => return Ok(()),
+        };
+        if let Some(table) = slot {
+            *table = table.scaled(kind, factor)?;
         }
         Ok(())
     }

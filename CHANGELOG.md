@@ -35,10 +35,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A fit of the correction requires the rotation of the earth on every
   shot, unless
   `Truing::with_earth_rotation_required(false)` says otherwise. It is
-  refused with `Error::ParametersNotIdentifiable` when the confidence
-  interval of the correction reaches a coefficient of zero, and when the
-  estimate is held at the edge of what the tables or the gyroscopic
-  stability of the projectile allow.
+  refused with `Error::ParametersNotIdentifiable`, each with its own
+  reason, when the confidence interval of the correction reaches a
+  coefficient of zero; when no correction of the table reproduces the
+  observations (windages of the sign opposite to the model's drift: the
+  reason names the hand of the twist and the sign convention); and when
+  a correction of the overturning moment would make the projectile
+  gyroscopically unstable (the reason names the lift force table, which
+  can carry it).
 - `Truing::expected_precision` (`ExpectedPrecision`,
   `ParameterStandardError`): the standard errors and correlations that a
   set of observations can give any of the parameters, from their kinds,
@@ -48,7 +52,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `LiftMomentCorrection::applied_to` and `LiftMomentCorrection::uncertainty`
   for values held by the caller: the spin properties with the corrected
   table, and the fit's uncertainty of the correction as a term of an
-  uncertainty analysis.
+  uncertainty analysis. A value outside the domain of the correction (a
+  scale factor that is not finite and positive, a shift that takes the
+  overturning moment to zero or through it) is an
+  `Error::InvalidParameter`.
 - A fitted mark on coefficient tables (experimental):
   `CoefficientTable::is_fitted` and `marked_fitted`. A corrected table
   keeps its origin (given, estimated or borrowed) and is marked fitted in
@@ -58,8 +65,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   such a table on every `TrajectoryPoint`, `MonteCarloResult` and
   `ErrorBudget`, and `CoefficientOrigins::is_all_given` is false when
   there is one. Serialized tables and records written before the mark
-  existed read as not fitted, and a table or record without the mark
-  serializes as before.
+  existed read as not fitted, and with the `serde` feature a table or
+  record without the mark serializes as before (the key `fitted` is left
+  out of a table that is not fitted and of a record with no fitted
+  table).
+- A serialized `TruingResult` (`serde` feature) always carries the two
+  new keys `prior_residuals` and `correction` (an empty list and `null`
+  for a fit without a crosswind and without a correction). A result
+  serialized before they existed, without them, still reads.
 - JavaScript and TypeScript: the settings `liftMomentCorrection`,
   `windageOffset`, `crosswindUncertainties` and `earthRotationRequired` of
   `fitTruing`; the fitted parameter kinds `liftForceScale`,

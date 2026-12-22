@@ -39,6 +39,10 @@ pub(crate) struct Variation {
     /// Changes of the node values of coefficient tables of the projectile's
     /// spin properties, at most one entry per coefficient; empty for none.
     pub(crate) coefficient_perturbations: Vec<(CoefficientKind, NodePerturbation)>,
+    /// Factors on the node values of the lift force or the overturning
+    /// moment table, applied after the perturbations by one multiplication
+    /// per node; empty for none.
+    pub(crate) coefficient_factors: Vec<(CoefficientKind, f64)>,
     /// A shift Δ of the centre of gravity, in calibres toward the tail,
     /// applied to the overturning moment table after the perturbations:
     /// C_Mα + Δ C_Nα with the given normal force table (R. L. McCoy,
@@ -62,6 +66,7 @@ impl Variation {
             cant: shot.cant,
             integrator: None,
             coefficient_perturbations: Vec::new(),
+            coefficient_factors: Vec::new(),
             overturning_moment_shift: None,
         }
     }
@@ -164,6 +169,9 @@ impl<D: DragModel, A: Atmosphere, W: WindModel> Shot<D, A, W> {
         if let Some(properties) = &mut spin {
             for (kind, perturbation) in &variation.coefficient_perturbations {
                 properties.perturb(*kind, &|mach| perturbation.change_at(mach))?;
+            }
+            for (kind, factor) in &variation.coefficient_factors {
+                properties.scale(*kind, *factor)?;
             }
             if let Some((calibers, normal_force)) = &variation.overturning_moment_shift {
                 if let Some(moment) = properties.overturning_moment() {

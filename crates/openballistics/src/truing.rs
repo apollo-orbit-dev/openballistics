@@ -166,8 +166,8 @@
 //! in the gyroscopic factor). This is the solution of the
 //! yaw of repose equation as [`crate::trajectory`] solves it, written out;
 //! the classical yaw of repose has h_M = h_P = 0 and Bradley's h_P = 0. For
-//! a rifle bullet h_L is of the order of 10⁻², and h_M and h_P are
-//! smaller.
+//! a rifle bullet h_L is of the order of 10⁻², h_P is of the same order
+//! (it can be as large as h_L), and h_M is smaller.
 //!
 //! The sideways component is the first term: to first order it is h_L
 //! alone, and the windage is the integral of
@@ -176,11 +176,23 @@
 //! nothing finer:
 //!
 //! - a factor s on the lift force table and a factor 1/s on the
-//!   overturning moment table give the same h_L. With the classical yaw
-//!   of repose a common factor on both tables changes no trajectory at all;
-//!   with the other two it changes the windage by a relative amount of the
-//!   order of h_M and h_P h_L, about 10⁻⁴ for a rifle bullet, far below any
-//!   measurement;
+//!   overturning moment table give the same h_L;
+//! - a factor q common to both tables leaves h_L as it is and divides h_M
+//!   and h_P by q. The sideways term F = (h_L + h_M h_P)/[(1 − h_M)² +
+//!   (h_P + h_L)²] then changes, to first order in the small quantities,
+//!   by
+//!
+//!   d ln F/d ln q = −2 h_M − 2 h_M h_P/h_L + 2 h_P (h_P + h_L).
+//!
+//!   With the classical yaw of repose this is nothing: the two tables
+//!   enter through their ratio alone, and a common factor changes no
+//!   trajectory, provided that the projectile has no yaw drag table and
+//!   no yaw term of the overturning moment (both read the size of the yaw
+//!   of repose, which goes as 1/C_Mα). With the other two forms it is of
+//!   the order of h_P², h_P h_L and h_M: for the illustrative bullet of
+//!   the next section a common factor of 1.10 raises the drift by 2.2 to
+//!   3.0 parts in 10⁴ (Lieske–Reiter) and by 0.7 to 1.0 parts in 10⁴
+//!   (Bradley) between 100 m and 800 m, far below any measurement;
 //! - a shift of the centre of gravity changes C_Mα, and the axial moment
 //!   of inertia, the twist rate and the spin damping (through p) multiply
 //!   the same integral.
@@ -199,9 +211,9 @@
 //! beyond the Mach range of the tables.
 //!
 //! Heights, velocities and times of flight depend on the two tables only
-//! through the vertical component above, of the order of h_M times the
-//! drop, and do not make the two coefficients separable in any usable
-//! sense. They determine the muzzle velocity and the drag, which can be
+//! through the vertical component above, of the order of h_M and
+//! h_L (h_P + h_L) times the drop, and do not make the two coefficients
+//! separable in any usable sense. They determine the muzzle velocity and the drag, which can be
 //! fitted in the same fit: the windage then uses the fitted flight.
 //!
 //! For constant coefficients in flat fire (drag coefficient C_D, speed
@@ -231,8 +243,10 @@
 //! Eight windages from 100 m to 800 m, each good to 20 mm, with the wind
 //! and the zero known exactly, determine the factor to 8.7 % of itself.
 //! Fitting the zero offset as well makes that 28 %. A mean crosswind known
-//! to 0.2 m/s leaves 61 % from one string of shots, whatever the number of
-//! ranges; only strings fired in independent wind average it down.
+//! to 0.2 m/s leaves 61 % from one string of shots, and hardly less with
+//! more ranges in the string (61.0 % from the windage at 800 m alone,
+//! 60.8 % from all eight): the error of the wind is common to the string,
+//! and only strings fired in independent wind average it down.
 //! [`Truing::expected_precision`] computes these numbers for the caller's
 //! own shot, distances and uncertainties before a shot is fired.
 //!
@@ -279,6 +293,11 @@
 //! the zeroing itself as a windage observation and fitting the offset is
 //! the sounder use.
 //!
+//! One windage alone, without the offset, is accepted: one observation
+//! determines one factor. No degree of freedom is left, so χ² is zero
+//! whatever the observation and nothing in the result can reveal a
+//! misfit, a wrong zero or a wrong wind.
+//!
 //! The horizontal Coriolis deflection is a large part of the drift, so a
 //! fit of the correction requires [`Shot::with_earth_rotation`] on every
 //! shot, unless the caller switches the requirement off ([`Truing::with_earth_rotation_required`]).
@@ -300,15 +319,34 @@
 //!   interval of the shift. The observations then do not establish the
 //!   sign of the effect at the stated level, and the linearised interval
 //!   has no meaning;
-//! - the iteration is held at the edge of what the tables allow: a
-//!   non-positive factor, or a projectile that is no longer gyroscopically
-//!   stable ([`Error::GyroscopicallyUnstable`],
-//!   [`Error::CoefficientPerturbationInvalid`]). Trial steps that leave
-//!   this domain are shortened like those that leave the domain of any
-//!   model; a fit that cannot converge inside it is refused. Observed
-//!   windages of the sign opposite to the drift of the model end here: the
-//!   hand of the twist and the sign of windage (positive to the right) are
-//!   the first things to check.
+//! - the iteration is driven to an end of the domain of the correction
+//!   and cannot converge inside it. The domain is a scale factor above
+//!   zero, a shift that leaves every value of the overturning moment
+//!   table its sign, and a projectile that stays gyroscopically stable
+//!   where the model needs it to be; trial steps that leave it are
+//!   shortened like those that leave the domain of any model. The reason
+//!   given in the error is one of two:
+//!   - no correction of the table reproduces the observations: a factor
+//!     on the lift force table has been shortened to zero (below 10⁻¹⁰),
+//!     or a correction has grown without bound (beyond 10¹⁰). Observed
+//!     windages of the sign opposite to the drift of the model end here
+//!     with a factor on the lift force table. With a correction of the
+//!     overturning moment they end at the limit of stability instead (a
+//!     larger moment coefficient makes the drift smaller, never
+//!     negative), and are recognised there by one linear step for the
+//!     factor on the drift that they ask for, which is not positive. In
+//!     both cases the reason names the hand of the twist and the sign of
+//!     windage (positive to the right), the first things to check;
+//!   - the correction would make the projectile gyroscopically unstable
+//!     ([`Error::GyroscopicallyUnstable`] in a trial step). The drift goes
+//!     as 1/C_Mα and so does the gyroscopic stability factor S_g, so a
+//!     drift below the fraction 1/S_g of the model's (with the smallest
+//!     S_g along the flight) cannot be put on the overturning moment
+//!     table, by a factor or by a shift of the centre of gravity, however
+//!     well the observations determine it. This is a limit of the
+//!     carrier, not of the data, and the reason says so: a factor on the
+//!     lift force table does not change the stability and carries a
+//!     correction of any size.
 //!
 //! A correction and a zero offset fitted to windages at one distance are
 //! refused by the condition number, as are any parameters the data cannot
@@ -1060,9 +1098,10 @@ impl Truing {
     /// the rotation of the earth on every shot
     /// ([`Shot::with_earth_rotation`]); default `true`.
     ///
-    /// The horizontal Coriolis deflection is of the size of the spin drift
-    /// and grows with the distance in nearly the same way (see the module
-    /// documentation), so a fit of observed windages without it would put
+    /// The horizontal Coriolis deflection is a large part of the spin drift
+    /// (36 % of it at latitude 45° in the example of the module
+    /// documentation) and grows with the distance in nearly the same way,
+    /// so a fit of observed windages without it would put
     /// it into the correction without a sign of having done so. Switch the
     /// requirement off only for data that do not contain the deflection,
     /// such as synthetic data computed without the rotation.

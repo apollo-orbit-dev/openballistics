@@ -497,6 +497,95 @@ fn lift_and_moment_scales_agree_to_the_order_of_the_magnus_terms() {
     }
 }
 
+/// A common factor q on the lift force and the overturning moment table
+/// leaves h_L as it is and divides h_M and h_P by q. The sideways part of
+/// the acceleration is F g with
+///
+/// F(h_L, h_M, h_P) = (h_L + h_M h_P)/((1 − h_M)² + (h_P + h_L)²)
+///
+/// (the solution of the yaw of repose equation written out in the
+/// documentation of the truing module), so the sideways acceleration
+/// changes by the factor F(h_L, h_M/q, h_P/q)/F(h_L, h_M, h_P) at each
+/// point of the flight; to first order in the small quantities
+///
+/// d ln F/d ln q = −2 h_M − 2 h_M h_P/h_L + 2 h_P (h_P + h_L).
+///
+/// The windage is an integral of the sideways acceleration with positive
+/// weights (see the head of this file), so its relative change lies
+/// between the smallest and the largest value of that ratio, less one,
+/// along the flight; h_M and h_P vary through p d/v = (2π d/ℓ) e^{(K+k)x}
+/// alone. The margin of 2 % of the change allows for the fall of the
+/// projectile, which the weights neglect, of relative order (g T/v)².
+///
+/// Bradley's form has h_P = 0 in the solution, the classical form
+/// h_M = h_P = 0: there the two tables enter through h_L alone and the
+/// common factor changes nothing.
+#[test]
+fn a_common_factor_changes_the_windage_by_the_derived_amount() {
+    let (magnus_force, magnus_moment) = (-0.3, 0.5);
+    let q = 1.10;
+    let rows = |model: Model, factor: f64| {
+        let spin = spin_with(constant(factor * LIFT), constant(factor * MOMENT))
+            .with_magnus_force(constant(magnus_force))
+            .with_magnus_moment(constant(magnus_moment));
+        windages(&test_shot(spin, model), &RANGES)
+    };
+    let inertia = AXIAL / (MASS * DIAMETER * DIAMETER);
+    let sideways = |h_l: f64, h_m: f64, h_p: f64| {
+        (h_l + h_m * h_p) / ((1.0 - h_m).powi(2) + (h_p + h_l).powi(2))
+    };
+    // The change of F at the range x, with or without h_P, and its
+    // first-order form.
+    let change = |x: f64, with_moment: bool| {
+        let spin_ratio = 2.0 * PI * DIAMETER / TWIST * ((spin_rate() + drag_rate()) * x).exp();
+        let h_l = inertia * (LIFT / MOMENT) * spin_ratio;
+        let h_m = inertia * (magnus_force / MOMENT) * spin_ratio * spin_ratio;
+        let h_p = if with_moment {
+            (magnus_moment / MOMENT) * spin_ratio
+        } else {
+            0.0
+        };
+        let exact = sideways(h_l, h_m / q, h_p / q) / sideways(h_l, h_m, h_p) - 1.0;
+        let first_order = -2.0 * h_m - 2.0 * h_m * h_p / h_l + 2.0 * h_p * (h_p + h_l);
+        (exact, first_order)
+    };
+    let bradley = Model::ModifiedPointMass {
+        yaw_of_repose: YawOfRepose::Bradley,
+    };
+    for (model, with_moment) in [(LIESKE_REITER, true), (bradley, false)] {
+        let (before, after) = (rows(model, 1.0), rows(model, q));
+        for ((&x, a), b) in RANGES.iter().zip(&before).zip(&after) {
+            let measured = b / a - 1.0;
+            let along: Vec<f64> = (0..=20)
+                .map(|i| change(f64::from(i) * x / 20.0, with_moment).0)
+                .collect();
+            let low = along.iter().copied().fold(f64::INFINITY, f64::min);
+            let high = along.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let margin = 0.02 * high.abs().max(low.abs());
+            eprintln!("{model:?}, {x} m: {measured:.3e}, expected {low:.3e} to {high:.3e}");
+            assert!(
+                low - margin <= measured && measured <= high + margin,
+                "{model:?}, {x} m: {measured}, expected {low} to {high}"
+            );
+            // The change is of the stated order, not zero, and the
+            // first-order form gives it: the factor F changes by
+            // (d ln F/d ln q) ln q, less the part of second order in ln q
+            // (h_M and h_P fall as q rises), within a fifth.
+            let (exact, first_order) = change(x, with_moment);
+            assert!(exact.abs() > 5e-5, "{exact}");
+            assert!(
+                (exact / (first_order * q.ln()) - 1.0).abs() < 0.2,
+                "{exact} against {}",
+                first_order * q.ln()
+            );
+        }
+    }
+    let (before, after) = (rows(CLASSICAL, 1.0), rows(CLASSICAL, q));
+    for (a, b) in before.iter().zip(&after) {
+        assert!((b / a - 1.0).abs() <= 1e-11, "{}", b / a - 1.0);
+    }
+}
+
 /// The derivative of the windage with respect to the lift force scale is
 /// the windage itself (the windage is proportional to the ratio): with
 /// one observation of uncertainty σ the standard error of the factor is
@@ -813,26 +902,360 @@ fn designs_that_cannot_determine_the_correction_are_refused() {
 }
 
 /// Observed windages of the sign opposite to the model's drift (a twist
-/// of the other hand, or windage counted positive to the left) drive the
-/// correction to the edge of its domain. The fit refuses, and the message
-/// names the twist and the sign convention.
+/// of the other hand, or windage counted positive to the left) cannot be
+/// reproduced by any correction: a factor on the lift force table is
+/// driven to zero, and a larger overturning moment (which makes the drift
+/// smaller, never negative) to the limit of gyroscopic stability. The fit
+/// refuses with a reason that names the twist and the sign convention:
+/// for each carrier, with each form of the yaw of repose that has the
+/// Magnus terms or not, with and without the zero offset, at the default
+/// iteration limit and at limits from 1 to 1000. It never reports that
+/// the model does not read the table, and never that the observations
+/// ask for a projectile that is only less stable.
 #[test]
 fn windages_of_the_opposite_sign_are_refused() {
+    let spin = test_spin()
+        .with_magnus_force(constant(-0.3))
+        .with_magnus_moment(constant(-0.5));
+    for model in [CLASSICAL, LIESKE_REITER] {
+        let shot = test_shot(spin.clone(), model);
+        let mirrored: Vec<f64> = windages(&shot, &RANGES).iter().map(|z| -z).collect();
+        for sigma in [1e-3, 20e-3] {
+            let observations = observe(&RANGES, &mirrored, sigma);
+            let configurations = [Configuration::new(&shot, &observations)];
+            for correction in [
+                LiftMomentCorrection::LiftForceScale,
+                LiftMomentCorrection::OverturningMomentScale,
+                shift_carrier(),
+            ] {
+                for offset in [false, true] {
+                    let settings = truing(correction.clone()).with_windage_offset(offset);
+                    let mut fits = vec![settings.clone()];
+                    for limit in [1, 2, 3, 5, 10, 30, 50, 100, 200, 1000] {
+                        fits.push(settings.clone().with_max_iterations(limit));
+                    }
+                    for (i, fit) in fits.iter().enumerate() {
+                        let (parameter, reason) = refused(fit.fit(&configurations));
+                        let case = format!(
+                            "{model:?}, σ {sigma}, {parameter}, offset {offset}, case {i}: {reason}"
+                        );
+                        assert!(reason.contains("hand of the twist"), "{case}");
+                        assert!(reason.contains("positive to the right"), "{case}");
+                        assert!(!reason.contains("does not read the table"), "{case}");
+                        assert!(!reason.contains("LiftForceScale"), "{case}");
+                        if correction == LiftMomentCorrection::LiftForceScale {
+                            // The factor is shortened at zero, where the
+                            // iteration ends; no factor below zero is
+                            // tried and no interval is formed.
+                            assert!(
+                                reason.contains("drive the correction to a coefficient of zero"),
+                                "{case}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The gyroscopic stability factor at the muzzle of the closed-form case,
+/// S_g = I_x² p² / (2 ρ I_y S d v² C_Mα) (McCoy (10.85), with P and M
+/// written out), for the overturning moment coefficient `moment`, with
+/// the transverse moment of inertia 0.001838 lb·in² of the case.
+/// It is smallest at the muzzle: p/v grows along the flight.
+fn muzzle_stability(moment: f64) -> f64 {
+    let transverse = 0.001_838 * 0.453_592_37 * 0.0254 * 0.0254;
+    let spin = 2.0 * PI / TWIST;
+    AXIAL * AXIAL * spin * spin / (2.0 * DENSITY * transverse * area() * DIAMETER * moment)
+}
+
+/// A drift smaller than the model's can be carried by the lift force
+/// table at any size, but by the overturning moment only while the
+/// projectile stays gyroscopically stable: the drift goes as 1/C_Mα and
+/// the stability factor as 1/C_Mα too, so a drift of the fraction f of
+/// the model's needs S_g f > 1.
+///
+/// The observations are f times the closed form. The closed-form case has
+/// S_g = 1.49 at the muzzle (computed here), so f = 0.75 can be carried by
+/// all three carriers (k_M = 1/f, Δ = (1/f − 1) C_Mα/C_Nα) and f = 0.6
+/// only by the lift force table. For f = 0.6 the two moment carriers
+/// refuse, and say that it is the stability that stops them and that the
+/// lift force table can carry the correction; they do not send the user
+/// to the twist. Tolerance of the fitted values: twice the bound of the
+/// closed form (the model's own windage differs from it by that much).
+#[test]
+fn a_smaller_drift_is_carried_by_the_moment_only_while_the_projectile_is_stable() {
+    let stability = muzzle_stability(MOMENT);
+    assert!(stability > 1.4 && stability < 1.6, "S_g = {stability}");
+    assert!(stability * 0.75 > 1.0 && stability * 0.6 < 1.0);
+    let bound = 2.0 * closed_form_bound(LIFT / MOMENT, RANGES[RANGES.len() - 1]);
+    assert!(bound < 5e-3);
+    for model in [CLASSICAL, LIESKE_REITER] {
+        // (Without Magnus tables the Lieske–Reiter form is the classical
+        // one but for its iteration; the closed form holds for both.)
+        let spin = test_spin()
+            .with_magnus_force(constant(0.0))
+            .with_magnus_moment(constant(0.0));
+        let shot = test_shot(spin, model);
+        for fraction in [0.75, 0.6] {
+            let values: Vec<f64> = RANGES
+                .iter()
+                .map(|&x| fraction * closed_form(LIFT / MOMENT, x))
+                .collect();
+            let observations = observe(&RANGES, &values, 1e-3);
+            let configurations = [Configuration::new(&shot, &observations)];
+            let lift = truing(LiftMomentCorrection::LiftForceScale)
+                .fit(&configurations)
+                .unwrap()
+                .lift_force_scale()
+                .unwrap();
+            assert!(
+                (lift.value / fraction - 1.0).abs() <= bound,
+                "k = {}",
+                lift.value
+            );
+            let moment = truing(LiftMomentCorrection::OverturningMomentScale).fit(&configurations);
+            let shift = truing(shift_carrier()).fit(&configurations);
+            if stability * fraction > 1.0 {
+                let k = moment.unwrap().overturning_moment_scale().unwrap().value;
+                assert!((k * fraction - 1.0).abs() <= bound, "k_M = {k}");
+                let delta = shift.unwrap().center_of_gravity_shift().unwrap().value;
+                let expected = (1.0 / fraction - 1.0) * MOMENT / NORMAL_FORCE;
+                assert!(
+                    (delta - expected).abs() <= bound * MOMENT / (fraction * NORMAL_FORCE),
+                    "Δ = {delta}, expected {expected}"
+                );
+            } else {
+                for (name, result) in [
+                    ("overturning moment scale", moment),
+                    ("centre of gravity shift", shift),
+                ] {
+                    let (parameter, reason) = refused(result);
+                    assert_eq!(parameter, name);
+                    assert!(reason.contains("gyroscopically unstable"), "{reason}");
+                    assert!(reason.contains("LiftForceScale"), "{reason}");
+                    assert!(!reason.contains("twist"), "{reason}");
+                    assert!(!reason.contains("do not determine"), "{reason}");
+                }
+            }
+        }
+    }
+}
+
+/// The zero offset is added to the windage angle that a shot already has:
+/// a shot set 0.5 mrad to the right, observed where a shot set 0.6 mrad to
+/// the right with 1.2 times the lift force goes, has an offset of
+/// 0.1 mrad and a factor of 1.2.
+#[test]
+fn the_zero_offset_is_added_to_the_windage_of_the_shot() {
+    let shot = test_shot(test_spin(), CLASSICAL).with_windage(Angle::from_milliradians(0.5));
+    let truth = test_shot(spin_with(constant(1.2 * LIFT), constant(MOMENT)), CLASSICAL)
+        .with_windage(Angle::from_milliradians(0.6));
+    let observations = observe(&RANGES, &windages(&truth, &RANGES), 1e-3);
+    let fit = truing(LiftMomentCorrection::LiftForceScale)
+        .with_windage_offset(true)
+        .fit(&[Configuration::new(&shot, &observations)])
+        .unwrap();
+    let k = fit.lift_force_scale().unwrap().value;
+    let offset = fit.windage_offset().unwrap().value.milliradians();
+    assert!((k / 1.2 - 1.0).abs() <= 1e-8, "k = {k}");
+    assert!((offset / 0.1 - 1.0).abs() <= 1e-8, "offset = {offset} mrad");
+}
+
+/// The crosswind of a configuration is added to the wind of that
+/// configuration and of no other. Two strings of the same shot, the
+/// second fired in a crosswind of 0.3 m/s that the first did not have,
+/// with a crosswind uncertainty on the second alone: the fit returns that
+/// wind for the second string and the factor of both.
+///
+/// The crosswind estimate is drawn toward zero by its observation
+/// "0 ± σ_w" by the fraction 1/(1 + σ_w² Σ (j_i/σ_i)²) at most, with
+/// j_i the windage per unit of crosswind, T − X/V₀ for a constant drag
+/// coefficient (the lag rule; T = (e^{kX} − 1)/(k V₀)). With σ_w = 5 m/s
+/// and windages good to 1 mm that fraction is below 10⁻⁶ (asserted); the
+/// tolerance is 10⁻⁵.
+#[test]
+fn a_crosswind_belongs_to_its_configuration() {
+    let cross = |speed: f64| {
+        Wind::new(
+            Velocity::from_meters_per_second(0.0),
+            Velocity::from_meters_per_second(0.0),
+            Velocity::from_meters_per_second(speed),
+        )
+    };
     let shot = test_shot(test_spin(), CLASSICAL);
-    let mirrored: Vec<f64> = windages(&shot, &RANGES).iter().map(|z| -z).collect();
-    let observations = observe(&RANGES, &mirrored, 1e-3);
+    let truth = test_shot(spin_with(constant(1.2 * LIFT), constant(MOMENT)), CLASSICAL);
+    let (sigma, wind_sigma) = (1e-3, 5.0);
+    let calm = observe(&RANGES, &windages(&truth, &RANGES), sigma);
+    let windy = observe(
+        &RANGES,
+        &windages(&truth.clone().with_wind(cross(0.3)), &RANGES),
+        sigma,
+    );
+    let k = drag_rate();
+    let information: f64 = RANGES
+        .iter()
+        .map(|&x| ((((k * x).exp() - 1.0) / (k * V0) - x / V0) / sigma).powi(2))
+        .sum();
+    assert!(1.0 / (1.0 + wind_sigma * wind_sigma * information) < 1e-6);
+    let fit = truing(LiftMomentCorrection::LiftForceScale)
+        .with_crosswind_uncertainty(1, Velocity::from_meters_per_second(wind_sigma))
+        .fit(&[
+            Configuration::new(&shot, &calm),
+            Configuration::new(&shot, &windy),
+        ])
+        .unwrap();
+    assert_eq!(
+        fit.parameters,
+        [
+            Parameter::LiftForceScale,
+            Parameter::Crosswind { configuration: 1 }
+        ]
+    );
+    let factor = fit.lift_force_scale().unwrap().value;
+    let crosswinds = fit.crosswinds();
+    assert_eq!(crosswinds.len(), 1);
+    assert_eq!(crosswinds[0].0, 1);
+    let wind = crosswinds[0].1.value.meters_per_second();
+    assert!((factor / 1.2 - 1.0).abs() <= 1e-5, "k = {factor}");
+    assert!((wind / 0.3 - 1.0).abs() <= 1e-5, "w = {wind}");
+    // The data are exact, so χ² is the square of the residual of the
+    // crosswind's own observation, (0 − w)/σ_w, with w within 10⁻⁵ of 0.3.
+    let prior = (0.3 / wind_sigma) * (0.3 / wind_sigma);
+    assert!(
+        (fit.chi_squared - prior).abs() <= 2e-5 * prior,
+        "χ² = {}",
+        fit.chi_squared
+    );
+}
+
+/// A corrected table is built only inside the domain of the correction,
+/// which is that of the fit: a scale factor that is finite and positive,
+/// and a shift that leaves the overturning moment its sign. For the
+/// constant tables here C_Mα + Δ C_Nα = 3 + 2.5 Δ is positive for
+/// Δ > −1.2.
+#[test]
+fn a_correction_outside_its_domain_is_not_applied() {
+    let spin = test_spin();
+    let invalid = |correction: &LiftMomentCorrection, value: f64| {
+        let result = correction.applied_to(&spin, value);
+        assert!(
+            matches!(result, Err(Error::InvalidParameter { value: v, .. })
+                if v.to_bits() == value.to_bits()),
+            "{correction:?} with {value}: {result:?}"
+        );
+        let text = result.unwrap_err().to_string();
+        assert!(text.contains("expected"), "{text}");
+    };
     for correction in [
         LiftMomentCorrection::LiftForceScale,
         LiftMomentCorrection::OverturningMomentScale,
-        shift_carrier(),
     ] {
-        let (_, reason) = refused(
-            truing(correction)
-                .with_max_iterations(30)
-                .fit(&[Configuration::new(&shot, &observations)]),
+        for value in [0.0, -0.0, -1.0, -1e-300, f64::NAN, f64::INFINITY] {
+            invalid(&correction, value);
+        }
+        for value in [1e-300, 0.5, 1.0, 3.0] {
+            let corrected = correction.applied_to(&spin, value).unwrap();
+            let table = match correction {
+                LiftMomentCorrection::LiftForceScale => corrected.lift_force().unwrap(),
+                _ => corrected.overturning_moment().unwrap(),
+            };
+            assert!(table.is_fitted());
+        }
+    }
+    let shift = shift_carrier();
+    for value in [
+        -1.2,
+        -1.2 - 1e-12,
+        -2.0,
+        -1e6,
+        f64::NAN,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+    ] {
+        invalid(&shift, value);
+    }
+    for value in [-1.2 + 1e-9, -1.0, 0.0, 0.4, 100.0] {
+        let corrected = shift.applied_to(&spin, value).unwrap();
+        let table = corrected.overturning_moment().unwrap();
+        assert!(table.is_fitted());
+        for (_, c) in table.points() {
+            assert!((c - (MOMENT + value * NORMAL_FORCE)).abs() <= 1e-12 * (1.0 + c.abs()));
+            assert!(c > 0.0);
+        }
+    }
+}
+
+/// A scale factor multiplies every value of the table once: the corrected
+/// table holds the correctly rounded products, for factors near 1 and far
+/// from it.
+#[test]
+fn a_scale_factor_multiplies_every_value_exactly() {
+    let points = [(0.0, 2.123_456_789_012_345), (1.0, -0.3), (2.5, 1e-7)];
+    let lift = CoefficientTable::with_interpolation(&points, Interpolation::Linear).unwrap();
+    let spin = test_spin().with_lift_force(lift);
+    for factor in [1e-12, 0.1, 0.3, 0.999_999, 1.0, 1.15, 1.7, 2.5, 7.3, 1e9] {
+        let corrected = LiftMomentCorrection::LiftForceScale
+            .applied_to(&spin, factor)
+            .unwrap();
+        let values: Vec<(f64, f64)> = corrected.lift_force().unwrap().points().collect();
+        let expected: Vec<(f64, f64)> = points.iter().map(|&(m, c)| (m, c * factor)).collect();
+        assert_eq!(values, expected, "factor {factor}");
+    }
+}
+
+/// The errors of a missing rotation of the earth and of a result without
+/// a correction say what was wrong and what is valid, in numbers that
+/// mean something: how many shots lack the rotation (none may), and how
+/// many corrections the result has (one is needed).
+#[test]
+fn messages_say_what_is_wrong_and_what_is_valid() {
+    let shot = test_shot(test_spin(), CLASSICAL);
+    let observations = observe(&RANGES, &windages(&shot, &RANGES), 1e-3);
+    let rotating = shot.clone().with_earth_rotation(
+        EarthRotation::new(Angle::from_degrees(45.0), Angle::from_degrees(0.0)).unwrap(),
+    );
+    let required = Truing::new().with_lift_moment_correction(LiftMomentCorrection::LiftForceScale);
+    for (configurations, missing) in [
+        (vec![Configuration::new(&shot, &observations)], 1.0),
+        (
+            vec![
+                Configuration::new(&shot, &observations),
+                Configuration::new(&rotating, &observations),
+                Configuration::new(&shot, &observations),
+            ],
+            2.0,
+        ),
+    ] {
+        let error = required.fit(&configurations).unwrap_err();
+        assert!(
+            matches!(error, Error::InvalidParameter { value, .. } if value == missing),
+            "{error:?}"
         );
-        assert!(reason.contains("hand of the twist"), "{reason}");
-        assert!(reason.contains("positive to the right"), "{reason}");
+        let text = error.to_string();
+        assert!(!text.contains("NaN"), "{text}");
+        assert!(
+            text.contains(&format!("got {missing}, expected 0")),
+            "{text}"
+        );
+        assert!(
+            text.contains("with_earth_rotation_required(false)"),
+            "{text}"
+        );
+    }
+    let plain = Truing::new()
+        .with_windage_offset(true)
+        .fit(&[Configuration::new(&shot, &observations)])
+        .unwrap();
+    for error in [
+        plain.corrected_spin_properties(&test_spin()).unwrap_err(),
+        plain.coefficient_uncertainties().unwrap_err(),
+    ] {
+        let text = error.to_string();
+        assert!(!text.contains("NaN"), "{text}");
+        assert!(text.contains("got 0, expected 1"), "{text}");
+        assert!(text.contains("with_lift_moment_correction"), "{text}");
     }
 }
 
@@ -881,7 +1304,7 @@ fn invalid_settings_are_errors() {
     // requirement is switched off by name; it is not required otherwise.
     invalid(
         Truing::new().with_lift_moment_correction(LiftMomentCorrection::LiftForceScale),
-        "earth rotation",
+        "number of shots without earth rotation",
     );
     assert!(
         Truing::new()
@@ -1400,7 +1823,7 @@ const COVERAGE_WIND_SIGMA: f64 = 0.03;
 /// uncertainty is absolute), the same for the Student-t intervals.
 #[test]
 fn confidence_intervals_cover_the_truth_at_the_stated_rate() {
-    const DATA_SETS: u64 = 200;
+    const DATA_SETS: u64 = 400;
     let (lo, hi) = binomial_band(DATA_SETS, 0.95);
     let shot = bullet_shot(bullet_spin(1.0), BULLET_VELOCITY, 1.0);
     let base = Truing::new()
@@ -1687,10 +2110,184 @@ fn the_drift_of_example_9_1_asks_for_no_correction_in_six_degrees_of_freedom() {
     assert!((0.98..=1.02).contains(&k.value), "k = {}", k.value);
 }
 
+/// Corrections of the drag curve at Mach knots are fitted together with
+/// the factor: velocities and heights determine the drag, and the windage
+/// then uses the fitted flight. The truth has a drag curve corrected at
+/// three knots (built through the public corrected drag, not through the
+/// fit) and 1.15 times the lift force; all four numbers are returned, the
+/// drag factors 1 + δ and the lift factor to 10⁻⁷ relative.
+#[test]
+fn drag_corrections_are_fitted_together_with_the_factor() {
+    use openballistics::drag::CorrectedDrag;
+    let knots = [0.9, 1.7, 2.5];
+    let truth_corrections = [0.04, -0.03, 0.05];
+    let corrections: Vec<(f64, f64)> = knots.iter().copied().zip(truth_corrections).collect();
+    let truth = Shot::new(
+        Projectile::from_mass_and_diameter(
+            CorrectedDrag::new(support::drag_table(), &corrections).unwrap(),
+            bullet_mass(),
+            support::diameter(),
+            1.0,
+        )
+        .unwrap()
+        .with_spin(bullet_spin(TRUE_FACTOR)),
+        StandardAtmosphere::new(),
+        Velocity::from_meters_per_second(BULLET_VELOCITY),
+    )
+    .with_elevation(Angle::from_milliradians(9.0))
+    .with_model(LIESKE_REITER)
+    .with_earth_rotation(
+        EarthRotation::new(Angle::from_degrees(45.0), Angle::from_degrees(90.0)).unwrap(),
+    )
+    .with_integrator(tight());
+    let rows = truth.trajectory(&meters(&BULLET_RANGES)).unwrap();
+    // The flight lies between the outer knots and on both sides of the
+    // middle one.
+    let (first, last) = (rows[0].mach, rows[rows.len() - 1].mach);
+    assert!(first < 2.5 && first > 1.7 && last < 1.7 && last > 0.9);
+    let mut observations = Vec::new();
+    for row in &rows {
+        observations.push(Observation::windage(
+            row.range,
+            row.windage,
+            Length::from_meters(0.002),
+        ));
+        observations.push(Observation::height(
+            row.range,
+            row.height_above_line_of_sight,
+            Length::from_meters(0.01),
+        ));
+        observations.push(Observation::velocity(
+            row.range,
+            row.velocity,
+            Velocity::from_meters_per_second(0.5),
+        ));
+    }
+    let nominal = bullet_shot(bullet_spin(1.0), BULLET_VELOCITY, 1.0);
+    let fit = Truing::new()
+        .with_drag_correction(&knots)
+        .with_lift_moment_correction(LiftMomentCorrection::LiftForceScale)
+        .fit(&[Configuration::new(&nominal, &observations)])
+        .unwrap();
+    assert_eq!(
+        fit.parameters,
+        [
+            Parameter::DragCorrection { mach: 0.9 },
+            Parameter::DragCorrection { mach: 1.7 },
+            Parameter::DragCorrection { mach: 2.5 },
+            Parameter::LiftForceScale
+        ]
+    );
+    for ((mach, estimate), truth) in fit.drag_corrections().iter().zip(truth_corrections) {
+        assert!(
+            ((1.0 + estimate.value) / (1.0 + truth) - 1.0).abs() <= 1e-7,
+            "δ({mach}) = {}, truth {truth}",
+            estimate.value
+        );
+    }
+    let k = fit.lift_force_scale().unwrap().value;
+    assert!((k / TRUE_FACTOR - 1.0).abs() <= 1e-7, "k = {k}");
+    assert!(fit.chi_squared < 1e-8, "χ² = {}", fit.chi_squared);
+}
+
+/// The shift of the centre of gravity as the carrier with the
+/// six-degrees-of-freedom model, launched without a disturbance: the
+/// windages of a bullet whose overturning moment table is the nominal one
+/// transferred by 0.15 calibre (through the public transfer, with an
+/// illustrative normal force table) return that shift. The model reads
+/// the corrected table at every step of the rigid-body motion, not
+/// through a yaw of repose.
+#[cfg(feature = "six-dof")]
+#[test]
+fn the_shift_is_fitted_in_six_degrees_of_freedom() {
+    use openballistics::stability::{CenterOfGravityShift, transfer_moment_coefficient};
+    use openballistics::trajectory::SixDofLaunch;
+    let zero =
+        CoefficientTable::with_interpolation(&[(0.0, 0.0), (2.5, 0.0)], Interpolation::Linear)
+            .unwrap();
+    // Illustrative values of C_Nα, not a measurement.
+    let normal_force =
+        CoefficientTable::with_interpolation(&[(0.0, 2.2), (2.5, 2.9)], Interpolation::Linear)
+            .unwrap();
+    let true_shift = 0.15;
+    let properties = support::modified_point_mass_properties(bullet_mass(), support::twist())
+        .with_pitch_damping_force(zero);
+    let shot_with = |spin: SpinProperties| {
+        Shot::new(
+            Projectile::from_mass_and_diameter(
+                support::drag_table(),
+                bullet_mass(),
+                support::diameter(),
+                1.0,
+            )
+            .unwrap()
+            .with_spin(spin),
+            StandardAtmosphere::new(),
+            Velocity::from_meters_per_second(BULLET_VELOCITY),
+        )
+        .with_elevation(Angle::from_milliradians(4.0))
+        .with_model(Model::SixDegreesOfFreedom(SixDofLaunch::default()))
+    };
+    let moment = properties.overturning_moment().unwrap();
+    let shifted = transfer_moment_coefficient(
+        moment,
+        &normal_force,
+        CenterOfGravityShift::from_calibers(true_shift).unwrap(),
+        moment.interpolation(),
+    )
+    .unwrap();
+    let ranges = [100.0, 200.0, 300.0, 400.0];
+    let truth = shot_with(properties.clone().with_overturning_moment(shifted));
+    let observations = observe(&ranges, &windages(&truth, &ranges), 1e-3);
+    let nominal = shot_with(properties);
+    let fit = truing(LiftMomentCorrection::CenterOfGravityShift { normal_force })
+        .fit(&[Configuration::new(&nominal, &observations)])
+        .unwrap();
+    let shift = fit.center_of_gravity_shift().unwrap();
+    eprintln!(
+        "six degrees of freedom: shift {} ± {}, χ² {}",
+        shift.value, shift.standard_error, fit.chi_squared
+    );
+    assert!(
+        (shift.value - true_shift).abs() <= 1e-6,
+        "Δ = {}",
+        shift.value
+    );
+}
+
 #[cfg(feature = "serde")]
 mod serialization {
     use super::*;
     use openballistics::truing::TruingResult;
+
+    /// Two trees of values that are the same but for numbers that differ
+    /// by at most 10⁻¹⁵ relative.
+    fn assert_close(a: &serde_json::Value, b: &serde_json::Value, path: &str) {
+        use serde_json::Value;
+        match (a, b) {
+            (Value::Number(x), Value::Number(y)) => {
+                let (x, y) = (x.as_f64().unwrap(), y.as_f64().unwrap());
+                assert!((x - y).abs() <= 1e-15 * y.abs(), "{path}: {x} against {y}");
+            }
+            (Value::Array(x), Value::Array(y)) => {
+                assert_eq!(x.len(), y.len(), "{path}");
+                for (i, (x, y)) in x.iter().zip(y).enumerate() {
+                    assert_close(x, y, &format!("{path}[{i}]"));
+                }
+            }
+            (Value::Object(x), Value::Object(y)) => {
+                assert_eq!(
+                    x.keys().collect::<Vec<_>>(),
+                    y.keys().collect::<Vec<_>>(),
+                    "{path}"
+                );
+                for (key, x) in x {
+                    assert_close(x, &y[key], &format!("{path}.{key}"));
+                }
+            }
+            _ => assert_eq!(a, b, "{path}"),
+        }
+    }
 
     /// A result with a correction is the same after serialization, and
     /// still gives the corrected table. A result serialized before the
@@ -1709,23 +2306,25 @@ mod serialization {
                 .with_crosswind_uncertainty(0, Velocity::from_meters_per_second(0.01))
                 .fit(&configurations)
                 .unwrap();
+            // Through the tree of values every number is kept exactly:
+            // the result is the same in every field.
+            let tree = serde_json::to_value(&fit).unwrap();
+            let same: TruingResult = serde_json::from_value(tree.clone()).unwrap();
+            assert_eq!(same, fit);
+            // Through text, the reader used here rounds some numbers in
+            // the last place, so every number of the result (estimates,
+            // standard errors, interval ends, correlations, χ², residuals,
+            // the table of the correction) is compared to 10⁻¹⁵ relative,
+            // and everything else exactly.
             let json = serde_json::to_string(&fit).unwrap();
             let back: TruingResult = serde_json::from_str(&json).unwrap();
-            // (The numbers are compared to the last places: the JSON
-            // reader used here does not round every number exactly.)
+            assert_close(&serde_json::to_value(&back).unwrap(), &tree, "result");
             assert_eq!(back.parameters, fit.parameters);
             assert_eq!(back.lift_moment_correction(), fit.lift_moment_correction());
+            assert_eq!(back.degrees_of_freedom, fit.degrees_of_freedom);
+            assert_eq!(back.iterations, fit.iterations);
             assert_eq!(back.prior_residuals.len(), 1);
-            let (a, b) = (back.estimates(), fit.estimates());
-            let value = |e: &ParameterEstimate| match *e {
-                ParameterEstimate::LiftForceScale(k)
-                | ParameterEstimate::CenterOfGravityShift(k) => k.value,
-                ParameterEstimate::Crosswind { estimate, .. } => estimate.value.meters_per_second(),
-                _ => f64::NAN,
-            };
-            for (x, y) in a.iter().zip(&b) {
-                assert!((value(x) - value(y)).abs() <= 1e-15 * value(y).abs().max(1.0));
-            }
+            assert_eq!(back.estimates().len(), fit.estimates().len());
             let corrected = back.corrected_spin_properties(&spin).unwrap();
             let carrier = match back.lift_moment_correction().unwrap() {
                 LiftMomentCorrection::LiftForceScale => corrected.lift_force(),

@@ -10,6 +10,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::correction::shifted_within_domain;
 use super::{
     Configuration, Estimate, ExpectedPrecision, LiftMomentCorrection, ObservationUncertainty,
     Parameter, Truing, TruingResult,
@@ -22,7 +23,6 @@ use crate::statistics::{
     SingularValueDecomposition, check_level, dot, normal_quantile, student_t_quantile,
 };
 use crate::trajectory::{Shot, Variation, Wind, WindModel, is_domain_error};
-use crate::uncertainty::NodePerturbation;
 use crate::units::{Angle, Length, Velocity};
 
 /// Relative size of the central-difference steps.
@@ -47,18 +47,42 @@ const REASON_INTERVAL: &str = "the confidence interval of the correction reaches
      zero: the observations do not determine it (if the observed windages have the sign opposite \
      to the drift of the model, check the hand of the twist and the sign convention of windage, \
      positive to the right)";
-/// Why a correction held at the edge of its domain refuses the fit.
+/// Why a correction that the iteration has driven to a coefficient of
+/// zero, or away without bound, refuses the fit.
 const REASON_EDGE: &str = "the observations drive the correction to a coefficient of zero or \
-     beyond, or to a projectile that is not gyroscopically stable: they do not determine it (if \
-     the observed windages have the sign opposite to the drift of the model, check the hand of \
-     the twist and the sign convention of windage, positive to the right)";
+     beyond, or to a coefficient without bound (a drift of zero): no correction of this table \
+     reproduces them (if the observed windages have the sign opposite to the drift of the \
+     model, check the hand of the twist and the sign convention of windage, positive to the \
+     right)";
+/// Why a correction of the overturning moment that the iteration has
+/// driven to the limit of gyroscopic stability refuses the fit.
+const REASON_STABILITY: &str = "the correction that the observations ask for makes the \
+     projectile gyroscopically unstable (a smaller overturning moment coefficient would be \
+     needed than a gyroscopic stability factor above 1 allows), and the model has no yaw of \
+     repose there: the overturning moment table cannot carry this correction; a factor on the \
+     lift force table (LiftMomentCorrection::LiftForceScale) leaves the stability as it is and \
+     can carry it";
+/// Why observations of the sign opposite to the drift of the model, met at
+/// the limit of gyroscopic stability, refuse the fit.
+const REASON_SIGN: &str = "the observed windages have the sign opposite to the drift of the \
+     model, or ask for no drift at all: no correction of this table reproduces them (check the \
+     hand of the twist and the sign convention of windage, positive to the right)";
+/// The scale factor at which a correction that is being shortened at zero
+/// has arrived there: the convergence tolerance of a step, relative to
+/// the starting value 1.
+const SCALE_FLOOR: f64 = STEP_TOLERANCE;
+/// The scale factor, or the shift in calibres, beyond which a correction
+/// that keeps growing is taken to have no bound. It is far beyond any
+/// table of a projectile, and far below the overflow of the arithmetic.
+const CORRECTION_CEILING: f64 = 1e10;
 
-/// The change of the node values of a table that a scale factor `factor`
-/// makes: C (1 + (factor − 1)). The trial trajectories of a fit and the
-/// corrected table of its result are both formed from this, so that the
-/// two hold the same numbers.
-pub(super) fn scale_perturbation(factor: f64) -> NodePerturbation {
-    NodePerturbation::relative_constant(factor - 1.0)
+/// Which edge of the domain of the correction a trial step crossed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Edge {
+    /// A coefficient of zero or beyond, or a table that cannot be built.
+    Coefficient,
+    /// A projectile that is not gyroscopically stable.
+    Stability,
 }
 
 /// A configuration prepared for repeated evaluation.
@@ -150,7 +174,7 @@ enum Trial {
     Evaluated(Vec<f64>, f64),
     /// The step left the domain of a model or of the correction: shorten
     /// it. `edge` is set when it was the correction that left its domain.
-    Shorten { edge: bool },
+    Shorten { edge: Option<Edge> },
     /// Another error, kept to be reported if no step succeeds.
     Failed(Error),
 }
@@ -189,7 +213,23 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
         Self::check_crosswinds(truing, configurations.len())?;
         if let Some(correction) = &truing.correction {
             for configuration in configurations {
-                Self::check_correction(truing, correction, configuration.shot)?;
+                Self::check_correction(correction, configuration.shot)?;
+            }
+            let without_rotation = configurations
+                .iter()
+                .filter(|c| c.shot.earth_rotation().is_none())
+                .count();
+            if truing.earth_rotation_required && without_rotation > 0 {
+                return Err(Error::InvalidParameter {
+                    parameter: "number of shots without earth rotation",
+                    value: without_rotation as f64,
+                    expected: "0: a fit of the lift-to-moment correction needs the latitude \
+                               and azimuth of every shot (Shot::with_earth_rotation), because \
+                               the horizontal Coriolis deflection is a large part of the spin \
+                               drift; switch the requirement off with \
+                               Truing::with_earth_rotation_required(false) for data without \
+                               it, such as synthetic data",
+                });
             }
         }
         let mut observed = Vec::new();
@@ -326,7 +366,6 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
 
     /// Validates a shot for a fit of the lift-to-moment correction.
     fn check_correction(
-        truing: &Truing,
         correction: &LiftMomentCorrection,
         shot: &Shot<D, A, W>,
     ) -> Result<(), Error> {
@@ -357,16 +396,6 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
                     })?;
             }
         }
-        if truing.earth_rotation_required && shot.earth_rotation().is_none() {
-            return Err(Error::InvalidParameter {
-                parameter: "earth rotation",
-                value: f64::NAN,
-                expected: "the latitude and azimuth of every shot (Shot::with_earth_rotation) \
-                           for a fit of the lift-to-moment correction; switch the requirement \
-                           off with Truing::with_earth_rotation_required(false) for data \
-                           without it, such as synthetic data",
-            });
-        }
         Ok(())
     }
 
@@ -391,7 +420,12 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
 
     /// The scale s_j of each parameter.
     fn scales(&self, theta: &[f64]) -> Vec<f64> {
-        self.parameters
+        Self::scales_of(self.parameters, theta)
+    }
+
+    /// The scale of each of `parameters`.
+    fn scales_of(parameters: &[Parameter], theta: &[f64]) -> Vec<f64> {
+        parameters
             .iter()
             .zip(theta)
             .map(|(p, &t)| match p {
@@ -407,32 +441,69 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
             .collect()
     }
 
-    /// Whether a scale factor of the correction is not positive at these
-    /// parameters: outside the domain of the correction.
+    /// Whether the correction at these parameters is outside its domain:
+    /// a scale factor that is not positive, or a shift of the centre of
+    /// gravity that takes a value of the overturning moment table of a
+    /// shot to zero or to the other sign
+    /// ([`shifted_within_domain`]).
     fn outside_correction_domain(&self, theta: &[f64]) -> bool {
-        self.parameters.iter().zip(theta).any(|(p, &t)| {
-            matches!(
-                p,
-                Parameter::LiftForceScale | Parameter::OverturningMomentScale
-            ) && (t <= 0.0 || t.is_nan())
+        self.parameters.iter().zip(theta).any(|(p, &t)| match p {
+            Parameter::LiftForceScale | Parameter::OverturningMomentScale => t <= 0.0 || t.is_nan(),
+            Parameter::CenterOfGravityShift => {
+                let Some(LiftMomentCorrection::CenterOfGravityShift { normal_force }) =
+                    &self.truing.correction
+                else {
+                    return false;
+                };
+                self.prepared.iter().any(|prepared| {
+                    prepared
+                        .configuration
+                        .shot
+                        .projectile()
+                        .spin()
+                        .and_then(|spin| spin.overturning_moment())
+                        .is_some_and(|moment| {
+                            // (An error of building the table is left to
+                            // the trajectory, which reports it.)
+                            matches!(shifted_within_domain(moment, normal_force, t), Ok(None))
+                        })
+                })
+            }
+            _ => false,
         })
     }
 
     /// Whether a trajectory error of a trial step is the correction leaving
     /// the domain of the model: a corrected projectile that is not
     /// gyroscopically stable, or a corrected table that cannot be built.
-    fn is_correction_domain_error(&self, e: &Error) -> bool {
-        self.truing.correction.is_some()
-            && matches!(
-                e,
-                Error::GyroscopicallyUnstable { .. } | Error::CoefficientPerturbationInvalid { .. }
-            )
+    fn correction_edge(&self, e: &Error) -> Option<Edge> {
+        self.truing.correction.as_ref()?;
+        match e {
+            Error::GyroscopicallyUnstable { .. } => Some(Edge::Stability),
+            Error::CoefficientPerturbationInvalid { .. } => Some(Edge::Coefficient),
+            _ => None,
+        }
+    }
+
+    /// Whether the correction at these parameters has arrived at an end of
+    /// its domain: a scale factor at zero, or a scale factor or a shift
+    /// beyond any bound.
+    fn correction_at_end(&self, theta: &[f64]) -> bool {
+        self.parameters.iter().zip(theta).any(|(p, &t)| match p {
+            Parameter::LiftForceScale | Parameter::OverturningMomentScale => {
+                t <= SCALE_FLOOR || t >= CORRECTION_CEILING
+            }
+            Parameter::CenterOfGravityShift => libm::fabs(t) >= CORRECTION_CEILING,
+            _ => false,
+        })
     }
 
     /// Residuals and χ² at trial parameters, or why there are none.
     fn trial(&self, theta: &[f64]) -> Trial {
         if self.outside_correction_domain(theta) {
-            return Trial::Shorten { edge: true };
+            return Trial::Shorten {
+                edge: Some(Edge::Coefficient),
+            };
         }
         match self.predict(theta) {
             Ok(f) => {
@@ -441,15 +512,22 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
             }
             // A model evaluated outside its domain is the trial step's
             // fault: shorten it.
-            Err(e) if is_domain_error(&e) => Trial::Shorten { edge: false },
-            Err(e) if self.is_correction_domain_error(&e) => Trial::Shorten { edge: true },
-            Err(e) => Trial::Failed(e),
+            Err(e) if is_domain_error(&e) => Trial::Shorten { edge: None },
+            Err(e) => match self.correction_edge(&e) {
+                Some(edge) => Trial::Shorten { edge: Some(edge) },
+                None => Trial::Failed(e),
+            },
         }
     }
 
     /// Model predictions for every row, SI units, in order: the
     /// observations, then the crosswinds with a stated uncertainty.
     pub(super) fn predict(&self, theta: &[f64]) -> Result<Vec<f64>, Error> {
+        self.predict_with(self.parameters, theta)
+    }
+
+    /// The predictions with `parameters` in place of the fitted ones.
+    fn predict_with(&self, parameters: &[Parameter], theta: &[f64]) -> Result<Vec<f64>, Error> {
         let mut velocity = None;
         let mut scale = 1.0;
         let mut corrections = Vec::new();
@@ -457,7 +535,7 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
         let mut shift = None;
         let mut offset = None;
         let mut crosswinds: Vec<(usize, f64)> = Vec::new();
-        for (p, &t) in self.parameters.iter().zip(theta) {
+        for (p, &t) in parameters.iter().zip(theta) {
             match p {
                 Parameter::MuzzleVelocity => velocity = Some(t),
                 Parameter::BallisticCoefficientScale => scale = t,
@@ -489,9 +567,10 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
             variation.drag_corrections.clone_from(&corrections);
             variation.integrator = Some(self.truing.integrator);
             if let Some((kind, factor)) = coefficient_scale {
-                variation
-                    .coefficient_perturbations
-                    .push((kind, scale_perturbation(factor)));
+                // One multiplication per node, as in the corrected table
+                // of the result (`CoefficientTable::scaled`), so that the
+                // two hold the same numbers.
+                variation.coefficient_factors.push((kind, factor));
             }
             if let (
                 Some(calibers),
@@ -551,7 +630,18 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
     /// differenced: the derivative of the prediction w with respect to its
     /// own parameter is exactly 1 and with respect to any other exactly 0.
     pub(super) fn jacobian(&self, theta: &[f64], step: f64) -> Result<Vec<Vec<f64>>, Error> {
-        let scales = self.scales(theta);
+        self.jacobian_with(self.parameters, theta, step)
+    }
+
+    /// The weighted Jacobian with `parameters` in place of the fitted
+    /// ones.
+    fn jacobian_with(
+        &self,
+        parameters: &[Parameter],
+        theta: &[f64],
+        step: f64,
+    ) -> Result<Vec<Vec<f64>>, Error> {
+        let scales = Self::scales_of(parameters, theta);
         let mut columns: Vec<Vec<f64>> = Vec::with_capacity(theta.len());
         for (j, &s) in scales.iter().enumerate() {
             let h = step * s;
@@ -564,8 +654,8 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
             *tp = t + h;
             *tm = t - h;
             let width = *tp - *tm;
-            let fp = self.predict(&plus)?;
-            let fm = self.predict(&minus)?;
+            let fp = self.predict_with(parameters, &plus)?;
+            let fm = self.predict_with(parameters, &minus)?;
             columns.push(
                 fp.iter()
                     .zip(&fm)
@@ -574,8 +664,7 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
                     .collect(),
             );
         }
-        let crosswind_parameters: Vec<usize> = self
-            .parameters
+        let crosswind_parameters: Vec<usize> = parameters
             .iter()
             .enumerate()
             .filter(|(_, p)| matches!(p, Parameter::Crosswind { .. }))
@@ -690,19 +779,54 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
 
     /// The refusal of a fit whose correction is held at the edge of its
     /// domain.
-    fn edge_refusal(&self) -> Option<Error> {
+    fn edge_refusal(&self, edge: Edge) -> Option<Error> {
         let index = self
             .parameters
             .iter()
             .position(Parameter::is_lift_moment_correction)?;
+        // At the limit of stability the drift of the model is still of its
+        // own sign. Observations of the other sign end there too (they ask
+        // for an ever larger moment coefficient), and are told apart from
+        // a drift that is merely smaller by the factor on the drift that
+        // they ask for.
+        let reason = match edge {
+            Edge::Coefficient => REASON_EDGE,
+            Edge::Stability => match self.requested_drift_factor(index) {
+                Some(factor) if factor <= 0.0 => REASON_SIGN,
+                _ => REASON_STABILITY,
+            },
+        };
         Some(Error::ParametersNotIdentifiable {
             parameter: self
                 .parameters
                 .get(index)
                 .map_or("fitted parameter", Parameter::name),
             index,
-            reason: REASON_EDGE,
+            reason,
         })
+    }
+
+    /// The factor on the lift force table that the observations ask for,
+    /// by one undamped Gauss–Newton step from the starting point of the
+    /// fit with that factor in the place of the correction (parameter
+    /// `index`) and the other parameters as they are fitted. The windage
+    /// is linear in this factor to the order of h_L² (see
+    /// [`crate::truing`]), so one step gives it to that order. `None` if
+    /// the step cannot be formed (no lift force table, or a factor that
+    /// the observations cannot separate from the other parameters).
+    fn requested_drift_factor(&self, index: usize) -> Option<f64> {
+        let mut parameters = self.parameters.to_vec();
+        *parameters.get_mut(index)? = Parameter::LiftForceScale;
+        let mut theta = self.start();
+        *theta.get_mut(index)? = 1.0;
+        let (residuals, _) = self.residuals(&self.predict_with(&parameters, &theta).ok()?);
+        let columns = self
+            .jacobian_with(&parameters, &theta, DIFFERENCE_STEP)
+            .ok()?;
+        let linearization = self.linearize(columns).ok()?;
+        let step = Self::step(&linearization, &residuals, 0.0);
+        let factor = 1.0 + step.get(index)?;
+        factor.is_finite().then_some(factor)
     }
 
     /// The linearisation at the starting point, for
@@ -725,19 +849,30 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
         let mut damping = INITIAL_DAMPING;
         let mut iterations = 0;
         let mut converged = false;
-        // Whether, in the last iteration, a trial step was shortened
-        // because the correction left its domain.
-        let mut at_edge = false;
+        // The edge at which, in the last iteration, a trial step was last
+        // shortened because the correction left its domain.
+        let mut at_edge: Option<Edge> = None;
         while iterations < self.truing.max_iterations {
             iterations += 1;
+            // A correction that the iteration has moved to an end of its
+            // domain: shortened there until a scale factor is at zero, or
+            // grown beyond any bound (a moment coefficient that the
+            // observations want without limit, which is a drift of zero).
+            // No correction of the table reproduces the observations.
+            if iterations > 1 && self.correction_at_end(&theta) {
+                if let Some(refusal) = self.edge_refusal(Edge::Coefficient) {
+                    return Err(refusal);
+                }
+            }
             let columns = match self.jacobian(&theta, DIFFERENCE_STEP) {
                 // The difference steps about an estimate that the iteration
                 // has moved to the edge of the correction's domain leave
                 // it. (At the starting point that is an error of the shot
                 // as given, and is returned as it is.)
-                Err(e) if iterations > 1 && self.is_correction_domain_error(&e) => {
-                    return Err(self.edge_refusal().unwrap_or(e));
-                }
+                Err(e) if iterations > 1 => match self.correction_edge(&e) {
+                    Some(edge) => return Err(self.edge_refusal(edge).unwrap_or(e)),
+                    None => return Err(e),
+                },
                 other => other?,
             };
             let linearization = self.linearize(columns)?;
@@ -785,7 +920,7 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
             }
             let mut accepted = false;
             let mut last_error = None;
-            at_edge = false;
+            at_edge = None;
             for _ in 0..DAMPING_INCREASES {
                 let delta = Self::step(&linearization, &residuals, damping);
                 let trial: Vec<f64> = theta.iter().zip(&delta).map(|(t, d)| t + d).collect();
@@ -800,7 +935,7 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
                     }
                     Trial::Evaluated(..) => damping *= 10.0,
                     Trial::Shorten { edge } => {
-                        at_edge |= edge;
+                        at_edge = edge.or(at_edge);
                         damping *= 10.0;
                     }
                     Trial::Failed(e) => {
@@ -814,10 +949,8 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
                 if let Some(e) = last_error {
                     return Err(e);
                 }
-                if at_edge {
-                    if let Some(refusal) = self.edge_refusal() {
-                        return Err(refusal);
-                    }
+                if let Some(refusal) = at_edge.and_then(|edge| self.edge_refusal(edge)) {
+                    return Err(refusal);
                 }
                 return Err(Error::FitNotConverged {
                     iterations,
@@ -826,10 +959,9 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
             }
         }
         if !converged {
-            if at_edge {
-                if let Some(refusal) = self.edge_refusal() {
-                    return Err(refusal);
-                }
+            let edge = at_edge.or(self.correction_at_end(&theta).then_some(Edge::Coefficient));
+            if let Some(refusal) = edge.and_then(|edge| self.edge_refusal(edge)) {
+                return Err(refusal);
             }
             return Err(Error::FitNotConverged {
                 iterations,
@@ -1043,6 +1175,51 @@ mod tests {
                 normal_force: constant(2.5),
             },
         ]
+    }
+
+    /// A trial step outside the domain of the correction is shortened
+    /// without a trajectory being computed for it: a scale factor of zero
+    /// or below (which would give a table of the other sign and a drift of
+    /// the other sign, a different projectile), and a shift that takes the
+    /// overturning moment to zero or through it (3 + 2.5 Δ ≤ 0 here). A
+    /// trial inside the domain is evaluated.
+    #[test]
+    fn a_trial_outside_the_domain_of_the_correction_is_shortened() {
+        let shot = shot(spin());
+        let observations = [windage(200.0, 0.0), windage(400.0, 0.0)];
+        let configurations = [Configuration::new(&shot, &observations)];
+        let outside = [
+            [0.0, -1e-300, -1.0, f64::NAN],
+            [0.0, -1e-300, -1.0, f64::NAN],
+            [-1.2, -1.3, -50.0, f64::NAN],
+        ];
+        let inside = [[1e-6, 1.0, 1.4], [0.7, 1.0, 1.4], [-1.19, 0.0, 0.5]];
+        for ((correction, outside), inside) in carriers().into_iter().zip(outside).zip(inside) {
+            let truing = Truing::new()
+                .with_lift_moment_correction(correction)
+                .with_earth_rotation_required(false);
+            let parameters = truing.parameters();
+            let problem = Problem::new(&truing, &parameters, &configurations).unwrap();
+            for value in outside {
+                assert!(
+                    matches!(
+                        problem.trial(&[value]),
+                        Trial::Shorten {
+                            edge: Some(Edge::Coefficient)
+                        }
+                    ),
+                    "{:?} at {value}",
+                    parameters[0]
+                );
+            }
+            for value in inside {
+                assert!(
+                    matches!(problem.trial(&[value]), Trial::Evaluated(..)),
+                    "{:?} at {value}",
+                    parameters[0]
+                );
+            }
+        }
     }
 
     /// The numerical derivatives of the new parameters do not depend on

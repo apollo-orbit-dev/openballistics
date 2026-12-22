@@ -8,7 +8,6 @@
 
 use alloc::vec::Vec;
 
-use super::problem::scale_perturbation;
 use super::{Parameter, TruingResult};
 use crate::error::Error;
 use crate::stability::{
@@ -40,7 +39,13 @@ use crate::units::{Angle, Velocity};
 /// all of these change the windage in the same way.
 ///
 /// The variants are three ways to carry that one factor. They fit the same
-/// observations equally well. The choice is the caller's statement of
+/// observations equally well wherever the corrected projectile stays
+/// gyroscopically stable: a drift smaller than the model's needs a larger
+/// overturning moment coefficient, which lowers the stability factor in
+/// the same proportion, so the two variants on the overturning moment
+/// cannot carry a drift below the fraction 1/S_g of the model's and are
+/// refused there, while a factor on the lift force table carries a
+/// correction of any size. The choice is the caller's statement of
 /// which table is believed to be in error, not something the fit has
 /// found, and it decides what the corrected projectile predicts for
 /// everything that reads one of the two tables alone, such as the
@@ -65,15 +70,19 @@ use crate::units::{Angle, Velocity};
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum LiftMomentCorrection {
-    /// The lift force coefficient table is multiplied by a fitted factor k
-    /// at every node (start 1). The windage changes in proportion to k.
+    /// The lift force coefficient table is multiplied by a fitted factor
+    /// k > 0 at every node (start 1): each value by one correctly rounded
+    /// multiplication. The windage changes in proportion to k.
     LiftForceScale,
     /// The overturning moment coefficient table is multiplied by a fitted
     /// factor k at every node (start 1). The windage changes nearly in
     /// proportion to 1/k, so the confidence interval of k, which is that
     /// of the model linearised in k, is only indicative when it is wider
     /// than a few tenths of k. The Magnus force and moment tables are not
-    /// scaled with it.
+    /// scaled with it, and neither is the yaw term of the overturning
+    /// moment, which is a table of its own
+    /// ([`SpinProperties::with_overturning_moment_yaw_term`]). The
+    /// gyroscopic stability factor goes as 1/k.
     OverturningMomentScale,
     /// The overturning moment coefficient is replaced by C_Mα + Δ C_Nα with
     /// a fitted shift Δ of the centre of gravity, in calibres toward the
@@ -83,9 +92,12 @@ pub enum LiftMomentCorrection {
     /// interpolation of the overturning moment table. The corrected table
     /// exists on the Mach interval that the two tables have in common.
     ///
-    /// Only the overturning moment is changed: this is not the transfer of
-    /// every moment of the projectile to another centre of gravity (the
-    /// Magnus moment and the pitch damping moment stay as given).
+    /// Only the zero-yaw overturning moment is changed: this is not the
+    /// transfer of every moment of the projectile to another centre of
+    /// gravity (the Magnus moment, the pitch damping moment and the yaw
+    /// term of the overturning moment stay as given). The shift must leave
+    /// every value of the table its sign: one that takes C_Mα to zero or
+    /// through it is outside the domain of the correction.
     CenterOfGravityShift {
         /// The normal force coefficient C_Nα of the projectile against
         /// Mach number
@@ -214,21 +226,35 @@ impl LiftMomentCorrection {
     /// This is [`TruingResult::corrected_spin_properties`] for a value
     /// that the caller holds, such as the estimate of a fit that was
     /// stored; see there for what the corrected table is. The table is
-    /// marked [fitted](CoefficientTable::is_fitted) whatever the value.
+    /// marked [fitted](CoefficientTable::is_fitted) whatever the value
+    /// inside the domain of the correction, which is the domain of the
+    /// fit: a scale factor that is finite and positive, and a shift that
+    /// leaves every value of the overturning moment table with its sign.
+    /// (A factor of 1 or a shift of 0 gives the values of the table as
+    /// they are, marked fitted.)
     ///
     /// **Experimental.**
     ///
     /// # Errors
     ///
     /// Returns [`Error::MissingProjectileData`] if `spin` lacks the
-    /// carrier's table, and the errors of building the corrected table
-    /// ([`Error::CoefficientPerturbationInvalid`] for a factor that is not
-    /// finite, or those of
+    /// carrier's table; [`Error::InvalidParameter`] if a scale factor is
+    /// not finite and positive, or if a shift is not finite or takes
+    /// C_Mα + Δ C_Nα to zero or to the other sign at some Mach number of
+    /// the corrected table; and the errors of building the corrected
+    /// table ([`Error::CoefficientPerturbationInvalid`] for a product
+    /// that is not finite, or those of
     /// [`transfer_moment_coefficient`](crate::stability::transfer_moment_coefficient)).
     pub fn applied_to(&self, spin: &SpinProperties, value: f64) -> Result<SpinProperties, Error> {
         let scaled = |kind: CoefficientKind, table: &CoefficientTable| {
-            let perturbation = scale_perturbation(value);
-            table.perturbed(kind, &|mach| perturbation.change_at(mach))
+            if !(value.is_finite() && value > 0.0) {
+                return Err(Error::InvalidParameter {
+                    parameter: "scale factor of the lift-to-moment correction",
+                    value,
+                    expected: "a finite positive number",
+                });
+            }
+            table.scaled(kind, value)
         };
         match self {
             Self::LiftForceScale => {
@@ -255,8 +281,16 @@ impl LiftMomentCorrection {
                         data: "an overturning moment coefficient table (to apply the fitted \
                                shift of the centre of gravity)",
                     })?;
-                let corrected =
-                    shifted_overturning_moment(table, normal_force, value)?.marked_fitted();
+                let corrected = shifted_within_domain(table, normal_force, value)?
+                    .ok_or(Error::InvalidParameter {
+                        parameter: "shift of the centre of gravity of the lift-to-moment \
+                                    correction (calibres)",
+                        value,
+                        expected: "a finite shift that leaves every value of the overturning \
+                                   moment table with its sign (with this shift C_Mα + Δ C_Nα \
+                                   reaches zero or changes sign at some Mach number)",
+                    })?
+                    .marked_fitted();
                 Ok(spin.clone().with_overturning_moment(corrected))
             }
         }
@@ -313,12 +347,44 @@ impl LiftMomentCorrection {
     }
 }
 
+/// The overturning moment table shifted by `calibers`
+/// ([`shifted_overturning_moment`]) if the shift is inside the domain of
+/// the correction: finite, and every value C_Mα + Δ C_Nα of the shifted
+/// table has the sign of C_Mα at its Mach number (a value that is zero
+/// with a zero C_Nα stays zero). `None` outside it: a shift that takes the
+/// moment coefficient to zero or through it describes another kind of
+/// projectile (a statically stable one), not a correction of this one.
+///
+/// # Errors
+///
+/// Those of [`shifted_overturning_moment`] for a finite shift, and
+/// [`Error::MachOutOfRange`] never (the grid of the shifted table lies
+/// inside the moment table).
+pub(super) fn shifted_within_domain(
+    moment: &CoefficientTable,
+    normal_force: &CoefficientTable,
+    calibers: f64,
+) -> Result<Option<CoefficientTable>, Error> {
+    if !calibers.is_finite() {
+        return Ok(None);
+    }
+    let shifted = shifted_overturning_moment(moment, normal_force, calibers)?;
+    for (mach, new) in shifted.points() {
+        let old = moment.coefficient(mach)?;
+        let same_sign = (old > 0.0 && new > 0.0) || (old < 0.0 && new < 0.0);
+        if !(same_sign || (old == 0.0 && new == 0.0)) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(shifted))
+}
+
 /// The error of a result without a fitted correction.
 fn no_correction() -> Error {
     Error::InvalidParameter {
-        parameter: "lift-to-moment correction",
-        value: f64::NAN,
-        expected: "the result of a fit with a correction of the lift-to-moment ratio \
+        parameter: "number of lift-to-moment corrections in the result",
+        value: 0.0,
+        expected: "1: the result of a fit with a correction of the lift-to-moment ratio \
                    (Truing::with_lift_moment_correction)",
     }
 }
@@ -329,7 +395,8 @@ impl TruingResult {
     ///
     /// The corrected table is a new table. For a scale factor k it has the
     /// nodes, the interpolation and the Mach range of the carrier's table
-    /// with every value multiplied by k; for a shift Δ of the centre of
+    /// with every value multiplied by k (one multiplication each, so the
+    /// values are the correctly rounded products); for a shift Δ of the centre of
     /// gravity it is C_Mα + Δ C_Nα on the grid of
     /// [`transfer_moment_coefficient`](crate::stability::transfer_moment_coefficient),
     /// over the Mach interval that the two tables have in common. These
@@ -356,10 +423,12 @@ impl TruingResult {
     /// # Errors
     ///
     /// Returns [`Error::InvalidParameter`] if no correction was fitted,
+    /// and the errors of [`LiftMomentCorrection::applied_to`]:
     /// [`Error::MissingProjectileData`] if `spin` lacks the carrier's
-    /// table, and the errors of building the corrected table
-    /// ([`Error::CoefficientPerturbationInvalid`], or those of
-    /// [`transfer_moment_coefficient`](crate::stability::transfer_moment_coefficient)).
+    /// table, [`Error::InvalidParameter`] for a value outside the domain
+    /// of the correction (which the estimate of a fit never is, for the
+    /// shots that were fitted), and the errors of building the corrected
+    /// table.
     pub fn corrected_spin_properties(
         &self,
         spin: &SpinProperties,

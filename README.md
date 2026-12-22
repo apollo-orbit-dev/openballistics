@@ -1380,10 +1380,16 @@ overturning moment coefficients; McCoy, *Modern Exterior Ballistics*,
 (9.57) and (9.59)). Windages determine one factor on that combination and
 nothing finer. They cannot tell an error of C_Lα from an error of C_Mα,
 of the position of the centre of gravity (which moves C_Mα), of the axial
-moment of inertia, of the twist rate or of the spin damping. A common
-factor on both tables changes no trajectory with the classical yaw of
-repose, and changes the windage by about one part in 10⁴ with the other
-two.
+moment of inertia, of the twist rate or of the spin damping. A factor
+common to both tables changes no trajectory with the classical yaw of
+repose (for a projectile without a yaw drag table and without a yaw term
+of the overturning moment, which read the size of the yaw of repose).
+With the other two forms it changes the drift a little, through the
+Magnus terms, which are divided by the overturning moment: for the
+bullet of the example below a common factor of 1.10 raises the drift by
+2.2 to 3.0 parts in 10⁴ with the Lieske–Reiter form and by 0.7 to 1.0
+parts in 10⁴ with Bradley's, between 100 m and 800 m. That is far below
+any measurement, so the common factor stays undetermined.
 
 **The carrier is your choice.** The fit therefore offers one correction,
 on one table that you name: `LiftMomentCorrection::LiftForceScale` (a
@@ -1391,11 +1397,17 @@ factor on the lift force table), `OverturningMomentScale` (a factor on
 the overturning moment table) or `CenterOfGravityShift { normal_force }`
 (C_Mα + Δ C_Nα with a fitted shift Δ in calibres, the same transfer as
 `transfer_moment_coefficient`). Two cannot be selected together. All
-three fit the same windages equally well; which table carries the
+three fit the same windages equally well as long as the corrected
+projectile stays gyroscopically stable: a drift smaller than the model's
+needs a larger overturning moment coefficient, which lowers the
+stability factor S_g in the same proportion, so the two carriers on the
+overturning moment cannot carry a drift below the fraction 1/S_g of the
+model's, and the lift force table can. Which table carries the
 correction is your statement of what is believed to be in error, not an
 identified cause, and it decides what the corrected projectile predicts
 where one table is read alone (the gyroscopic stability factor, for
-example). The cant, the twist, the moments of inertia, the spin damping
+example). The yaw term of the overturning moment, a table of its own,
+is neither scaled nor shifted. The cant, the twist, the moments of inertia, the spin damping
 and the Magnus coefficients are taken as given and not fitted: their
 errors go into the fitted number. A corrected table reproduces the
 observed drift better; it is not for that reason a better coefficient.
@@ -1420,8 +1432,10 @@ that example's, not general constants.
 | Mean crosswind known to 0.2 m/s, zero known exactly | 61 % |
 | Mean crosswind known to 0.2 m/s, zero offset fitted | 64 % |
 
-The wind's share does not shrink with more ranges in one string; only
-strings fired in independent wind average it down.
+The wind's share hardly shrinks with more ranges in one string (61.0 %
+from the windage at 800 m alone, 60.8 % from all eight): the error of
+the wind is common to the string, and only strings fired in independent
+wind average it down.
 `Truing::expected_precision` (`expectedTruingPrecision` in JavaScript)
 computes such numbers for your own shot, distances and uncertainties
 before a shot is fired: it reads the kinds, distances and uncertainties
@@ -1437,8 +1451,11 @@ of the observations and ignores their values.
   reported standard errors contain no wind error at all. A wind that
   varies along the range is not represented.
 - *Windage zero.* `with_windage_offset(true)` fits one angle shared by
-  all configurations. It is told from the drift only by the curvature
-  over a span of distances, at the cost shown above.
+  all configurations, added to the windage angle of each shot. It is
+  told from the drift only by the curvature over a span of distances, at
+  the cost shown above. Without it the zero is taken as exact, and one
+  windage alone is then accepted: it determines one factor with no
+  degree of freedom left, so nothing in the result can reveal a misfit.
 - *Earth rotation.* Required on every shot of the fit
   (`Shot::with_earth_rotation`), unless
   `with_earth_rotation_required(false)` says that the data do not contain
@@ -1447,19 +1464,34 @@ of the observations and ignores their values.
   velocities or times of flight; the windage then uses the fitted flight.
 
 **What is refused.** The fit returns `ParametersNotIdentifiable`, and no
-flagged result, when the confidence interval of the correction reaches a
-coefficient of zero (the data do not establish the sign of the effect at
-the stated level); when the estimate is driven to the edge of what the
-tables or the gyroscopic stability of the projectile allow, which is
-where windages of the wrong sign end (check the hand of the twist and
-the sign of windage, positive to the right); and, as for every fit, when
-parameters cannot be told apart, such as a correction and a zero offset
-from windages at one distance. There is no prior on the correction.
+flagged result, in four cases, each with its own reason in the error:
+
+- the confidence interval of the correction reaches a coefficient of
+  zero: the data do not establish the sign of the effect at the stated
+  level;
+- no correction of the table reproduces the observations: the factor is
+  driven to zero, or the correction grows without bound. Windages of the
+  sign opposite to the model's drift end here, with any carrier and at
+  any iteration limit, and the reason says to check the hand of the
+  twist and the sign of windage (positive to the right);
+- the correction that the observations ask for would make the projectile
+  gyroscopically unstable (a carrier on the overturning moment and a
+  drift below 1/S_g of the model's). The observations may determine the
+  factor well; it is the carrier that cannot hold it, and the reason
+  names the lift force table, which can;
+- as for every fit, parameters that cannot be told apart, such as a
+  correction and a zero offset from windages at one distance.
+
+There is no prior on the correction.
 
 **The corrected projectile.** `TruingResult::corrected_spin_properties`
 returns the spin properties with the corrected table, which keeps its
 origin and gains a second mark: a borrowed table is still borrowed, an
 estimated one still estimated, and `is_fitted()` is true in addition.
+(`LiftMomentCorrection::applied_to` does the same for a value that you
+hold, and returns an error for a value outside the domain of the
+correction: a factor that is not positive, or a shift that takes the
+overturning moment to zero or through it.)
 Every `TrajectoryPoint`, `MonteCarloResult` and `ErrorBudget` computed
 with it lists the coefficient under `coefficient_origins.fitted()`.
 `TruingResult::coefficient_uncertainties` gives the fit's uncertainty of
