@@ -43,7 +43,8 @@ use crate::error::{BindingError, ErrorObject};
 use crate::input::{
     AtmosphereInput, BodyInput, CoefficientsInput, DragInput, EstimatedDragTableOptions,
     MuzzleConditionsInput, MuzzleVelocityInput, ProfileInput, ProjectileGeometryInput, ShotInput,
-    SpinInput, StabilityParametersInput, ZeroOffsetInput, describe,
+    Spin73CoefficientInput, Spin73GeometryInput, Spin73TableOptions, SpinInput,
+    StabilityParametersInput, ZeroOffsetInput, describe,
 };
 use crate::value::Value;
 
@@ -221,6 +222,55 @@ pub fn estimated_drag_table_js(
         from_js("options", options)?
     };
     to_js(api::estimated_drag_table(&geometry, &mach_numbers, options))
+}
+
+/// The SPIN-73 estimate of the spin damping, Magnus and pitch damping
+/// coefficients of a geometry. See
+/// `openballistics::estimation::spin73::estimate_coefficients`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = estimateSpin73)]
+pub fn estimate_spin73_js(geometry: JsValue) -> Result<JsValue, JsValue> {
+    let geometry: Spin73GeometryInput = from_js("geometry", geometry)?;
+    // A coefficient that is not provided is `null`, not a missing field.
+    api::estimate_spin73(&geometry)
+        .map_err(|e| error_to_js(&e))?
+        .serialize(
+            &serde_wasm_bindgen::Serializer::new()
+                .serialize_maps_as_objects(true)
+                .serialize_missing_as_null(true),
+        )
+        .map_err(|e| error_to_js(&describe("result", &e)))
+}
+
+/// A coefficient table (a coefficient table input object) of one SPIN-73
+/// coefficient. See
+/// `openballistics::estimation::spin73::Spin73Estimate::coefficient_table`
+/// and `coefficient_table_between`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = spin73CoefficientTable)]
+pub fn spin73_coefficient_table_js(
+    geometry: JsValue,
+    coefficient: JsValue,
+    options: JsValue,
+) -> Result<JsValue, JsValue> {
+    let geometry: Spin73GeometryInput = from_js("geometry", geometry)?;
+    let coefficient: Spin73CoefficientInput = from_js("coefficient", coefficient)?;
+    let options: Spin73TableOptions = if options.is_undefined() || options.is_null() {
+        Spin73TableOptions::default()
+    } else {
+        from_js("options", options)?
+    };
+    to_js(api::spin73_coefficient_table(
+        &geometry,
+        coefficient,
+        options,
+    ))
 }
 
 /// The mass, centre of gravity and moments of inertia of a body of

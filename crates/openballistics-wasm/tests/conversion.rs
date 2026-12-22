@@ -1026,3 +1026,112 @@ fn an_unsupported_result_is_an_error_object_not_a_nan() {
     assert_eq!(object.kind, "Other");
     assert!(object.message.contains("a new kind of segment"));
 }
+
+#[test]
+fn spin73_estimate_is_the_core_estimate() {
+    use openballistics::estimation::spin73::{
+        Spin73Coefficient, Spin73Geometry, estimate_coefficients,
+    };
+    use openballistics_wasm::input::{
+        Spin73CoefficientInput, Spin73GeometryInput, Spin73TableOptions,
+    };
+
+    let input: Spin73GeometryInput = read(
+        r#"{ "referenceDiameter": 0.00782, "totalLength": 4.7, "noseLength": 2.3,
+             "boattailLength": 0.5, "centerOfGravity": 2.98 }"#,
+    )
+    .unwrap();
+    let core = estimate_coefficients(
+        &Spin73Geometry::new(Length::from_meters(0.00782), 4.7, 2.3, 2.98)
+            .unwrap()
+            .with_boattail(0.5)
+            .unwrap(),
+    );
+    let output = api::estimate_spin73(&input).unwrap();
+    assert_eq!(output.nodes.len(), 17);
+    for (o, c) in output.nodes.iter().zip(core.nodes()) {
+        assert_eq!(o.mach, c.mach);
+        assert_eq!(o.spin_damping, c.spin_damping);
+        assert_eq!(o.magnus_force, c.magnus_force);
+        assert_eq!(o.magnus_center_of_pressure, c.magnus_center_of_pressure);
+        assert_eq!(o.magnus_moment, c.magnus_moment);
+        assert_eq!(o.pitch_damping, c.pitch_damping);
+    }
+    for (o, c) in output.report_rows.iter().zip(core.report_rows()) {
+        assert_eq!(
+            (o.mach, o.cypa, o.cpf, o.cnpa, o.cmq, o.clp),
+            (c.mach, c.cypa, c.cpf, c.cnpa, c.cmq, c.clp)
+        );
+    }
+    assert_eq!(output.warnings, ["caliberOutsideComparisons"]);
+    assert!(!output.within_comparison_ranges);
+    assert_eq!(output.available_mach_ranges.spin_damping, [(0.01, 5.0)]);
+    assert_eq!(
+        output.available_mach_ranges.pitch_damping,
+        [(0.01, 1.05), (3.0, 5.0)]
+    );
+
+    // Tables: all Mach numbers, and a restricted interval.
+    let table = api::spin73_coefficient_table(
+        &input,
+        Spin73CoefficientInput::MagnusMoment,
+        Spin73TableOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(table.interpolation, "monotoneCubic");
+    let core_table = core
+        .coefficient_table(
+            Spin73Coefficient::MagnusMoment,
+            Interpolation::MonotoneCubic,
+        )
+        .unwrap();
+    assert_eq!(table.points, core_table.points().collect::<Vec<_>>());
+    let options: Spin73TableOptions =
+        read(r#"{ "interpolation": "linear", "machRange": [3, 5] }"#).unwrap();
+    let table =
+        api::spin73_coefficient_table(&input, Spin73CoefficientInput::PitchDamping, options)
+            .unwrap();
+    assert_eq!(table.interpolation, "linear");
+    assert_eq!(table.points.len(), 3);
+
+    // The withheld error keeps its kind and fields.
+    let error = api::spin73_coefficient_table(
+        &input,
+        Spin73CoefficientInput::PitchDamping,
+        Spin73TableOptions::default(),
+    )
+    .unwrap_err();
+    let object = ErrorObject::from(&error);
+    assert_eq!(object.kind, "Spin73CoefficientWithheld");
+    assert_eq!(
+        object.coefficient,
+        Some("the pitch damping moment coefficient")
+    );
+    assert_eq!((object.min, object.max), (Some(1.1), Some(2.5)));
+    assert!(object.reason.is_some());
+    assert_eq!(object.message, error.to_string());
+
+    // A square base is the default, and unknown fields are rejected.
+    let square: Spin73GeometryInput = read(
+        r#"{ "referenceDiameter": 0.105, "totalLength": 5, "noseLength": 2.5,
+             "centerOfGravity": 3 }"#,
+    )
+    .unwrap();
+    assert_eq!(square.build().unwrap().boattail_length(), 0.0);
+    assert!(
+        read::<Spin73GeometryInput>(
+            r#"{ "referenceDiameter": 0.105, "totalLength": 5, "noseLength": 2.5,
+                 "centerOfGravity": 3, "baseDiameter": 0.8 }"#
+        )
+        .is_err()
+    );
+    let bad: Spin73GeometryInput = read(
+        r#"{ "referenceDiameter": 0.105, "totalLength": 11, "noseLength": 2.5,
+             "centerOfGravity": 3 }"#,
+    )
+    .unwrap();
+    assert_eq!(
+        ErrorObject::from(&api::estimate_spin73(&bad).unwrap_err()).kind,
+        "InvalidParameter"
+    );
+}

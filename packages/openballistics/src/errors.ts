@@ -57,6 +57,13 @@
  *   not give what was asked for (`projectile`, as the report names it;
  *   `quantity`; `reason`). Nothing is estimated in its place. Thrown as
  *   a {@link NotAvailableError}: the input was valid.
+ * - `Spin73CoefficientWithheld`: a SPIN-73 coefficient table was asked for
+ *   over Mach numbers where the estimator does not provide that
+ *   coefficient for the geometry (`coefficient`; first and last Mach
+ *   number concerned, `min` and `max`; `reason`), because part of the
+ *   method could not be recovered from the available copy of its report.
+ *   Nothing is estimated in its place. Thrown as a
+ *   {@link NotAvailableError}: the input was valid.
  * - `Other`: an error kind added to the library after this package's
  *   mapping; see the message.
  */
@@ -138,6 +145,13 @@ export type ErrorDetails =
       readonly quantity: string;
       readonly reason: string;
     }
+  | {
+      readonly kind: "Spin73CoefficientWithheld";
+      readonly coefficient: string;
+      readonly min: number;
+      readonly max: number;
+      readonly reason: string;
+    }
   | { readonly kind: "Other" };
 
 /** The kind of an error: a stable name. */
@@ -171,12 +185,15 @@ export class OpenBallisticsError extends Error {
 export class InvalidInputError extends OpenBallisticsError {}
 
 /**
- * The request was valid, but what was asked for does not exist in the
- * data the library holds (kind `ReferenceDataNotAvailable`: the report of
- * a reference projectile does not give the quantity). The input is not
- * at fault and no other input for the same projectile would succeed;
- * `details` names the projectile, the quantity and the reason. Nothing
- * is estimated in place of the missing data.
+ * The request was valid, but what was asked for does not exist in what the
+ * library holds. Kind `ReferenceDataNotAvailable`: the report of a
+ * reference projectile does not give the quantity; no other input for the
+ * same projectile would succeed, and `details` names the projectile, the
+ * quantity and the reason. Kind `Spin73CoefficientWithheld`: the SPIN-73
+ * estimator does not provide the coefficient over the Mach numbers asked
+ * for, for that geometry; `details` names the coefficient, the Mach
+ * numbers and the reason. Nothing is estimated in place of what is
+ * missing.
  */
 export class NotAvailableError extends OpenBallisticsError {}
 
@@ -237,6 +254,7 @@ const CATEGORY: { readonly [K in ErrorKind]: typeof OpenBallisticsError } = {
   FitNotConverged: ConvergenceError,
   RegionNotNested: InvalidInputError,
   ReferenceDataNotAvailable: NotAvailableError,
+  Spin73CoefficientWithheld: NotAvailableError,
   Other: OpenBallisticsError,
 };
 

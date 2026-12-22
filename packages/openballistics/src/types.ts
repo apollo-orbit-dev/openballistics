@@ -1634,3 +1634,174 @@ export type ReferenceSpinProperties = SpinProperties & {
   readonly overturningMoment: CoefficientTable;
   readonly liftForce: CoefficientTable;
 };
+
+/**
+ * Projectile geometry for {@link estimateSpin73}, as the SPIN-73 method
+ * describes it. The reference diameter is in metres; every other length is
+ * in calibres (multiples of the reference diameter). The method has no
+ * input for the base diameter of a boattail, the meplat, the band or the
+ * ogive radius.
+ */
+export interface Spin73Geometry {
+  /**
+   * Reference diameter, m: positive. It does not enter the coefficients;
+   * it marks geometries outside the 20 mm to 175 mm of the report's
+   * comparison cases.
+   */
+  readonly referenceDiameter: number;
+  /** Total length, nose tip to base, calibres: 2.5 to 10. */
+  readonly totalLength: number;
+  /**
+   * Nose length, nose tip to the start of the cylinder (the actual,
+   * truncated length), calibres: 1.2 to 5.5 and at most the total length.
+   */
+  readonly noseLength: number;
+  /**
+   * Boattail length, calibres: 0 to 2 and at most `totalLength −
+   * noseLength`. Omitted or 0: a square base.
+   */
+  readonly boattailLength?: number;
+  /**
+   * Centre of gravity, calibres aft of the nose tip: more than 0 and less
+   * than the total length.
+   */
+  readonly centerOfGravity: number;
+}
+
+/** A coefficient that {@link estimateSpin73} estimates. */
+export type Spin73Coefficient = "spinDamping" | "magnusForce" | "magnusMoment" | "pitchDamping";
+
+/**
+ * A geometry outside the span of the cases the SPIN-73 report compares its
+ * method with; the estimate is still computed. `"caliberOutsideComparisons"`:
+ * reference diameter outside 20 mm to 175 mm (every small-arms bullet).
+ * `"lengthOutsideComparisons"`: total length below 3.8 calibres.
+ * `"noseOutsideComparisons"`: nose length below 1.6 calibres.
+ * `"boattailOutsideComparisons"`: boattail longer than 1 calibre.
+ * `"other"`: a kind added to the library after this package.
+ */
+export type Spin73Warning =
+  | "caliberOutsideComparisons"
+  | "lengthOutsideComparisons"
+  | "noseOutsideComparisons"
+  | "boattailOutsideComparisons"
+  | "other";
+
+/**
+ * The SPIN-73 estimate at one Mach number, in this library's conventions
+ * (coefficients per pd/V and qd/V: half the values the report prints, which
+ * are per pd/2V and qd/2V). `null` marks a value the estimator does not
+ * provide; see {@link estimateSpin73}.
+ */
+export interface Spin73Node {
+  /** Mach number, one of {@link SPIN73_MACH_NUMBERS}. */
+  readonly mach: number;
+  /**
+   * Spin damping moment coefficient C_lp; negative. The factor ½ follows
+   * from the report's printed definition and has not been reproduced by a
+   * separate check. The report gives no probable error for it.
+   */
+  readonly spinDamping: number;
+  /**
+   * Magnus force coefficient C_Npα; negative. The factor ½ follows from
+   * the report's printed definition. The report states no sign convention:
+   * the sign is inferred from the report's relation between the Magnus
+   * moment, its centre of pressure and the Magnus force. Used by the
+   * Bradley and Lieske–Reiter yaw of repose and by the
+   * six-degree-of-freedom model. The report gives no probable error for it.
+   */
+  readonly magnusForce: number;
+  /**
+   * Centre of pressure of the Magnus force at small yaw, calibres aft of
+   * the nose tip; `null` for a body longer than 6 calibres.
+   */
+  readonly magnusCenterOfPressure: number | null;
+  /**
+   * Magnus moment coefficient C_Mpα about the centre of gravity at small
+   * yaw; `null` for a body longer than 6 calibres. Not valid at larger
+   * yaw: in the report's own sample outputs the value at 5° can have the
+   * opposite sign. Checked against the report's sample cases only
+   * conditionally on input digits that are doubtful in the available copy
+   * of the report.
+   */
+  readonly magnusMoment: number | null;
+  /**
+   * Pitch damping moment coefficient sum C_Mq + C_Mα̇; negative when it
+   * damps; `null` for a boattailed body from Mach 1.1 to 2.5. The report
+   * does not say that its damping moment coefficient is the sum; it is
+   * taken as the sum by its role in the report's stability formulas.
+   */
+  readonly pitchDamping: number | null;
+}
+
+/**
+ * The SPIN-73 estimate at one Mach number as the report's program prints
+ * it: in the report's normalisation (per pd/2V and qd/2V, twice the values
+ * of a {@link Spin73Node}), under the report's column names. For
+ * comparison with the report's tables only.
+ */
+export interface Spin73ReportRow {
+  /** Mach number. */
+  readonly mach: number;
+  /** Magnus force coefficient `CYPA`. */
+  readonly cypa: number;
+  /** Magnus centre of pressure at small yaw `CPF`, calibres from the nose. */
+  readonly cpf: number | null;
+  /** Magnus moment coefficient at small yaw `CNPA`. */
+  readonly cnpa: number | null;
+  /** Damping moment coefficient `CMQ`. */
+  readonly cmq: number | null;
+  /** Spin deceleration coefficient `CLP`. */
+  readonly clp: number;
+}
+
+/** The result of {@link estimateSpin73}. */
+export interface Spin73Estimate {
+  /**
+   * The estimate at each of the 17 Mach numbers of
+   * {@link SPIN73_MACH_NUMBERS}, in increasing order. This is all the
+   * method defines.
+   */
+  readonly nodes: readonly Spin73Node[];
+  /** The same estimate in the report's normalisation. */
+  readonly reportRows: readonly Spin73ReportRow[];
+  /** Where the geometry is outside the report's comparison cases. */
+  readonly warnings: readonly Spin73Warning[];
+  /**
+   * Whether there is no warning. It says nothing about the accuracy of the
+   * estimate.
+   */
+  readonly withinComparisonRanges: boolean;
+  /**
+   * For each coefficient, the closed Mach intervals `[first, last]` over
+   * which it is provided (runs of consecutive Mach numbers of the grid);
+   * empty when it is not provided at all.
+   */
+  readonly availableMachRanges: Readonly<Record<Spin73Coefficient, readonly Pair[]>>;
+}
+
+/** Options for {@link spin73CoefficientTable}. */
+export interface Spin73TableOptions {
+  /** Interpolation between the estimated points (default `"monotoneCubic"`). */
+  readonly interpolation?: Interpolation;
+  /**
+   * A closed Mach interval `[min, max]`: the table then holds only the
+   * Mach numbers of the grid inside it (at least two). Omitted: all 17.
+   */
+  readonly machRange?: Pair;
+}
+
+/**
+ * A probable error of the SPIN-73 fit at one Mach number, as printed in
+ * the report's Table 1, in the report's normalisation (twice the scale of
+ * a {@link Spin73Node}). "Probable error" is the report's term; the report
+ * does not define it.
+ */
+export interface Spin73ProbableError {
+  /** Mach number of the table row. */
+  readonly mach: number;
+  /** The probable error as printed (per pd/2V or qd/2V). */
+  readonly probableError: number;
+  /** Number of data points of the fit at that Mach number, as printed. */
+  readonly dataPoints: number;
+}

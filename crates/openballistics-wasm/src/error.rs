@@ -157,6 +157,9 @@ pub struct ErrorObject {
     /// The quantity that the reference data do not give.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quantity: Option<&'static str>,
+    /// The coefficient that an estimator does not provide.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coefficient: Option<&'static str>,
 }
 
 impl From<&BindingError> for ErrorObject {
@@ -400,6 +403,19 @@ impl From<&BindingError> for ErrorObject {
                 kind: "RegionNotNested",
                 reason: Some(reason),
                 axial_position: Some(axial_position_m),
+                ..base
+            },
+            Error::Spin73CoefficientWithheld {
+                coefficient,
+                min,
+                max,
+                reason,
+            } => Self {
+                kind: "Spin73CoefficientWithheld",
+                coefficient: Some(coefficient),
+                min: Some(min),
+                max: Some(max),
+                reason: Some(reason),
                 ..base
             },
             // A variant added to the core after this binding was written:

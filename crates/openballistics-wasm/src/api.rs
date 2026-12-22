@@ -11,6 +11,7 @@ use alloc::vec::Vec;
 use openballistics::atmosphere::Atmosphere;
 use openballistics::drag::{DragModel, Interpolation};
 use openballistics::effects::aerodynamic_jump as core_jump;
+use openballistics::estimation::spin73::estimate_coefficients as core_estimate_spin73;
 use openballistics::estimation::{Profile, estimate_drag as core_estimate_drag};
 use openballistics::gravity::normal_gravity as core_normal_gravity;
 use openballistics::stability::{LinearStability, linear_stability as core_linear_stability};
@@ -23,12 +24,13 @@ use crate::error::BindingError;
 use crate::input::{
     AtmosphereInput, BodyInput, CoefficientsInput, DragInput, EstimatedDragTableOptions,
     InterpolationInput, MuzzleConditionsInput, MuzzleVelocityInput, ProfileInput,
-    ProjectileGeometryInput, ShotInput, SpinInput, StabilityParametersInput, ZeroOffsetInput,
+    ProjectileGeometryInput, ShotInput, Spin73CoefficientInput, Spin73GeometryInput,
+    Spin73TableOptions, SpinInput, StabilityParametersInput, ZeroOffsetInput,
 };
 use crate::output::{
     AerodynamicJumpOutput, AirOutput, DragEstimateOutput, DragTableOutput, LeadOutput,
-    LinearStabilityOutput, MassPropertiesOutput, ProfileOutput, TrajectoryPointOutput,
-    ZeroSolutionOutput,
+    LinearStabilityOutput, MassPropertiesOutput, ProfileOutput, Spin73CoefficientTableOutput,
+    Spin73EstimateOutput, TrajectoryPointOutput, ZeroSolutionOutput,
 };
 
 /// The trajectory at distances `ranges` (m) along the line of sight.
@@ -313,4 +315,44 @@ pub fn radius_ahead_of(profile: &ProfileInput, x: f64) -> Result<Option<f64>, Bi
         .build()?
         .radius_ahead_of(Length::from_meters(x))
         .map(Length::meters))
+}
+
+/// The SPIN-73 estimate of the spin damping, Magnus and pitch damping
+/// coefficients of a geometry at the method's 17 Mach numbers.
+///
+/// # Errors
+///
+/// Any error building the geometry.
+pub fn estimate_spin73(
+    geometry: &Spin73GeometryInput,
+) -> Result<Spin73EstimateOutput, BindingError> {
+    Ok((&core_estimate_spin73(&geometry.build()?)).into())
+}
+
+/// A coefficient table of one SPIN-73 coefficient: over all 17 Mach
+/// numbers, or over those inside `options.mach_range`.
+///
+/// # Errors
+///
+/// Any error building the geometry or the table.
+pub fn spin73_coefficient_table(
+    geometry: &Spin73GeometryInput,
+    coefficient: Spin73CoefficientInput,
+    options: Spin73TableOptions,
+) -> Result<Spin73CoefficientTableOutput, BindingError> {
+    let estimate = core_estimate_spin73(&geometry.build()?);
+    let (interpolation, name) = match options.interpolation {
+        InterpolationInput::MonotoneCubic => (Interpolation::MonotoneCubic, "monotoneCubic"),
+        InterpolationInput::Linear => (Interpolation::Linear, "linear"),
+    };
+    let table = match options.mach_range {
+        Some((min, max)) => {
+            estimate.coefficient_table_between(coefficient.build(), min, max, interpolation)?
+        }
+        None => estimate.coefficient_table(coefficient.build(), interpolation)?,
+    };
+    Ok(Spin73CoefficientTableOutput {
+        points: table.points().collect(),
+        interpolation: name,
+    })
 }

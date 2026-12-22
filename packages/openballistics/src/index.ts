@@ -48,6 +48,12 @@ import type {
   ReferenceProjectileId,
   ReferenceSpinProperties,
   Shot,
+  Spin73Coefficient,
+  Spin73Estimate,
+  Spin73Geometry,
+  Spin73ProbableError,
+  Spin73TableOptions,
+  CoefficientTable,
   SpinProperties,
   StabilityParameters,
   TrajectoryPoint,
@@ -383,6 +389,136 @@ export function estimatedDragTable(
   options?: EstimatedDragTableOptions,
 ): DragModel {
   return call(() => wasm.estimatedDragTable(geometry, machNumbers, options));
+}
+
+/**
+ * The 17 Mach numbers at which the SPIN-73 method is defined (the Mach
+ * column of the sample outputs of Picatinny Arsenal Technical Report
+ * 4588), in increasing order.
+ */
+export const SPIN73_MACH_NUMBERS: readonly number[] = Object.freeze([
+  0.01, 0.6, 0.8, 0.9, 0.95, 1.0, 1.05, 1.1, 1.2, 1.35, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0,
+]);
+
+/**
+ * The probable errors of the SPIN-73 damping moment coefficient, from the
+ * report's Table 1 (Picatinny Arsenal TR 4588, p. 28), in the report's
+ * normalisation: halve `probableError` to set it beside
+ * {@link Spin73Node.pitchDamping}. The table gives a value at these four
+ * Mach numbers only.
+ */
+export const SPIN73_PITCH_DAMPING_PROBABLE_ERRORS: readonly Spin73ProbableError[] = Object.freeze([
+  Object.freeze({ mach: 0.8, probableError: 3.0, dataPoints: 78 }),
+  Object.freeze({ mach: 1.05, probableError: 3.0, dataPoints: 78 }),
+  Object.freeze({ mach: 1.5, probableError: 3.0, dataPoints: 63 }),
+  Object.freeze({ mach: 2.0, probableError: 3.0, dataPoints: 63 }),
+]);
+
+/**
+ * The probable errors of the SPIN-73 Magnus moment coefficient, from the
+ * report's Table 1 (Picatinny Arsenal TR 4588, p. 28), in the report's
+ * normalisation: halve `probableError` to set it beside
+ * {@link Spin73Node.magnusMoment}. The table gives a value at these seven
+ * Mach numbers only, none above Mach 2.5. They are as large as typical
+ * values of the coefficient.
+ */
+export const SPIN73_MAGNUS_MOMENT_PROBABLE_ERRORS: readonly Spin73ProbableError[] = Object.freeze([
+  Object.freeze({ mach: 0.8, probableError: 0.18, dataPoints: 72 }),
+  Object.freeze({ mach: 0.95, probableError: 0.16, dataPoints: 72 }),
+  Object.freeze({ mach: 1.1, probableError: 0.16, dataPoints: 72 }),
+  Object.freeze({ mach: 1.2, probableError: 0.12, dataPoints: 59 }),
+  Object.freeze({ mach: 1.5, probableError: 0.12, dataPoints: 59 }),
+  Object.freeze({ mach: 2.0, probableError: 0.12, dataPoints: 59 }),
+  Object.freeze({ mach: 2.5, probableError: 0.12, dataPoints: 59 }),
+]);
+
+/**
+ * Estimates the spin damping, Magnus force, small-yaw Magnus moment (with
+ * its centre of pressure) and pitch damping coefficients of a
+ * spin-stabilised body from its proportions, at the 17 Mach numbers of
+ * {@link SPIN73_MACH_NUMBERS}, by the SPIN-73 method: a partial port of the
+ * program listed in R. H. Whyte, *SPIN-73, An Updated Version of the
+ * SPINNER Computer Program*, Picatinny Arsenal Technical Report 4588
+ * (November 1973). **Experimental**: it may change in a minor release.
+ *
+ * This is an empirical fit published in 1973, not a physical model, and
+ * nothing in the library uses it unless you call it and pass its tables
+ * on. Read before use:
+ *
+ * - Accuracy as the report states it (its Table 1, in its normalisation):
+ *   a probable error of 3.0 for the damping moment coefficient and 0.12 to
+ *   0.18 for the Magnus moment coefficient, the latter as large as typical
+ *   values; none stated for the spin damping or the Magnus force, and none
+ *   above Mach 2.5. See {@link SPIN73_PITCH_DAMPING_PROBABLE_ERRORS} and
+ *   {@link SPIN73_MAGNUS_MOMENT_PROBABLE_ERRORS}. The report's comparison
+ *   cases are thirteen projectiles of 20 mm to 175 mm, 3.8 to 10 calibres
+ *   long, with noses of 1.6 to 5.5 calibres and boattails up to 1 calibre;
+ *   it does not state the calibre range of its data. `warnings` marks a
+ *   geometry outside those spans.
+ * - Not provided, because part of the method could not be recovered from
+ *   the available copy of the report: the Magnus moment and its centre of
+ *   pressure for a body longer than 6 calibres (at every Mach number), and
+ *   the pitch damping of a boattailed body from Mach 1.1 to 2.5. Those
+ *   values are `null`. The lift force, overturning moment, yaw drag and
+ *   drag of the report's program are not ported at all, so this does not
+ *   make a spin-dependent trajectory runnable from geometry alone.
+ * - Conventions: the report's coefficients are per pd/2V and qd/2V; the
+ *   values in `nodes` are per pd/V and qd/V, half the report's
+ *   (`reportRows` has the report's own numbers). For the Magnus moment and
+ *   the pitch damping the factor and sign are reproduced by a check
+ *   against stability results printed in the report. For the spin damping
+ *   the factor rests on the report's printed definition. For the Magnus
+ *   force the factor rests on the printed definition and the sign is
+ *   inferred, since the report states no sign convention.
+ * - The Magnus moment is the small-yaw value. In the report's own sample
+ *   outputs the value at 5° yaw can have the opposite sign. It has been
+ *   checked against the report's sample cases only conditionally on input
+ *   digits that are doubtful in the available copy of the report.
+ *
+ * Results are approximate simulations; verify them independently before
+ * any real-world use.
+ *
+ * @param geometry - Total, nose and boattail length and centre of gravity.
+ * @returns The estimate at the 17 Mach numbers, the same in the report's
+ *   normalisation, warnings, and where each coefficient is provided.
+ * @throws {@link InvalidInputError} for a geometry outside the method's
+ *   dimension limits (total length 2.5 to 10, nose 1.2 to 5.5, boattail 0
+ *   to 2 calibres) or otherwise invalid.
+ */
+export function estimateSpin73(geometry: Spin73Geometry): Spin73Estimate {
+  return call(() => wasm.estimateSpin73(geometry));
+}
+
+/**
+ * A coefficient table of one SPIN-73 coefficient (see
+ * {@link estimateSpin73}), ready to use as a field of a projectile's
+ * `spin`: `spinDamping`, `magnusForce`, `magnusMoment` or `pitchDamping`.
+ * **Experimental.**
+ *
+ * The table holds exactly the estimated values. **What it gives between
+ * the 17 Mach numbers is this library's interpolation, not part of
+ * SPIN-73**; the grid is coarse above Mach 2. It covers Mach 0.01 to 5, or
+ * the grid's Mach numbers inside `machRange`, and is never extrapolated.
+ * A table never spans a Mach number where the coefficient is not provided:
+ * for the pitch damping of a boattailed body use `machRange` with one of
+ * the intervals of `availableMachRanges` (`[0.01, 1.05]` or `[3, 5]`).
+ *
+ * @param geometry - The projectile geometry.
+ * @param coefficient - The coefficient to tabulate.
+ * @param options - Interpolation and an optional Mach interval.
+ * @returns A coefficient table.
+ * @throws {@link NotAvailableError} (kind `Spin73CoefficientWithheld`,
+ *   with `coefficient`, `min`, `max` and `reason`) if the coefficient is
+ *   not provided at a Mach number the table would hold;
+ *   {@link InvalidInputError} for an invalid geometry or a Mach interval
+ *   that holds fewer than two Mach numbers of the grid.
+ */
+export function spin73CoefficientTable(
+  geometry: Spin73Geometry,
+  coefficient: Spin73Coefficient,
+  options?: Spin73TableOptions,
+): CoefficientTable {
+  return call(() => wasm.spin73CoefficientTable(geometry, coefficient, options));
 }
 
 /**

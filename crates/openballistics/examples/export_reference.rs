@@ -27,6 +27,9 @@ use openballistics::drag::{
     IngallsDrag, Interpolation, SmallSphereDrag,
 };
 use openballistics::effects::{EarthRotation, MuzzleConditions, aerodynamic_jump};
+use openballistics::estimation::spin73::{
+    Spin73Coefficient, Spin73Estimate, Spin73Geometry, Spin73Warning, estimate_coefficients,
+};
 use openballistics::estimation::{
     Body, BoundaryLayer, Curvature, DragEstimate, DragEstimateWarning, MassProperties, Profile,
     ProfileSegment, ProjectileGeometry, REPORT_MACH_NUMBERS, estimate_drag,
@@ -742,6 +745,38 @@ fn main() -> Result<(), Error> {
         }),
     );
 
+    // SPIN-73 coefficient estimates: a short boattailed body (pitch damping
+    // absent over part of the Mach range) and a long square-based one
+    // (Magnus moment absent).
+    let boattailed = estimate_coefficients(
+        &Spin73Geometry::new(Length::from_meters(0.00782), 4.7, 2.3, 2.98)?.with_boattail(0.5)?,
+    );
+    let long = estimate_coefficients(&Spin73Geometry::new(
+        Length::from_meters(0.105),
+        9.0,
+        2.0,
+        5.05,
+    )?);
+    let points = |table: CoefficientTable| {
+        table
+            .points()
+            .map(|(m, c)| json!([m, c]))
+            .collect::<Vec<_>>()
+    };
+    out.insert(
+        "spin73".into(),
+        json!({
+            "boattailed": spin73_json(&boattailed),
+            "long": spin73_json(&long),
+            "magnusMomentTable": points(boattailed.coefficient_table(
+                Spin73Coefficient::MagnusMoment, Interpolation::MonotoneCubic)?),
+            "pitchDampingHighTable": points(boattailed.coefficient_table_between(
+                Spin73Coefficient::PitchDamping, 3.0, 5.0, Interpolation::Linear)?),
+            "longSpinDampingTable": points(long.coefficient_table(
+                Spin73Coefficient::SpinDamping, Interpolation::Linear)?),
+        }),
+    );
+
     let rifle = rifle()?;
     let z = rifle.zero(
         Length::from_yards(100.0),
@@ -1236,6 +1271,48 @@ fn profile_json(profile: &Profile) -> Value {
             }),
             _ => json!({ "kind": "other" }),
         }).collect::<Vec<_>>(),
+    })
+}
+
+fn spin73_json(estimate: &Spin73Estimate) -> Value {
+    let ranges = |c| {
+        estimate
+            .available_mach_ranges(c)
+            .iter()
+            .map(|&(a, b)| json!([a, b]))
+            .collect::<Vec<_>>()
+    };
+    json!({
+        "nodes": estimate.nodes().iter().map(|n| json!({
+            "mach": n.mach,
+            "spinDamping": n.spin_damping,
+            "magnusForce": n.magnus_force,
+            "magnusCenterOfPressure": n.magnus_center_of_pressure,
+            "magnusMoment": n.magnus_moment,
+            "pitchDamping": n.pitch_damping,
+        })).collect::<Vec<_>>(),
+        "reportRows": estimate.report_rows().iter().map(|r| json!({
+            "mach": r.mach,
+            "cypa": r.cypa,
+            "cpf": r.cpf,
+            "cnpa": r.cnpa,
+            "cmq": r.cmq,
+            "clp": r.clp,
+        })).collect::<Vec<_>>(),
+        "warnings": estimate.warnings().iter().map(|w| match w {
+            Spin73Warning::CaliberOutsideComparisons => "caliberOutsideComparisons",
+            Spin73Warning::LengthOutsideComparisons => "lengthOutsideComparisons",
+            Spin73Warning::NoseOutsideComparisons => "noseOutsideComparisons",
+            Spin73Warning::BoattailOutsideComparisons => "boattailOutsideComparisons",
+            _ => "other",
+        }).collect::<Vec<_>>(),
+        "withinComparisonRanges": estimate.within_comparison_ranges(),
+        "availableMachRanges": {
+            "spinDamping": ranges(Spin73Coefficient::SpinDamping),
+            "magnusForce": ranges(Spin73Coefficient::MagnusForce),
+            "magnusMoment": ranges(Spin73Coefficient::MagnusMoment),
+            "pitchDamping": ranges(Spin73Coefficient::PitchDamping),
+        },
     })
 }
 

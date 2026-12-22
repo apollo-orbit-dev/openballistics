@@ -31,6 +31,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Error::Spin73CoefficientWithheld`, returned when a SPIN-73 coefficient
   table is requested over Mach numbers where the coefficient is not
   provided.
+- JavaScript package: `estimateSpin73` and `spin73CoefficientTable`
+  (experimental) for the SPIN-73 estimates, with the constants
+  `SPIN73_MACH_NUMBERS`, `SPIN73_PITCH_DAMPING_PROBABLE_ERRORS` and
+  `SPIN73_MAGNUS_MOMENT_PROBABLE_ERRORS` and the types `Spin73Geometry`,
+  `Spin73Estimate`, `Spin73Node`, `Spin73ReportRow`, `Spin73Coefficient`,
+  `Spin73Warning`, `Spin73TableOptions` and `Spin73ProbableError`. The
+  error kind `Spin73CoefficientWithheld` is thrown as a
+  `NotAvailableError`.
 
 ## [0.9.0] - 2026-12-21
 

@@ -515,6 +515,24 @@ tables for `SpinProperties`; **the values between the 17 Mach numbers are
 this library's interpolation, not part of SPIN-73**, and the grid is
 coarse above Mach 2. `apply_to` sets only the tables you name.
 
+In JavaScript, `estimateSpin73(geometry)` returns the same estimate as a
+plain object (`null` where a coefficient is not provided) and
+`spin73CoefficientTable(geometry, coefficient, options)` returns one
+coefficient as a table for a shot's `spin`; asking for a table over Mach
+numbers where the coefficient is not provided throws a `NotAvailableError`
+of kind `Spin73CoefficientWithheld`. Both are experimental, and
+everything above applies to them:
+
+```ts
+import { estimateSpin73, init, spin73CoefficientTable } from "openballistics";
+
+await init();
+const geometry = { referenceDiameter: 0.155, totalLength: 5.5, noseLength: 2.8, boattailLength: 0.5, centerOfGravity: 3.4 };
+const estimate = estimateSpin73(geometry);
+console.log(estimate.nodes[0], estimate.availableMachRanges.pitchDamping);
+const spinDamping = spin73CoefficientTable(geometry, "spinDamping");
+```
+
 ### Reference projectile data
 
 The crate `openballistics-data` holds the measurements of three reports by
@@ -738,6 +756,7 @@ projectile, atmosphere, wind, sight geometry and integrator, and
 `trajectory`, `zero`, `zeroRanges`, `lead`, `airAt`, `dragCoefficient`, `estimateDrag`,
 `estimatedDragTable`, `unverifiedMachBand`,
 `massProperties`, `profileFromGeometry`, `radiusAt`, `radiusAheadOf`,
+`estimateSpin73`, `spin73CoefficientTable`,
 `convertBallisticCoefficient`, `muzzleVelocityAt`, `linearStability`,
 `linearStabilityFromParameters`, `aerodynamicJump`, `fitTruing`,
 `ballisticCoefficientFromVelocities`, `monteCarlo`, `sensitivities`,

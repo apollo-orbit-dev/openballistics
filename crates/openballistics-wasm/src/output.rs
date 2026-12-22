@@ -8,6 +8,9 @@ use alloc::vec::Vec;
 use openballistics::atmosphere::Air;
 
 use openballistics::effects::AerodynamicJump;
+use openballistics::estimation::spin73::{
+    Spin73Coefficient, Spin73Estimate, Spin73Node, Spin73ReportRow, Spin73Warning,
+};
 use openballistics::estimation::{
     Curvature, DragComponents, DragEstimate, DragEstimateWarning, MassProperties, Profile,
     ProfileSegment,
@@ -473,4 +476,142 @@ impl TryFrom<&Profile> for ProfileOutput {
             segments,
         })
     }
+}
+
+/// The SPIN-73 estimate at one Mach number, in the library's conventions.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Spin73NodeOutput {
+    /// Mach number.
+    pub mach: f64,
+    /// Spin damping moment coefficient.
+    pub spin_damping: f64,
+    /// Magnus force coefficient.
+    pub magnus_force: f64,
+    /// Magnus centre of pressure, calibres aft of the nose tip; `null`
+    /// where not provided.
+    pub magnus_center_of_pressure: Option<f64>,
+    /// Magnus moment coefficient at small yaw; `null` where not provided.
+    pub magnus_moment: Option<f64>,
+    /// Pitch damping moment coefficient sum; `null` where not provided.
+    pub pitch_damping: Option<f64>,
+}
+
+impl From<&Spin73Node> for Spin73NodeOutput {
+    fn from(n: &Spin73Node) -> Self {
+        Self {
+            mach: n.mach,
+            spin_damping: n.spin_damping,
+            magnus_force: n.magnus_force,
+            magnus_center_of_pressure: n.magnus_center_of_pressure,
+            magnus_moment: n.magnus_moment,
+            pitch_damping: n.pitch_damping,
+        }
+    }
+}
+
+/// The SPIN-73 estimate at one Mach number in the report's normalisation,
+/// under the report's column names.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Spin73ReportRowOutput {
+    /// Mach number.
+    pub mach: f64,
+    /// Magnus force coefficient `CYPA`.
+    pub cypa: f64,
+    /// Magnus centre of pressure `CPF`; `null` where not provided.
+    pub cpf: Option<f64>,
+    /// Magnus moment coefficient `CNPA`; `null` where not provided.
+    pub cnpa: Option<f64>,
+    /// Damping moment coefficient `CMQ`; `null` where not provided.
+    pub cmq: Option<f64>,
+    /// Spin deceleration coefficient `CLP`.
+    pub clp: f64,
+}
+
+impl From<&Spin73ReportRow> for Spin73ReportRowOutput {
+    fn from(r: &Spin73ReportRow) -> Self {
+        Self {
+            mach: r.mach,
+            cypa: r.cypa,
+            cpf: r.cpf,
+            cnpa: r.cnpa,
+            cmq: r.cmq,
+            clp: r.clp,
+        }
+    }
+}
+
+/// The closed Mach intervals `[min, max]` over which each SPIN-73
+/// coefficient is provided.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Spin73MachRangesOutput {
+    /// Spin damping moment coefficient.
+    pub spin_damping: Vec<(f64, f64)>,
+    /// Magnus force coefficient.
+    pub magnus_force: Vec<(f64, f64)>,
+    /// Magnus moment coefficient.
+    pub magnus_moment: Vec<(f64, f64)>,
+    /// Pitch damping moment coefficient sum.
+    pub pitch_damping: Vec<(f64, f64)>,
+}
+
+/// A SPIN-73 estimate.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Spin73EstimateOutput {
+    /// The estimate at each of the 17 Mach numbers.
+    pub nodes: Vec<Spin73NodeOutput>,
+    /// The same in the report's normalisation.
+    pub report_rows: Vec<Spin73ReportRowOutput>,
+    /// Warnings: `caliberOutsideComparisons`, `lengthOutsideComparisons`,
+    /// `noseOutsideComparisons`, `boattailOutsideComparisons`, or `other`
+    /// for a kind added to the core after this binding.
+    pub warnings: Vec<&'static str>,
+    /// Whether there is no warning.
+    pub within_comparison_ranges: bool,
+    /// Where each coefficient is provided.
+    pub available_mach_ranges: Spin73MachRangesOutput,
+}
+
+impl From<&Spin73Estimate> for Spin73EstimateOutput {
+    fn from(e: &Spin73Estimate) -> Self {
+        Self {
+            nodes: e.nodes().iter().map(Spin73NodeOutput::from).collect(),
+            report_rows: e
+                .report_rows()
+                .iter()
+                .map(Spin73ReportRowOutput::from)
+                .collect(),
+            warnings: e
+                .warnings()
+                .iter()
+                .map(|w| match w {
+                    Spin73Warning::CaliberOutsideComparisons => "caliberOutsideComparisons",
+                    Spin73Warning::LengthOutsideComparisons => "lengthOutsideComparisons",
+                    Spin73Warning::NoseOutsideComparisons => "noseOutsideComparisons",
+                    Spin73Warning::BoattailOutsideComparisons => "boattailOutsideComparisons",
+                    _ => "other",
+                })
+                .collect(),
+            within_comparison_ranges: e.within_comparison_ranges(),
+            available_mach_ranges: Spin73MachRangesOutput {
+                spin_damping: e.available_mach_ranges(Spin73Coefficient::SpinDamping),
+                magnus_force: e.available_mach_ranges(Spin73Coefficient::MagnusForce),
+                magnus_moment: e.available_mach_ranges(Spin73Coefficient::MagnusMoment),
+                pitch_damping: e.available_mach_ranges(Spin73Coefficient::PitchDamping),
+            },
+        }
+    }
+}
+
+/// A coefficient table in the shape of the coefficient table input.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Spin73CoefficientTableOutput {
+    /// The `[mach, coefficient]` points.
+    pub points: Vec<(f64, f64)>,
+    /// `monotoneCubic` or `linear`.
+    pub interpolation: &'static str,
 }

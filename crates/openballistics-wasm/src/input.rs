@@ -23,6 +23,7 @@ use openballistics::drag::{
     Interpolation, SmallSphereDrag,
 };
 use openballistics::effects::{EarthRotation, MuzzleConditions};
+use openballistics::estimation::spin73::{Spin73Coefficient, Spin73Geometry};
 use openballistics::estimation::{Body, BoundaryLayer, Curvature, Profile, ProjectileGeometry};
 use openballistics::gravity::NormalGravity;
 use openballistics::stability::{
@@ -1553,4 +1554,82 @@ impl BodyInput {
         }
         Ok(body)
     }
+}
+
+/// Projectile geometry for the SPIN-73 coefficient estimator. The
+/// reference diameter is in metres; every other length is in calibres.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Spin73GeometryInput {
+    /// Reference diameter, m.
+    pub reference_diameter: f64,
+    /// Total length, calibres.
+    pub total_length: f64,
+    /// Nose length, calibres.
+    pub nose_length: f64,
+    /// Boattail length, calibres; absent for a square base.
+    #[serde(default)]
+    pub boattail_length: Option<f64>,
+    /// Centre of gravity, calibres aft of the nose tip.
+    pub center_of_gravity: f64,
+}
+
+impl Spin73GeometryInput {
+    /// Builds the core value.
+    ///
+    /// # Errors
+    ///
+    /// Any error of the core constructors.
+    pub fn build(&self) -> Result<Spin73Geometry, BindingError> {
+        let geometry = Spin73Geometry::new(
+            Length::from_meters(self.reference_diameter),
+            self.total_length,
+            self.nose_length,
+            self.center_of_gravity,
+        )?;
+        Ok(match self.boattail_length {
+            Some(length) => geometry.with_boattail(length)?,
+            None => geometry,
+        })
+    }
+}
+
+/// A coefficient of the SPIN-73 estimator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Spin73CoefficientInput {
+    /// Spin damping moment coefficient.
+    SpinDamping,
+    /// Magnus force coefficient.
+    MagnusForce,
+    /// Magnus moment coefficient at small yaw.
+    MagnusMoment,
+    /// Pitch damping moment coefficient sum.
+    PitchDamping,
+}
+
+impl Spin73CoefficientInput {
+    /// The core value.
+    #[must_use]
+    pub fn build(self) -> Spin73Coefficient {
+        match self {
+            Self::SpinDamping => Spin73Coefficient::SpinDamping,
+            Self::MagnusForce => Spin73Coefficient::MagnusForce,
+            Self::MagnusMoment => Spin73Coefficient::MagnusMoment,
+            Self::PitchDamping => Spin73Coefficient::PitchDamping,
+        }
+    }
+}
+
+/// Options for building a coefficient table from a SPIN-73 estimate.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Spin73TableOptions {
+    /// The interpolation method.
+    #[serde(default)]
+    pub interpolation: InterpolationInput,
+    /// The closed Mach interval `[min, max]` to restrict the table to;
+    /// absent for all 17 Mach numbers.
+    #[serde(default)]
+    pub mach_range: Option<(f64, f64)>,
 }

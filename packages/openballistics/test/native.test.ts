@@ -22,6 +22,7 @@ import {
   type ProjectileGeometry,
   type Shot,
   type UncertaintyAnalysis,
+  type Spin73Geometry,
   type SpinProperties,
   type YawOfRepose,
   VERSION,
@@ -31,6 +32,7 @@ import {
   convertBallisticCoefficient,
   dragCoefficient,
   estimateDrag,
+  estimateSpin73,
   estimatedDragTable,
   REPORT_MACH_NUMBERS,
   errorBudget,
@@ -47,6 +49,7 @@ import {
   profileFromGeometry,
   radiusAt,
   sensitivities,
+  spin73CoefficientTable,
   trajectory,
   units,
   zero,
@@ -534,6 +537,27 @@ const scenarios: Record<string, () => unknown> = {
       tipBase: radiusAt(TIPPED_BODY.profile, mm(5)),
       flaredProfile,
       flared: massProperties({ profile: flaredProfile, density: 7850 }),
+    };
+  },
+
+  spin73: () => {
+    const boattailed: Spin73Geometry = {
+      referenceDiameter: 0.00782,
+      totalLength: 4.7,
+      noseLength: 2.3,
+      boattailLength: 0.5,
+      centerOfGravity: 2.98,
+    };
+    const long: Spin73Geometry = { referenceDiameter: 0.105, totalLength: 9, noseLength: 2, centerOfGravity: 5.05 };
+    return {
+      boattailed: estimateSpin73(boattailed),
+      long: estimateSpin73(long),
+      magnusMomentTable: spin73CoefficientTable(boattailed, "magnusMoment").points,
+      pitchDampingHighTable: spin73CoefficientTable(boattailed, "pitchDamping", {
+        interpolation: "linear",
+        machRange: [3, 5],
+      }).points,
+      longSpinDampingTable: spin73CoefficientTable(long, "spinDamping", { interpolation: "linear" }).points,
     };
   },
 
