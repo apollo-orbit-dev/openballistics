@@ -13,10 +13,12 @@
 
 use std::f64::consts::PI;
 
+use openballistics::Error;
 use openballistics::statistics::{
     RandomSource, beta_quantile, clopper_pearson_interval, normal_cdf, normal_deviate,
-    normal_quantile, regularized_incomplete_beta, student_t_cdf, student_t_quantile,
-    uniform_deviate, wilson_interval,
+    normal_quantile, pooled_standard_deviation, regularized_incomplete_beta,
+    standard_deviation_from_probable_error, standard_error_of_mean, student_t_cdf,
+    student_t_quantile, uniform_deviate, wilson_interval,
 };
 use rand_chacha::ChaCha20Rng;
 use rand_chacha::rand_core::{Rng, SeedableRng};
@@ -517,5 +519,100 @@ fn normal_quantile_is_relatively_accurate_near_the_median() {
             (got - expected).abs() <= 1e-14 * expected.abs(),
             "Φ⁻¹({p}) = {got:e}, expected {expected:e}"
         );
+    }
+}
+
+/// Φ(x) from the Maclaurin series of the normal integral, independent of
+/// the library: e^(−t²/2) = Σ_n (−1)ⁿ t²ⁿ/(2ⁿ n!) integrated term by term
+/// from 0 to x gives
+/// Φ(x) = ½ + (2π)^(−½) Σ_n (−1)ⁿ x^(2n+1)/(2ⁿ n! (2n + 1)).
+/// For |x| < 1 the terms alternate and decrease from the first, so the
+/// rounding error is a few units in the last place of the sum.
+fn normal_cdf_series(x: f64) -> f64 {
+    let mut sum = 0.0;
+    let mut term = x;
+    for n in 0..60 {
+        sum += term / (2 * n + 1) as f64;
+        term *= -x * x / (2 * (n + 1)) as f64;
+    }
+    0.5 + sum / (2.0 * PI).sqrt()
+}
+
+#[test]
+fn probable_error_converts_through_the_upper_quartile_of_the_normal_distribution() {
+    // A probable error r is the half-width of the central interval holding
+    // half of the probability: P(|X − μ| ≤ r) = ½. For a normal
+    // distribution Φ(r/σ) − Φ(−r/σ) = ½ and Φ(−z) = 1 − Φ(z), so
+    // Φ(r/σ) = ¾: r = Φ⁻¹(¾) σ.
+    //
+    // Independent value of Φ⁻¹(¾): the root of the series of
+    // `normal_cdf_series` equal to ¾, found by bisection in 60-digit
+    // decimal arithmetic outside this repository (π from Machin's formula):
+    // 0.674 489 750 196 081 743 20…, whose nearest double is the literal
+    // below; its reciprocal is 1.482 602 218 505 601 860 5….
+    const QUARTILE: f64 = 0.674_489_750_196_081_7;
+    // The literal is checked here too: the series gives ¾ at it within
+    // 2 units in the last place of ¾ (Φ′ = 0.318 there, so this pins the
+    // root to about 7 units in its last place).
+    assert!((normal_cdf_series(QUARTILE) - 0.75).abs() <= 2.0 * f64::EPSILON);
+    let q = normal_quantile(0.75).unwrap();
+    assert!(
+        (q - QUARTILE).abs() <= 4.0 * f64::EPSILON * QUARTILE,
+        "Φ⁻¹(¾) = {q:?}"
+    );
+    assert!((normal_cdf(q) - 0.75).abs() <= 2.0 * f64::EPSILON);
+    let sd = standard_deviation_from_probable_error(1.0).unwrap();
+    assert!(
+        (sd - 1.482_602_218_505_601_9).abs() <= 8.0 * f64::EPSILON,
+        "{sd:?}"
+    );
+    assert!((sd * QUARTILE - 1.0).abs() <= 8.0 * f64::EPSILON);
+    // Linear in the probable error; zero stays zero.
+    let three = standard_deviation_from_probable_error(3.0).unwrap();
+    assert!((three - 3.0 * sd).abs() <= 4.0 * f64::EPSILON * three);
+    assert_eq!(standard_deviation_from_probable_error(0.0).unwrap(), 0.0);
+    for bad in [-1.0, f64::NAN, f64::INFINITY] {
+        assert!(matches!(
+            standard_deviation_from_probable_error(bad),
+            Err(Error::InvalidParameter { .. })
+        ));
+    }
+}
+
+#[test]
+fn pooled_standard_deviation_and_standard_error_by_hand() {
+    // Groups {1, 3}, {2, 4, 9} and {7}: sums of squares about the group
+    // means 2 (mean 2: 1 + 1) and 26 (mean 5: 9 + 1 + 16); the single
+    // value has no deviation and no degree of freedom. ν = 1 + 2 = 3,
+    // s² = 28/3.
+    let (s, nu) = pooled_standard_deviation(&[&[1.0, 3.0], &[2.0, 4.0, 9.0], &[7.0]]).unwrap();
+    assert_eq!(nu, 3);
+    assert!((s * s - 28.0 / 3.0).abs() <= 4.0 * f64::EPSILON * 28.0 / 3.0);
+    // Two values: s² = (x₁ − x₂)²/2.
+    let (s, nu) = pooled_standard_deviation(&[&[4.42, 4.39]]).unwrap();
+    assert_eq!(nu, 1);
+    assert!((s * s - 0.03 * 0.03 / 2.0).abs() <= 1e-15);
+    // No group of two values: no estimate.
+    for groups in [&[][..], &[&[1.0][..]][..], &[&[][..], &[2.0][..]][..]] {
+        assert!(matches!(
+            pooled_standard_deviation(groups),
+            Err(Error::InvalidParameter { .. })
+        ));
+    }
+    assert!(matches!(
+        pooled_standard_deviation(&[&[1.0, f64::NAN]]),
+        Err(Error::InvalidParameter { .. })
+    ));
+    // σ/√n.
+    assert_eq!(standard_error_of_mean(0.05, 4).unwrap(), 0.025);
+    assert_eq!(standard_error_of_mean(0.05, 1).unwrap(), 0.05);
+    // 1/√2 and √½ are different roundings of the same number.
+    assert!((standard_error_of_mean(1.0, 2).unwrap() - 0.5_f64.sqrt()).abs() <= 2.0 * f64::EPSILON);
+    assert_eq!(standard_error_of_mean(0.0, 3).unwrap(), 0.0);
+    for (sd, n) in [(1.0, 0), (-1.0, 2), (f64::NAN, 2), (f64::INFINITY, 2)] {
+        assert!(matches!(
+            standard_error_of_mean(sd, n),
+            Err(Error::InvalidParameter { .. })
+        ));
     }
 }

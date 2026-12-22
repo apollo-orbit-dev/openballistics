@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `uncertainty` (experimental): uncertain aerodynamic coefficient tables
+  in the Monte Carlo analysis, the sensitivities and the error budget, for
+  the nine tables of `SpinProperties` used by the modified point-mass and
+  six-degree-of-freedom models. `CoefficientUncertainties` holds
+  independent terms (`with`, `with_shared` for one deviate over several
+  coefficients); a `CoefficientUncertainty` is relative or absolute
+  (`CoefficientScale`), constant or a profile of Mach-number knots that is
+  never extrapolated (`MachProfile`), fully correlated or independent
+  across Mach number (`MachCorrelation`), and normal or uniform
+  (`Deviate`). `UncertaintyAnalysis::with_coefficient_uncertainties`
+  attaches them. The perturbation acts on the node values of each table.
+- `uncertainty::FailedSamples` and
+  `UncertaintyAnalysis::with_failed_samples`: with `Count`, a sample whose
+  trajectory fails (from a coefficient term or a scalar input) is recorded
+  in `MonteCarloResult::failures` (`SampleFailure`, `SampleFailureKind`)
+  and counted as a miss instead of ending the analysis;
+  `MonteCarloResult::failure_fraction` gives the fraction with its
+  Clopper–Pearson interval. The default, `Abort`, is the previous
+  behaviour.
+- `MonteCarloResult::stability_flags` (`StabilityFlag`): with coefficient
+  terms, the samples whose trajectory ran although the linear theory's
+  gyroscopic or dynamic stability condition fails at the muzzle or at the
+  target.
+- `stability::CoefficientKind`, `SpinProperties::coefficient_table` and
+  `Error::CoefficientPerturbationInvalid` (a perturbed table that is not
+  finite).
+- `statistics::standard_deviation_from_probable_error`,
+  `pooled_standard_deviation` and `standard_error_of_mean`.
+- `estimation::spin73::pitch_damping_uncertainty` and
+  `magnus_moment_uncertainty`: the report's probable errors as coefficient
+  uncertainties, under a stated assumption of normality.
+
+### Changed
+
+- `uncertainty` (experimental API): `Input` has the new variant
+  `CoefficientTerm { term, knot }` and is no longer a field-less enum, so
+  a cast `Input as usize` no longer compiles. `Sensitivity` has the new
+  fields `height_difference_check` and `windage_difference_check`,
+  `MonteCarloResult` the new fields `samples`, `failures`,
+  `sample_indices` and `stability_flags`, and `HitProbability` the new
+  field `failed`. Results for analyses
+  without coefficient terms are unchanged, bit for bit.
+
 ## [0.10.0] - 2026-12-21
 
 ### Added

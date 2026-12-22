@@ -1963,3 +1963,163 @@ fn sweep_gives_finite_values_and_absences_exactly_where_stated() {
     }
     assert!(count > 3000, "{count}");
 }
+
+// ---------------------------------------------------------------------
+// Probable errors as uncertainties of a coefficient table.
+// ---------------------------------------------------------------------
+
+#[test]
+fn probable_errors_become_absolute_normal_uncertainties_at_the_table_1_mach_numbers() {
+    use openballistics::estimation::spin73::{
+        magnus_moment_uncertainty, pitch_damping_uncertainty,
+    };
+    use openballistics::stability::CoefficientKind;
+    use openballistics::uncertainty::{CoefficientScale, Deviate, MachCorrelation};
+
+    // The cells of Table 1 (printed p. 28) as in the test above, halved
+    // for this library's normalisation (per pd/V, qd/V) and divided by the
+    // upper quartile of the standard normal distribution,
+    // 0.674 489 750 196 081 7 (established in tests/statistics.rs): the
+    // standard deviation of a normal error with that probable error.
+    const QUARTILE: f64 = 0.674_489_750_196_081_7;
+    let pitch = [(0.8, 3.0), (1.05, 3.0), (1.5, 3.0), (2.0, 3.0)];
+    let magnus = [
+        (0.8, 0.18),
+        (0.95, 0.16),
+        (1.1, 0.16),
+        (1.2, 0.12),
+        (1.5, 0.12),
+        (2.0, 0.12),
+        (2.5, 0.12),
+    ];
+    for across_mach in [MachCorrelation::Full, MachCorrelation::Independent] {
+        let cases: [(_, &[(f64, f64)]); 2] = [
+            (pitch_damping_uncertainty(across_mach).unwrap(), &pitch),
+            (magnus_moment_uncertainty(across_mach).unwrap(), &magnus),
+        ];
+        for (uncertainty, cells) in cases {
+            assert_eq!(uncertainty.scale(), CoefficientScale::Absolute);
+            assert_eq!(uncertainty.deviate(), Deviate::Normal);
+            assert_eq!(uncertainty.across_mach(), across_mach);
+            let points = uncertainty.profile().points();
+            assert_eq!(points.len(), cells.len());
+            for (&(mach, value), &(cell_mach, printed)) in points.iter().zip(cells) {
+                assert_eq!(mach, cell_mach);
+                let expected = printed / 2.0 / QUARTILE;
+                assert!(
+                    (value / expected - 1.0).abs() <= 4.0 * f64::EPSILON,
+                    "Mach {mach}: {value} vs {expected}"
+                );
+            }
+            // Never used outside the report's Mach numbers.
+            assert_eq!(uncertainty.profile().value_at(0.6), None);
+            assert_eq!(uncertainty.profile().value_at(3.0), None);
+            assert!(uncertainty.profile().value_at(0.8).is_some());
+        }
+    }
+    // 1.5/0.6745 = 2.224 and 0.09/0.6745 = 0.1334, 0.06/0.6745 = 0.0890.
+    let p = pitch_damping_uncertainty(MachCorrelation::Full).unwrap();
+    assert!((p.profile().value_at(1.2).unwrap() - 2.224).abs() <= 5e-4);
+    let m = magnus_moment_uncertainty(MachCorrelation::Full).unwrap();
+    assert!((m.profile().value_at(0.8).unwrap() - 0.1334).abs() <= 5e-5);
+    assert!((m.profile().value_at(2.5).unwrap() - 0.0890).abs() <= 5e-5);
+    // Halfway between Mach 1.1 (0.08/0.6745) and 1.2 (0.06/0.6745):
+    // 0.07/0.6745, by the linear interpolation between the table's rows.
+    assert!((m.profile().value_at(1.15).unwrap() - 0.07 / QUARTILE).abs() <= 1e-15);
+    assert_eq!(
+        CoefficientKind::from(Spin73Coefficient::MagnusMoment),
+        CoefficientKind::MagnusMoment
+    );
+    assert_eq!(
+        CoefficientKind::from(Spin73Coefficient::PitchDamping),
+        CoefficientKind::PitchDamping
+    );
+    assert_eq!(
+        CoefficientKind::from(Spin73Coefficient::SpinDamping),
+        CoefficientKind::SpinDamping
+    );
+    assert_eq!(
+        CoefficientKind::from(Spin73Coefficient::MagnusForce),
+        CoefficientKind::MagnusForce
+    );
+}
+
+#[test]
+fn a_spin73_uncertainty_is_refused_for_a_table_beyond_the_report_s_mach_numbers() {
+    use openballistics::atmosphere::StandardAtmosphere;
+    use openballistics::drag::ConstantDrag;
+    use openballistics::estimation::spin73::magnus_moment_uncertainty;
+    use openballistics::stability::CoefficientKind;
+    use openballistics::trajectory::{BallisticCoefficient, Projectile, Shot};
+    use openballistics::uncertainty::{
+        CoefficientUncertainties, MachCorrelation, Target, TargetShape, UncertainInputs,
+        UncertaintyAnalysis,
+    };
+    use openballistics::units::{ArealDensity, Velocity};
+
+    // A Magnus moment table (illustrative values) over given Mach numbers,
+    // in a point-mass shot: only the validation is under test.
+    let analysis_error = |machs: &[f64], extend: bool| {
+        let points: Vec<(f64, f64)> = machs.iter().map(|&m| (m, -0.3)).collect();
+        let spin = SpinProperties::new(
+            Mass::from_grains(168.0),
+            Length::from_inches(0.308),
+            MomentOfInertia::from_pound_square_inches(0.000_247),
+            MomentOfInertia::from_pound_square_inches(0.001_838),
+            Twist::right_hand(Length::from_inches(12.0)).unwrap(),
+        )
+        .unwrap()
+        .with_magnus_moment(CoefficientTable::new(&points).unwrap());
+        let shot = Shot::new(
+            Projectile::new(
+                ConstantDrag::new(0.3).unwrap(),
+                BallisticCoefficient::new(ArealDensity::from_kilograms_per_square_meter(300.0))
+                    .unwrap(),
+            )
+            .with_spin(spin),
+            StandardAtmosphere::new(),
+            Velocity::from_meters_per_second(800.0),
+        );
+        let mut uncertainty = magnus_moment_uncertainty(MachCorrelation::Full).unwrap();
+        if extend {
+            // The caller's own figure below the report's first Mach number.
+            uncertainty = uncertainty.with_knot(0.01, 0.2);
+        }
+        let terms =
+            CoefficientUncertainties::new().with(CoefficientKind::MagnusMoment, uncertainty);
+        let target = Target::new(
+            Length::from_meters(100.0),
+            TargetShape::Circle {
+                radius: Length::from_meters(1.0),
+            },
+        );
+        UncertaintyAnalysis::new(&shot, target, UncertainInputs::new())
+            .with_coefficient_uncertainties(terms)
+            .nominal_impact()
+            .err()
+    };
+    // The whole grid: Mach 0.01 is the first node outside 0.8 to 2.5.
+    match analysis_error(&MACH_NUMBERS, false) {
+        Some(Error::InvalidParameter {
+            parameter, value, ..
+        }) => {
+            assert_eq!(parameter, "coefficient uncertainty profile");
+            assert_eq!(value, 0.01);
+        }
+        other => panic!("expected the coverage error, got {other:?}"),
+    }
+    // The grid from Mach 0.8 to 2.5 is covered.
+    let inside: Vec<f64> = MACH_NUMBERS
+        .iter()
+        .copied()
+        .filter(|m| (0.8..=2.5).contains(m))
+        .collect();
+    assert_eq!(inside.len(), 12);
+    assert_eq!(analysis_error(&inside, false), None);
+    // With the caller's knot at Mach 0.01 the lower part is covered, and
+    // the first uncovered node is Mach 3.
+    match analysis_error(&MACH_NUMBERS, true) {
+        Some(Error::InvalidParameter { value, .. }) => assert_eq!(value, 3.0),
+        other => panic!("expected the coverage error, got {other:?}"),
+    }
+}

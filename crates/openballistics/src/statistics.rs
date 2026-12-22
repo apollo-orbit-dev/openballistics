@@ -230,6 +230,115 @@ pub fn normal_quantile(p: f64) -> Result<f64, Error> {
     lower_normal_quantile(p)
 }
 
+/// The standard deviation of a normal distribution from its probable
+/// error (dimensionless ratio; the result has the unit of the argument).
+///
+/// A probable error r is the half-width of the central interval that holds
+/// half of the probability: P(|X − μ| ≤ r) = ½. For a normal distribution
+/// with standard deviation σ this is Φ(r/σ) − Φ(−r/σ) = ½, and with
+/// Φ(−z) = 1 − Φ(z), Φ(r/σ) = ¾. Hence r = Φ⁻¹(¾) σ and
+///
+/// σ = r / Φ⁻¹(¾),
+///
+/// with Φ⁻¹(¾) ≈ 0.6745 the upper quartile of the standard normal
+/// distribution, obtained here from [`normal_quantile`] (equivalently
+/// √2 times the inverse of the error function at ½, since
+/// Φ(x) = ½ + ½ erf(x/√2) by DLMF 7.2.1). The conversion holds for a normal distribution
+/// only: applying it to a quoted probable error assumes that the quantity
+/// is normally distributed and that the source uses the term in this
+/// sense.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidParameter`] unless the probable error is finite
+/// and not negative, and [`Error::SpecialFunctionNotConverged`] if the
+/// quantile iteration fails (not expected).
+pub fn standard_deviation_from_probable_error(probable_error: f64) -> Result<f64, Error> {
+    if !(probable_error.is_finite() && probable_error >= 0.0) {
+        return Err(Error::InvalidParameter {
+            parameter: "probable error",
+            value: probable_error,
+            expected: "a finite, non-negative number",
+        });
+    }
+    Ok(probable_error / normal_quantile(0.75)?)
+}
+
+/// The pooled within-group standard deviation of groups of values, with
+/// its degrees of freedom (the result has the unit of the values).
+///
+/// s_p² = Σ_groups Σ (x − x̄_group)² / ν, ν = Σ_groups (n − 1), the sums over
+/// the groups of at least two values; x̄_group is the mean of a group. A
+/// group of fewer than two values gives no deviation and no degree of
+/// freedom. s_p² is the unbiased estimate of a variance common to all
+/// groups whose means may differ; for values with normal scatter of
+/// standard deviation σ, ν s_p²/σ² follows the χ² distribution with ν
+/// degrees of freedom, so a small ν leaves σ poorly known.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidParameter`] if a value is not finite or if no
+/// group has two values (ν = 0).
+pub fn pooled_standard_deviation(groups: &[&[f64]]) -> Result<(f64, usize), Error> {
+    let mut squares = 0.0;
+    let mut degrees_of_freedom = 0_usize;
+    for group in groups {
+        if let Some(&value) = group.iter().find(|value| !value.is_finite()) {
+            return Err(Error::InvalidParameter {
+                parameter: "value of a group",
+                value,
+                expected: "a finite number",
+            });
+        }
+        if group.len() < 2 {
+            continue;
+        }
+        let mean = group.iter().sum::<f64>() / group.len() as f64;
+        squares += group
+            .iter()
+            .map(|value| (value - mean) * (value - mean))
+            .sum::<f64>();
+        degrees_of_freedom += group.len() - 1;
+    }
+    if degrees_of_freedom == 0 {
+        return Err(Error::InvalidParameter {
+            parameter: "degrees of freedom of the pooled standard deviation",
+            value: 0.0,
+            expected: "at least one group of two or more values",
+        });
+    }
+    Ok((
+        libm::sqrt(squares / degrees_of_freedom as f64),
+        degrees_of_freedom,
+    ))
+}
+
+/// The standard deviation σ/√n of the mean of `count` values with
+/// independent errors of standard deviation σ (the result has the unit of
+/// σ).
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidParameter`] unless the standard deviation is
+/// finite and not negative and the count is at least 1.
+pub fn standard_error_of_mean(standard_deviation: f64, count: usize) -> Result<f64, Error> {
+    if !(standard_deviation.is_finite() && standard_deviation >= 0.0) {
+        return Err(Error::InvalidParameter {
+            parameter: "standard deviation",
+            value: standard_deviation,
+            expected: "a finite, non-negative number",
+        });
+    }
+    if count == 0 {
+        return Err(Error::InvalidParameter {
+            parameter: "number of values of a mean",
+            value: 0.0,
+            expected: "at least 1",
+        });
+    }
+    Ok(standard_deviation / libm::sqrt(count as f64))
+}
+
 /// Φ⁻¹(p) for ¼ < p < ¾, where Φ(x) − p loses the relative precision of a
 /// small root: there Φ(x) − ½ = ½ erf(x/√2) (DLMF 7.2.1, 7.2.2) and
 /// δ = p − ½ is exact (Sterbenz), so ½ erf(x/√2) = δ is solved instead, to

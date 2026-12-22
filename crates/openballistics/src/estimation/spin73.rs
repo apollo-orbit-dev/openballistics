@@ -231,6 +231,8 @@ use crate::drag::Interpolation;
 use crate::error::Error;
 use crate::estimation::{MassProperties, ProjectileGeometry};
 use crate::stability::{CoefficientTable, SpinProperties};
+use crate::statistics::standard_deviation_from_probable_error;
+use crate::uncertainty::{CoefficientUncertainty, MachCorrelation, MachProfile};
 use crate::units::Length;
 
 /// The 17 Mach numbers at which the method is defined, in increasing
@@ -1488,6 +1490,9 @@ pub fn estimate_coefficients(geometry: &Spin73Geometry) -> Spin73Estimate {
 /// at the Mach numbers of that table, which are not all Mach numbers of
 /// the method's grid, and are not interpolated or spread to other Mach
 /// numbers.
+/// [`pitch_damping_uncertainty`] and [`magnus_moment_uncertainty`] turn
+/// them into uncertainties of a coefficient table under assumptions they
+/// state.
 ///
 /// **Experimental.**
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1584,3 +1589,105 @@ pub const MAGNUS_MOMENT_PROBABLE_ERRORS: [Spin73ProbableError; 7] = [
         data_points: 59,
     },
 ];
+
+/// The report's probable errors of a coefficient as an uncertainty of its
+/// table: absolute, with a normal deviate, with knots at the Mach numbers
+/// of the report's Table 1.
+fn probable_error_uncertainty(
+    errors: &[Spin73ProbableError],
+    across_mach: MachCorrelation,
+) -> Result<CoefficientUncertainty, Error> {
+    let knots = errors
+        .iter()
+        .map(|e| {
+            Ok((
+                e.mach,
+                standard_deviation_from_probable_error(e.in_library_convention())?,
+            ))
+        })
+        .collect::<Result<Vec<(f64, f64)>, Error>>()?;
+    Ok(CoefficientUncertainty::absolute_profile(
+        MachProfile::knots(&knots),
+        across_mach,
+    ))
+}
+
+/// The report's probable errors of the damping moment coefficient
+/// ([`PITCH_DAMPING_PROBABLE_ERRORS`]) as an uncertainty of a pitch
+/// damping coefficient table, for
+/// [`CoefficientUncertainties`](crate::uncertainty::CoefficientUncertainties).
+///
+/// **What is the report's and what is this library's.** The report prints
+/// a "probable error" of its fit at four Mach numbers (0.8, 1.05, 1.5 and
+/// 2.0) and does not define the term. Everything else here is an
+/// assumption of this library:
+///
+/// - that the probable error is the deviation exceeded with probability
+///   one half, and that the error is **normal**, so that its standard
+///   deviation is the probable error divided by 0.6745
+///   ([`standard_deviation_from_probable_error`]); the report states no
+///   distribution;
+/// - that the figure, a statistic of the residuals of the report's own
+///   comparison projectiles (63 to 78 data points), applies to the
+///   projectile at hand. Nothing in the report makes it the error for a
+///   small-arms bullet;
+/// - the **linear interpolation** between the report's Mach numbers;
+/// - the **correlation across Mach number**, which is a required argument
+///   because the report says nothing about how the residuals of one
+///   projectile at different Mach numbers are related.
+///   [`MachCorrelation::Full`] takes the estimate to be too high or too low
+///   for this body at every Mach number together;
+///   [`MachCorrelation::Independent`] gives each of the report's Mach
+///   numbers its own error. The two differ in the resulting spread by a
+///   factor of up to about √n for n knots that matter to the flight.
+///
+/// The uncertainty is absolute, in this library's normalisation of the
+/// coefficient (per qd/V: half the printed value, 1.5, hence a standard
+/// deviation of about 2.22 at every knot).
+///
+/// It is defined from Mach 0.8 to 2.0 only and is never extrapolated: an
+/// analysis refuses it for a table with a node outside that range. Restrict
+/// the table to it ([`Spin73Estimate::coefficient_table_between`]) or add
+/// knots with figures of your own
+/// ([`CoefficientUncertainty::with_knot`]).
+///
+/// The report states no probable error for the spin damping or the Magnus
+/// force coefficient, so there is no such function for them.
+///
+/// # Errors
+///
+/// None in practice; any error of
+/// [`standard_deviation_from_probable_error`] is passed on.
+///
+/// **Experimental.**
+pub fn pitch_damping_uncertainty(
+    across_mach: MachCorrelation,
+) -> Result<CoefficientUncertainty, Error> {
+    probable_error_uncertainty(&PITCH_DAMPING_PROBABLE_ERRORS, across_mach)
+}
+
+/// The report's probable errors of the Magnus moment coefficient
+/// ([`MAGNUS_MOMENT_PROBABLE_ERRORS`]) as an uncertainty of a Magnus
+/// moment coefficient table.
+///
+/// As [`pitch_damping_uncertainty`], with the same assumptions of this
+/// library (the reading of "probable error", normality, the applicability
+/// of a statistic of the report's 59 to 72 data points to the projectile
+/// at hand, linear interpolation between the report's Mach numbers, and
+/// the correlation across Mach number as a required argument). The knots
+/// are at Mach 0.8, 0.95, 1.1, 1.2, 1.5, 2.0 and 2.5, with standard
+/// deviations from about 0.133 down to 0.089 in this library's
+/// normalisation (per pd/V), which is as large as typical values of the
+/// coefficient. It is defined from Mach 0.8 to 2.5 only.
+///
+/// # Errors
+///
+/// None in practice; any error of
+/// [`standard_deviation_from_probable_error`] is passed on.
+///
+/// **Experimental.**
+pub fn magnus_moment_uncertainty(
+    across_mach: MachCorrelation,
+) -> Result<CoefficientUncertainty, Error> {
+    probable_error_uncertainty(&MAGNUS_MOMENT_PROBABLE_ERRORS, across_mach)
+}

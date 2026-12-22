@@ -14,7 +14,9 @@ use super::{Projectile, Shot};
 use crate::atmosphere::{Air, Atmosphere, SiteAtmosphere, SiteConditions};
 use crate::drag::{CorrectedDrag, DragModel};
 use crate::error::Error;
+use crate::stability::CoefficientKind;
 use crate::trajectory::{Integrator, Wind, WindModel, WindRate};
+use crate::uncertainty::NodePerturbation;
 use crate::units::{Angle, Length, Velocity};
 
 /// The inputs of a shot that a fit or an analysis may change.
@@ -34,6 +36,9 @@ pub(crate) struct Variation {
     pub(crate) cant: Angle,
     /// An integrator replacing the shot's.
     pub(crate) integrator: Option<Integrator>,
+    /// Changes of the node values of coefficient tables of the projectile's
+    /// spin properties, at most one entry per coefficient; empty for none.
+    pub(crate) coefficient_perturbations: Vec<(CoefficientKind, NodePerturbation)>,
 }
 
 impl Variation {
@@ -49,6 +54,7 @@ impl Variation {
             windage: shot.windage,
             cant: shot.cant,
             integrator: None,
+            coefficient_perturbations: Vec::new(),
         }
     }
 }
@@ -122,8 +128,10 @@ impl<D: DragModel, A: Atmosphere, W: WindModel> Shot<D, A, W> {
     /// # Errors
     ///
     /// Returns [`Error::InvalidParameter`] if the scaled ballistic
-    /// coefficient or the drag corrections are invalid, and any error of
-    /// building the site atmosphere.
+    /// coefficient or the drag corrections are invalid, any error of
+    /// building the site atmosphere, and
+    /// [`Error::CoefficientPerturbationInvalid`] if a coefficient
+    /// perturbation gives a value from which no table can be built.
     pub(crate) fn varied(&self, variation: &Variation) -> Result<VariedShot<'_, D, A, W>, Error> {
         let drag = if variation.drag_corrections.is_empty() {
             CorrectedDrag::unchanged(&self.projectile.drag)
@@ -139,12 +147,20 @@ impl<D: DragModel, A: Atmosphere, W: WindModel> Shot<D, A, W> {
             Some(conditions) => VariedAtmosphere::Site(SiteAtmosphere::new(conditions)?),
             None => VariedAtmosphere::Original(&self.atmosphere),
         };
+        // A coefficient without a perturbation keeps its table as it is; a
+        // perturbation that changes no node value does too.
+        let mut spin = self.projectile.spin.clone();
+        if let Some(properties) = &mut spin {
+            for (kind, perturbation) in &variation.coefficient_perturbations {
+                properties.perturb(*kind, &|mach| perturbation.change_at(mach))?;
+            }
+        }
         Ok(Shot {
             projectile: Projectile {
                 drag,
                 ballistic_coefficient,
                 mass: self.projectile.mass,
-                spin: self.projectile.spin.clone(),
+                spin,
             },
             atmosphere,
             muzzle_velocity: variation.muzzle_velocity,

@@ -78,7 +78,14 @@ source and every numerical step under error control.
   given seed); impact mean, covariance and percentiles; hit probability on
   a circular or rectangular target with Clopper–Pearson and Wilson
   intervals; sensitivities and elasticities by central differences; and a
-  linearised error budget ranking each input's contribution.
+  linearised error budget ranking each input's contribution. The
+  aerodynamic coefficient tables of the modified point-mass and
+  six-degree-of-freedom models can be made uncertain too (relative or
+  absolute, constant or varying with Mach number, fully correlated or
+  independent across Mach number, normal or uniform, shared between
+  coefficients or not), so that spin drift comes with a band; samples the
+  model rejects can be counted instead of ending the analysis, and
+  samples that the linear theory calls unstable are flagged.
 - Statistical functions (`openballistics::statistics`, experimental): the
   normal and Student-t distributions and quantiles, the regularized
   incomplete beta function and its inverse, and binomial confidence
@@ -669,6 +676,100 @@ coefficients that BRL-MR-3476 states (`yaw_drag_coefficient`) and C_2
 The data add about 37 kB (gzipped) to the WebAssembly module of the
 JavaScript package.
 
+### Uncertain aerodynamic coefficients
+
+Spin drift from the modified point-mass or six-degree-of-freedom model is
+only as good as the coefficient tables behind it, and those are measured
+with scatter or estimated with error. The uncertainty analysis
+(`openballistics::uncertainty`, experimental) can vary the tables of a
+projectile's `SpinProperties` (spin damping, overturning moment, lift
+force, pitch damping, Magnus moment, Magnus force, yaw drag, the yaw term
+of the overturning moment and the pitch damping force) together with the
+scalar inputs, in the Monte Carlo analysis, the sensitivities and the
+error budget. The zero-yaw drag is not one of them: its uncertainty is the
+ballistic-coefficient scale.
+
+The uncertainty of a table is a sum of independent terms
+(`CoefficientUncertainties`). Each term is
+
+- relative (a fraction of the coefficient) or absolute (coefficient
+  units);
+- a constant, or a profile of values at Mach-number knots, interpolated
+  linearly and never extrapolated: a profile that does not cover every
+  node of the table it is applied to is an error;
+- `Full` across Mach number (one random deviate moves the whole curve: a
+  systematic error of an estimate) or `Independent` (one deviate per knot:
+  the scatter of separately measured values);
+- normal (the profile is one standard deviation) or uniform on an interval
+  (a bound, which may be one-sided; the caller owns that choice).
+
+A term can be shared by several coefficients, which then move together.
+The perturbation is applied to the node values of the table, which keeps
+its Mach numbers and interpolation.
+
+```rust
+use openballistics::stability::CoefficientKind;
+use openballistics::uncertainty::{CoefficientUncertainties, CoefficientUncertainty};
+
+// 5 % (one standard deviation) common to the lift force and overturning
+// moment, and 10 % on the spin damping, each for the whole curve.
+let terms = CoefficientUncertainties::new()
+    .with_shared(&[
+        (CoefficientKind::LiftForce, CoefficientUncertainty::relative(0.05)),
+        (CoefficientKind::OverturningMoment, CoefficientUncertainty::relative(0.05)),
+    ])
+    .with(CoefficientKind::SpinDamping, CoefficientUncertainty::relative(0.10));
+// analysis.with_coefficient_uncertainties(terms)
+```
+
+**The correlation across Mach number must follow from what the quoted
+figure is.** The same figure used as `Full` and as `Independent` gives
+results that differ by a factor of about √n for n knots that matter to the
+flight. Likewise, in the modified point-mass model with the classical yaw
+of repose the path depends on the lift force and overturning moment only
+through their ratio: a common error of both changes nothing, so errors of
+the two from one source belong in one shared term, and independent terms
+would show a spread that is not there.
+
+Sources of figures the library offers, each with its assumptions in its
+documentation:
+
+- `estimation::spin73::pitch_damping_uncertainty` and
+  `magnus_moment_uncertainty` turn the probable errors the SPIN-73 report
+  states into standard deviations (`statistics::standard_deviation_from_probable_error`,
+  the probable error divided by the upper quartile of the standard normal
+  distribution, 0.6745). The report states the probable errors only; the
+  normal distribution, and whether the error is `Full` or `Independent`
+  across Mach number (the caller chooses), are assumptions. They are
+  statistics of the report's own comparison projectiles of 20 mm and more.
+
+No source of an uncertainty for the spin damping, lift force or Magnus
+force of an estimate is offered: the caller supplies those figures.
+
+**What the band is not.** It is the spread of the model's output under
+the uncertainties given. It contains no error of the model itself (the
+modified point-mass model's neglect of transient yaw, the linear
+aerodynamics, the interpolation between nodes), no error of an estimate
+outside the cases its statistics were drawn from, and nothing for an input
+left without an uncertainty.
+
+A sample is rejected only when the solver itself rejects it (for example a
+gyroscopically unstable sample in the modified point-mass model, or a
+perturbed table that is not finite). By default the first such sample ends
+the analysis with its error. With `FailedSamples::Count` the failures are
+recorded with their sample numbers and causes, counted as misses in the
+hit probability, and left out of the mean, covariance and percentiles,
+which then describe the successful samples only;
+`MonteCarloResult::failure_fraction` gives their fraction with a
+confidence interval. With coefficient terms, the result also lists the
+samples in which the linear theory's gyroscopic or dynamic stability
+condition fails at the muzzle or at the target although the model ran.
+
+Sensitivities to a coefficient term are per unit of its deviate, one row
+per term (`Full`) or per knot (`Independent`); the error budget has one
+row per term. Every sensitivity carries an indication of the error of its
+central difference.
+
 ### Atmosphere
 
 The atmosphere supplies air density and speed of sound at each altitude.
@@ -874,6 +975,19 @@ serve `examples/typescript` and open `browser.html` to run it in a browser.
   values from independent quadrature (vacuum and straight-line cases)
   within their statistical error; the statistical functions are checked
   against closed forms and numerical integration.
+- Uncertain coefficient tables are checked against closed forms of the
+  modified point-mass model without drag (McCoy, *Modern Exterior
+  Ballistics*, (9.56)–(9.61)): the drift as a function of the ratio of the
+  lift force to the overturning moment, its exact invariance under a
+  factor common to both, the offsets from the spin damping and the Magnus
+  moment, and the variance of a term independent between two knots. The
+  sensitivities match the analytic derivatives within the stated accuracy
+  of each closed form (a few parts in 10⁶ for the lift and overturning
+  moment scales), and Monte Carlo moments match the exact moments within tolerances whose
+  probability of failing by chance is below 10⁻⁶. An analysis without
+  coefficient terms gives bit-for-bit the results it gave before they
+  existed, and failed samples do not shift the random numbers of the
+  others.
 - The drag estimator reproduces every printed column of the three sample
   outputs of ARBRL-TR-02293 (Figs. 26–28) to the printed three decimals,
   except two points of one example that fall in the excluded band above
@@ -979,8 +1093,17 @@ serve `examples/typescript` and open `browser.html` to run it in a browser.
   intervals and error budgets; they are accurate when the uncertainties
   are small enough that the impact is nearly linear in the inputs. Monte
   Carlo hit-probability intervals express sampling error only. A sampled
-  input outside its valid range ends the analysis with an error; values
-  are never clamped.
+  input outside its valid range ends the analysis with an error, or is
+  counted as a failed sample if asked; values are never clamped.
+- A band from uncertain coefficient tables is the spread of the model's
+  output under the uncertainties supplied, and no more: it contains no
+  model error, the normal distribution of a published probable error or
+  of measurement scatter is an assumption, the correlation of an error
+  across Mach number is the caller's choice and changes the result
+  substantially, and a perturbation of a table's nodes cannot represent an
+  error in the shape of the curve between them. The uncertainty of the
+  zero-yaw drag by Mach regime is not offered; only the
+  ballistic-coefficient scale is.
 - The reference projectile data are spark-range measurements at the Mach
   numbers and yaw levels that were fired, with round-to-round scatter and
   mostly one round per node; tables are not extrapolated beyond the

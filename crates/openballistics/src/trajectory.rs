@@ -232,7 +232,10 @@ use crate::drag::DragModel;
 use crate::effects::{EarthRotation, MuzzleConditions, aerodynamic_jump};
 use crate::error::Error;
 use crate::gravity::{GravityField, NormalGravity};
-use crate::stability::{AerodynamicCoefficients, SpinProperties, damping_and_magnus_lift_terms};
+use crate::stability::{
+    AerodynamicCoefficients, LinearStability, SpinProperties, StabilityParameters,
+    damping_and_magnus_lift_terms,
+};
 use crate::units::{
     Acceleration, Angle, AngularVelocity, ArealDensity, Energy, Length, Mass, Time, Velocity,
 };
@@ -1300,6 +1303,20 @@ impl<D: DragModel, A: Atmosphere, W: WindModel> Shot<D, A, W> {
         self.trajectory_with(ranges, self.elevation, self.windage)
     }
 
+    /// The trajectory with, for each reported point, what the linear theory
+    /// of yawing motion says there ([`LinearCheck`]). The points are those
+    /// of [`Shot::trajectory`], bit for bit.
+    pub(crate) fn trajectory_with_linear_checks(
+        &self,
+        ranges: &[Length],
+    ) -> Result<(Vec<TrajectoryPoint>, Vec<LinearCheck>), Error> {
+        self.validate(ranges, self.elevation, self.windage)?;
+        let mut solver = Solver::new(self, self.elevation, self.windage);
+        solver.checks = Some(Vec::with_capacity(ranges.len()));
+        let points = solver.run(ranges)?;
+        Ok((points, solver.checks.unwrap_or_default()))
+    }
+
     /// The trajectory with the bore angles replaced by `elevation` and
     /// `windage`.
     fn trajectory_with(
@@ -1696,6 +1713,22 @@ fn next_below(x: f64) -> f64 {
     }
 }
 
+/// What the linear theory of yawing motion (McCoy Ch. 10) says at one
+/// point of a trajectory, from the zero-yaw coefficients there. Each flag
+/// is `false` where its quantity is not defined (a table missing or not
+/// covering the Mach number, no spin rate, zero air density, a zero
+/// overturning or damping term).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct LinearCheck {
+    /// 0 < S_g ≤ 1: a destabilizing overturning moment without the spin to
+    /// overcome it (McCoy (10.85), (10.88)).
+    pub(crate) gyroscopically_unstable: bool,
+    /// McCoy's dynamic stability criterion fails: not both H > 0 (10.108)
+    /// and 4M/P² < S_d (2 − S_d) (10.110)
+    /// ([`LinearStability::is_dynamically_stable`]).
+    pub(crate) dynamically_unstable: bool,
+}
+
 struct Solver<'s, D, A, W> {
     shot: &'s Shot<D, A, W>,
     frame: Frame,
@@ -1725,6 +1758,8 @@ struct Solver<'s, D, A, W> {
     /// The gravity model.
     gravity: SolverGravity,
     steps: u64,
+    /// The linear-theory checks of the reported points, when asked for.
+    checks: Option<Vec<LinearCheck>>,
 }
 
 /// Which event ended a step early.
@@ -1833,6 +1868,7 @@ impl<'s, D: DragModel, A: Atmosphere, W: WindModel> Solver<'s, D, A, W> {
                 Gravity::Normal(g) => SolverGravity::Normal(g.field()),
             },
             steps: 0,
+            checks: None,
         }
     }
 
@@ -2217,6 +2253,96 @@ impl<'s, D: DragModel, A: Atmosphere, W: WindModel> Solver<'s, D, A, W> {
         Ok((spin_rate, gyroscopic, dynamic))
     }
 
+    /// Records the linear-theory check of a reported point, when checks
+    /// were asked for (it reads the state only, so the trajectory is the
+    /// same with or without it).
+    fn record_check(&mut self, s: &State, regime: &Regime) -> Result<(), Error> {
+        if self.checks.is_none() {
+            return Ok(());
+        }
+        let check = self.linear_check(s, regime)?;
+        if let Some(checks) = &mut self.checks {
+            checks.push(check);
+        }
+        Ok(())
+    }
+
+    /// The linear theory at a state: the gyroscopic stability factor of
+    /// [`Solver::stability_at`] against 1, and McCoy's dynamic stability
+    /// criterion from P, M, H and T of (10.66) with the zero-yaw
+    /// coefficients at the state's Mach number and the drag coefficient
+    /// C_D,ref(M) m/(C d²).
+    fn linear_check(&self, s: &State, regime: &Regime) -> Result<LinearCheck, Error> {
+        let Some(properties) = self.shot.projectile.spin.as_ref() else {
+            return Ok(LinearCheck::default());
+        };
+        let (air, _) = self.environment(s)?;
+        let airspeed = self.airspeed(s, regime)?;
+        let mach = airspeed / air.speed_of_sound.meters_per_second();
+        let (spin_rate, gyroscopic, _) = self.stability_at(s, &air, airspeed, mach, regime)?;
+        let gyroscopically_unstable = gyroscopic.is_some_and(|sg| sg > 0.0 && sg <= 1.0);
+        let dynamically_unstable = match (
+            spin_rate,
+            properties.overturning_moment(),
+            properties.lift_force(),
+            properties.pitch_damping(),
+            properties.magnus_moment(),
+        ) {
+            (Some(p), Some(overturning), Some(lift), Some(damping), Some(magnus))
+                if air.density.kilograms_per_cubic_meter() > 0.0 && airspeed > 0.0 =>
+            {
+                match (
+                    covered(overturning.coefficient(mach))?,
+                    covered(lift.coefficient(mach))?,
+                    covered(damping.coefficient(mach))?,
+                    covered(magnus.coefficient(mach))?,
+                ) {
+                    (
+                        Some(overturning_moment),
+                        Some(lift_force),
+                        Some(pitch_damping),
+                        Some(magnus_moment),
+                    ) => {
+                        let d = properties.diameter().meters();
+                        let c = self
+                            .shot
+                            .projectile
+                            .ballistic_coefficient
+                            .value(regime.band)?;
+                        let drag = self.shot.projectile.drag.drag_coefficient(mach)?
+                            * properties.mass().kilograms()
+                            / (c * d * d);
+                        let (axial, transverse) = properties.inertia_factors();
+                        let parameters = StabilityParameters::default()
+                            .with_density_factor(properties.density_factor(air.density))
+                            .with_axial_inertia_factor(axial)
+                            .with_transverse_inertia_factor(transverse)
+                            .with_spin_ratio(p.radians_per_second() * d / airspeed)
+                            .with_coefficients(
+                                AerodynamicCoefficients::default()
+                                    .with_drag(drag)
+                                    .with_lift_force(lift_force)
+                                    .with_overturning_moment(overturning_moment)
+                                    .with_pitch_damping(pitch_damping)
+                                    .with_magnus_moment(magnus_moment),
+                            );
+                        // An overturning or damping term of zero (or a
+                        // state that is not finite) leaves the criterion
+                        // undefined: no flag.
+                        LinearStability::from_parameters(&parameters)
+                            .is_ok_and(|linear| !linear.is_dynamically_stable())
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        };
+        Ok(LinearCheck {
+            gyroscopically_unstable,
+            dynamically_unstable,
+        })
+    }
+
     /// The spin rate at a state, when it is known: integrated (with a spin
     /// damping table) or, with the six-degree-of-freedom model, from h⃗ and
     /// x⃗.
@@ -2441,6 +2567,7 @@ impl<'s, D: DragModel, A: Atmosphere, W: WindModel> Solver<'s, D, A, W> {
         // normal to the line of sight through the muzzle).
         if targets.peek().is_some_and(|&x| x <= 0.0) {
             out.push(self.point(&s, t, 0.0, &regime)?);
+            self.record_check(&s, &regime)?;
             targets.next();
         }
 
@@ -2486,6 +2613,7 @@ impl<'s, D: DragModel, A: Atmosphere, W: WindModel> Solver<'s, D, A, W> {
             if self.frame.range(&s) >= target {
                 self.set_range(&mut s, target);
                 out.push(self.point(&s, t, target, &regime)?);
+                self.record_check(&s, &regime)?;
                 targets.next();
                 continue;
             }
@@ -2671,6 +2799,7 @@ impl<'s, D: DragModel, A: Atmosphere, W: WindModel> Solver<'s, D, A, W> {
                 Event::Range(x) => {
                     self.set_range(&mut s, x);
                     out.push(self.point(&s, t, x, &regime)?);
+                    self.record_check(&s, &regime)?;
                     targets.next();
                 }
                 Event::Band { next_band } => {

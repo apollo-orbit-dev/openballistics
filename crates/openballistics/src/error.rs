@@ -284,6 +284,22 @@ pub enum Error {
         /// The geometry condition and what is missing.
         reason: &'static str,
     },
+    /// A perturbation of an aerodynamic coefficient table (a sample of an
+    /// uncertain coefficient, see [`crate::uncertainty`]) gave a node value
+    /// from which no valid table can be built.
+    CoefficientPerturbationInvalid {
+        /// The coefficient, with its article (for example "the lift force
+        /// coefficient").
+        coefficient: &'static str,
+        /// The Mach number of the node.
+        mach: f64,
+        /// The node's value before the perturbation.
+        nominal: f64,
+        /// The value after it.
+        perturbed: f64,
+        /// What is wrong with the perturbed value.
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for Error {
@@ -439,6 +455,16 @@ impl fmt::Display for Error {
             } => write!(
                 f,
                 "the SPIN-73 estimate of {coefficient} is not available from Mach {min} to Mach {max}: {reason}"
+            ),
+            Self::CoefficientPerturbationInvalid {
+                coefficient,
+                mach,
+                nominal,
+                perturbed,
+                reason,
+            } => write!(
+                f,
+                "the perturbation of {coefficient} at Mach {mach} changed the value {nominal} to {perturbed}: {reason}; a coefficient table needs finite values with finite slopes between them, so use a smaller uncertainty"
             ),
         }
     }

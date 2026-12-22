@@ -54,6 +54,109 @@ use crate::drag::{Interpolation, interpolate, shape_preserving_slopes};
 use crate::error::Error;
 use crate::units::{Angle, AngularVelocity, Density, Length, Mass, MomentOfInertia, Velocity};
 
+/// One of the aerodynamic coefficient tables of [`SpinProperties`], to
+/// name a table (for example in [`crate::uncertainty`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum CoefficientKind {
+    /// The spin damping moment coefficient C_lp
+    /// ([`SpinProperties::with_spin_damping`]).
+    SpinDamping,
+    /// The zero-yaw overturning moment coefficient C_Mα
+    /// ([`SpinProperties::with_overturning_moment`]).
+    OverturningMoment,
+    /// The lift force coefficient C_Lα
+    /// ([`SpinProperties::with_lift_force`]).
+    LiftForce,
+    /// The pitch damping moment coefficient sum C_Mq + C_Mα̇
+    /// ([`SpinProperties::with_pitch_damping`]).
+    PitchDamping,
+    /// The Magnus moment coefficient C_Mpα: the zero-yaw table
+    /// ([`SpinProperties::with_magnus_moment`]) and the yaw-dependent table
+    /// ([`SpinProperties::with_yaw_dependent_magnus_moment`]) together.
+    MagnusMoment,
+    /// The Magnus force coefficient C_Npα
+    /// ([`SpinProperties::with_magnus_force`]).
+    MagnusForce,
+    /// The yaw drag coefficient C_Dδ²
+    /// ([`SpinProperties::with_yaw_drag`]).
+    YawDrag,
+    /// The yaw term C_Mα2 of the overturning moment coefficient
+    /// ([`SpinProperties::with_overturning_moment_yaw_term`]).
+    OverturningMomentYawTerm,
+    /// The pitch damping force coefficient sum C_Nq + C_Nα̇
+    /// ([`SpinProperties::with_pitch_damping_force`]).
+    PitchDampingForce,
+}
+
+impl CoefficientKind {
+    /// The name used in error messages, with its article.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::SpinDamping => "the spin damping moment coefficient",
+            Self::OverturningMoment => "the overturning moment coefficient",
+            Self::LiftForce => "the lift force coefficient",
+            Self::PitchDamping => "the pitch damping moment coefficient",
+            Self::MagnusMoment => "the Magnus moment coefficient",
+            Self::MagnusForce => "the Magnus force coefficient",
+            Self::YawDrag => "the yaw drag coefficient",
+            Self::OverturningMomentYawTerm => "the yaw term of the overturning moment coefficient",
+            Self::PitchDampingForce => "the pitch damping force coefficient",
+        }
+    }
+}
+
+impl From<crate::estimation::spin73::Spin73Coefficient> for CoefficientKind {
+    fn from(coefficient: crate::estimation::spin73::Spin73Coefficient) -> Self {
+        use crate::estimation::spin73::Spin73Coefficient;
+        match coefficient {
+            Spin73Coefficient::SpinDamping => Self::SpinDamping,
+            Spin73Coefficient::MagnusForce => Self::MagnusForce,
+            Spin73Coefficient::MagnusMoment => Self::MagnusMoment,
+            Spin73Coefficient::PitchDamping => Self::PitchDamping,
+        }
+    }
+}
+
+/// The change of one node value of a coefficient table:
+/// C′ = C (1 + `relative`) + `absolute`. A node whose two parts are both
+/// exactly zero keeps its value bit for bit (so does a table of −0.0).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct NodeChange {
+    /// The sum of the relative parts (a fraction of the node's value).
+    pub(crate) relative: f64,
+    /// The sum of the absolute parts (coefficient units).
+    pub(crate) absolute: f64,
+}
+
+impl NodeChange {
+    fn apply(&self, value: f64) -> f64 {
+        if self.relative == 0.0 && self.absolute == 0.0 {
+            value
+        } else {
+            value * (1.0 + self.relative) + self.absolute
+        }
+    }
+}
+
+/// The error of a node value that a perturbation made unusable.
+fn perturbation_invalid(
+    kind: CoefficientKind,
+    mach: f64,
+    nominal: f64,
+    perturbed: f64,
+    reason: &'static str,
+) -> Error {
+    Error::CoefficientPerturbationInvalid {
+        coefficient: kind.name(),
+        mach,
+        nominal,
+        perturbed,
+        reason,
+    }
+}
+
 /// A tabulated aerodynamic coefficient as a function of Mach number.
 ///
 /// Like a [`DragTable`](crate::drag::DragTable), but the values may have
@@ -157,6 +260,74 @@ impl CoefficientTable {
     /// Iterates over the table points as `(mach, coefficient)`.
     pub fn points(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
         self.mach.iter().copied().zip(self.value.iter().copied())
+    }
+
+    /// The table with every node value C_i at Mach M_i replaced by
+    /// C_i (1 + r_i) + a_i, where `change(M_i)` gives r_i and a_i. The Mach
+    /// numbers and the interpolation method are kept, so the Mach range is
+    /// unchanged; the slopes of the monotone cubic are formed afresh from
+    /// the new values. If no node changes, the result is the table itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::CoefficientPerturbationInvalid`] if a new value, or
+    /// the slope between two neighbouring new values, is not finite (the
+    /// conditions of a valid table), and any error of `change`.
+    pub(crate) fn perturbed(
+        &self,
+        kind: CoefficientKind,
+        change: &dyn Fn(f64) -> Result<NodeChange, Error>,
+    ) -> Result<Self, Error> {
+        let mut value = Vec::with_capacity(self.value.len());
+        let mut changed = false;
+        for (&mach, &nominal) in self.mach.iter().zip(self.value.iter()) {
+            let perturbed = change(mach)?.apply(nominal);
+            if !perturbed.is_finite() {
+                return Err(perturbation_invalid(
+                    kind,
+                    mach,
+                    nominal,
+                    perturbed,
+                    "the perturbed value is not finite",
+                ));
+            }
+            changed |= perturbed.to_bits() != nominal.to_bits();
+            value.push(perturbed);
+        }
+        if !changed {
+            return Ok(self.clone());
+        }
+        for ((machs, values), nominal) in self
+            .mach
+            .windows(2)
+            .zip(value.windows(2))
+            .zip(self.value.iter().skip(1))
+        {
+            if let ([m0, m1], [c0, c1]) = (machs, values) {
+                if !((c1 - c0) / (m1 - m0)).is_finite() {
+                    return Err(perturbation_invalid(
+                        kind,
+                        *m1,
+                        *nominal,
+                        *c1,
+                        "the slope between this perturbed value and the one before it is not \
+                         finite",
+                    ));
+                }
+            }
+        }
+        let slope = shape_preserving_slopes(&self.mach, &value);
+        Ok(Self {
+            mach: self.mach.clone(),
+            value,
+            slope,
+            interpolation: self.interpolation,
+        })
+    }
+
+    /// The Mach numbers of the nodes.
+    pub(crate) fn mach_numbers(&self) -> &[f64] {
+        &self.mach
     }
 }
 
@@ -401,6 +572,82 @@ impl YawCoefficientTable {
                     .collect(),
             )
         })
+    }
+}
+
+impl YawCoefficientTable {
+    /// The table with every value of the row at Mach M_r replaced by
+    /// C (1 + r) + a, where `change(M_r)` gives r and a: the change is the
+    /// same at every angle of a row. The Mach numbers and the angles are
+    /// kept. If no value changes, the result is the table itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::CoefficientPerturbationInvalid`] if a new value, or
+    /// the slope in α_t² between two neighbouring new values of a row, is
+    /// not finite, and any error of `change`.
+    pub(crate) fn perturbed(
+        &self,
+        kind: CoefficientKind,
+        change: &dyn Fn(f64) -> Result<NodeChange, Error>,
+    ) -> Result<Self, Error> {
+        let mut rows = Vec::with_capacity(self.rows.len());
+        let mut changed = false;
+        for (&mach, row) in self.mach.iter().zip(self.rows.iter()) {
+            let node = change(mach)?;
+            let mut value = Vec::with_capacity(row.value.len());
+            for &nominal in &row.value {
+                let perturbed = node.apply(nominal);
+                if !perturbed.is_finite() {
+                    return Err(perturbation_invalid(
+                        kind,
+                        mach,
+                        nominal,
+                        perturbed,
+                        "the perturbed value is not finite",
+                    ));
+                }
+                changed |= perturbed.to_bits() != nominal.to_bits();
+                value.push(perturbed);
+            }
+            for ((squares, values), nominal) in row
+                .yaw_squared
+                .windows(2)
+                .zip(value.windows(2))
+                .zip(row.value.iter().skip(1))
+            {
+                if let ([s0, s1], [c0, c1]) = (squares, values) {
+                    if !((c1 - c0) / (s1 - s0)).is_finite() {
+                        return Err(perturbation_invalid(
+                            kind,
+                            mach,
+                            *nominal,
+                            *c1,
+                            "the slope between this perturbed value and the one before it in \
+                             its row is not finite",
+                        ));
+                    }
+                }
+            }
+            rows.push(YawRow {
+                yaw: row.yaw.clone(),
+                yaw_squared: row.yaw_squared.clone(),
+                value,
+                slope: row.slope.clone(),
+            });
+        }
+        if !changed {
+            return Ok(self.clone());
+        }
+        Ok(Self {
+            mach: self.mach.clone(),
+            rows,
+        })
+    }
+
+    /// The Mach numbers of the rows.
+    pub(crate) fn mach_numbers(&self) -> &[f64] {
+        &self.mach
     }
 }
 
@@ -870,6 +1117,60 @@ impl SpinProperties {
     #[must_use]
     pub fn pitch_damping_force(&self) -> Option<&CoefficientTable> {
         self.pitch_damping_force.as_ref()
+    }
+
+    /// The table of a coefficient, if given. For
+    /// [`CoefficientKind::MagnusMoment`] this is the zero-yaw table; the
+    /// yaw-dependent one is
+    /// [`yaw_dependent_magnus_moment`](Self::yaw_dependent_magnus_moment).
+    #[must_use]
+    pub fn coefficient_table(&self, kind: CoefficientKind) -> Option<&CoefficientTable> {
+        match kind {
+            CoefficientKind::SpinDamping => self.spin_damping.as_ref(),
+            CoefficientKind::OverturningMoment => self.overturning_moment.as_ref(),
+            CoefficientKind::LiftForce => self.lift_force.as_ref(),
+            CoefficientKind::PitchDamping => self.pitch_damping.as_ref(),
+            CoefficientKind::MagnusMoment => self.magnus_moment.as_ref(),
+            CoefficientKind::MagnusForce => self.magnus_force.as_ref(),
+            CoefficientKind::YawDrag => self.yaw_drag.as_ref(),
+            CoefficientKind::OverturningMomentYawTerm => self.overturning_moment_yaw_term.as_ref(),
+            CoefficientKind::PitchDampingForce => self.pitch_damping_force.as_ref(),
+        }
+    }
+
+    /// Replaces the node values of the table of `kind` (for the Magnus
+    /// moment, of the zero-yaw table and of the yaw-dependent table, with
+    /// the same `change`) by C (1 + r) + a, with r and a from `change` at
+    /// the node's Mach number. A table that is not given stays absent.
+    ///
+    /// # Errors
+    ///
+    /// As for [`CoefficientTable::perturbed`].
+    pub(crate) fn perturb(
+        &mut self,
+        kind: CoefficientKind,
+        change: &dyn Fn(f64) -> Result<NodeChange, Error>,
+    ) -> Result<(), Error> {
+        let slot = match kind {
+            CoefficientKind::SpinDamping => &mut self.spin_damping,
+            CoefficientKind::OverturningMoment => &mut self.overturning_moment,
+            CoefficientKind::LiftForce => &mut self.lift_force,
+            CoefficientKind::PitchDamping => &mut self.pitch_damping,
+            CoefficientKind::MagnusMoment => &mut self.magnus_moment,
+            CoefficientKind::MagnusForce => &mut self.magnus_force,
+            CoefficientKind::YawDrag => &mut self.yaw_drag,
+            CoefficientKind::OverturningMomentYawTerm => &mut self.overturning_moment_yaw_term,
+            CoefficientKind::PitchDampingForce => &mut self.pitch_damping_force,
+        };
+        if let Some(table) = slot {
+            *table = table.perturbed(kind, change)?;
+        }
+        if kind == CoefficientKind::MagnusMoment {
+            if let Some(table) = &mut self.yaw_dependent_magnus_moment {
+                *table = table.perturbed(kind, change)?;
+            }
+        }
+        Ok(())
     }
 
     /// The coefficients of the linear theory at a Mach number, with the
@@ -1500,5 +1801,246 @@ fn check_positive(
             value,
             expected,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::float_cmp)]
+
+    use super::*;
+    use alloc::vec;
+
+    /// A monotone-cubic table with a maximum, a minimum and unequal
+    /// spacing (illustrative values).
+    fn table() -> CoefficientTable {
+        CoefficientTable::new(&[
+            (0.0, 3.05),
+            (0.5, 3.26),
+            (0.9, 3.43),
+            (1.0, 3.24),
+            (1.4, 3.06),
+            (2.5, 2.56),
+        ])
+        .unwrap()
+    }
+
+    fn constant(relative: f64, absolute: f64) -> impl Fn(f64) -> Result<NodeChange, Error> {
+        move |_| Ok(NodeChange { relative, absolute })
+    }
+
+    #[test]
+    fn a_constant_factor_scales_the_whole_interpolant() {
+        // The slopes of the monotone cubic are sums, products and quotients
+        // of differences of the node values (harmonic means of secants and
+        // three-point end formulas), homogeneous of degree one in the
+        // values; the Hermite interpolant is linear in values and slopes.
+        // Scaling every node by f therefore scales C(M) by f at every M,
+        // not only at the nodes. For f a power of two every operation
+        // scales exactly, so the equality is bit for bit; otherwise it
+        // holds to rounding, bounded here by 16 units in the last place of
+        // the largest node value (a handful of operations per evaluation).
+        let nominal = table();
+        let doubled = nominal
+            .perturbed(CoefficientKind::OverturningMoment, &constant(1.0, 0.0))
+            .unwrap();
+        let scaled = nominal
+            .perturbed(CoefficientKind::OverturningMoment, &constant(0.07, 0.0))
+            .unwrap();
+        assert_eq!(doubled.mach_range(), nominal.mach_range());
+        assert_eq!(doubled.mach_numbers(), nominal.mach_numbers());
+        assert_eq!(doubled.interpolation(), nominal.interpolation());
+        for i in 0..=200 {
+            let mach = 2.5 * f64::from(i) / 200.0;
+            let c = nominal.coefficient(mach).unwrap();
+            assert_eq!(
+                doubled.coefficient(mach).unwrap().to_bits(),
+                (2.0 * c).to_bits()
+            );
+            let got = scaled.coefficient(mach).unwrap();
+            assert!(
+                (got - 1.07 * c).abs() <= 16.0 * f64::EPSILON * 3.43 * 1.07,
+                "Mach {mach}: {got} vs {}",
+                1.07 * c
+            );
+        }
+    }
+
+    #[test]
+    fn a_constant_offset_shifts_the_whole_interpolant() {
+        // The slopes depend on differences of the node values only, which a
+        // common offset leaves unchanged up to the rounding of C_i + a; the
+        // Hermite basis functions of the values sum to one. So C′(M) =
+        // C(M) + a at every M to rounding. With a = 0.25 the differences of
+        // these two-decimal values change by at most 2 units in the last
+        // place of 3.7, a relative change of the slopes of about 1e-14 (the
+        // smallest difference is 0.17); the bound is 1e-13.
+        let nominal = table();
+        let shifted = nominal
+            .perturbed(CoefficientKind::OverturningMoment, &constant(0.0, 0.25))
+            .unwrap();
+        for (a, b) in shifted.points().zip(nominal.points()) {
+            assert_eq!(a.0, b.0);
+            assert_eq!(a.1, b.1 + 0.25);
+        }
+        for i in 0..=200 {
+            let mach = 2.5 * f64::from(i) / 200.0;
+            let c = nominal.coefficient(mach).unwrap();
+            let got = shifted.coefficient(mach).unwrap();
+            assert!((got - (c + 0.25)).abs() <= 1e-13, "Mach {mach}");
+        }
+    }
+
+    #[test]
+    fn both_parts_follow_the_node_formula() {
+        // C′ = C (1 + r) + a, by hand: 3.05 · 1.5 + 0.25 = 4.825,
+        // 2.56 · 1.5 + 0.25 = 4.09.
+        let perturbed = table()
+            .perturbed(CoefficientKind::LiftForce, &constant(0.5, 0.25))
+            .unwrap();
+        let points: Vec<(f64, f64)> = perturbed.points().collect();
+        assert!((points[0].1 - 4.825).abs() <= 4.0 * f64::EPSILON);
+        assert!((points[5].1 - 4.09).abs() <= 4.0 * f64::EPSILON);
+        assert_eq!(points[0].1, 3.05 * 1.5 + 0.25);
+    }
+
+    #[test]
+    fn a_zero_change_keeps_the_table_bit_for_bit() {
+        let nominal = table();
+        for zero in [0.0, -0.0] {
+            let same = nominal
+                .perturbed(CoefficientKind::SpinDamping, &constant(zero, zero))
+                .unwrap();
+            assert_eq!(same, nominal);
+            for (a, b) in same.points().zip(nominal.points()) {
+                assert_eq!(a.1.to_bits(), b.1.to_bits());
+            }
+            for i in 0..=50 {
+                let mach = 2.5 * f64::from(i) / 50.0;
+                assert_eq!(
+                    same.coefficient(mach).unwrap().to_bits(),
+                    nominal.coefficient(mach).unwrap().to_bits()
+                );
+            }
+        }
+        // −0.0 + 0.0 would be +0.0: a table of −0.0 keeps its sign bits.
+        let negative_zero = CoefficientTable::new(&[(0.0, -0.0), (2.0, -0.0)]).unwrap();
+        let same = negative_zero
+            .perturbed(CoefficientKind::PitchDampingForce, &constant(0.0, 0.0))
+            .unwrap();
+        for (_, c) in same.points() {
+            assert_eq!(c.to_bits(), (-0.0_f64).to_bits());
+        }
+    }
+
+    #[test]
+    fn a_value_that_is_not_finite_is_an_error() {
+        let result = table().perturbed(CoefficientKind::LiftForce, &constant(0.0, f64::MAX));
+        // 3.05 + f64::MAX rounds to f64::MAX (finite); twice f64::MAX does
+        // not exist.
+        assert!(result.is_ok());
+        let result = table().perturbed(CoefficientKind::LiftForce, &constant(f64::MAX, 0.0));
+        match result {
+            Err(Error::CoefficientPerturbationInvalid {
+                coefficient,
+                mach,
+                nominal,
+                perturbed,
+                ..
+            }) => {
+                assert_eq!(coefficient, "the lift force coefficient");
+                assert_eq!(mach, 0.0);
+                assert_eq!(nominal, 3.05);
+                assert!(perturbed.is_infinite());
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_yaw_dependent_table_changes_row_by_row() {
+        // Every value of the row at Mach M becomes C (1 + r(M)) + a(M):
+        // here r = 0.1 M and a = 0.5 M, so the row at Mach 0 is unchanged
+        // and the row at Mach 2 becomes 1.2 C + 1.
+        let deg = Angle::from_degrees;
+        let nominal = YawCoefficientTable::new(&[
+            (0.0, vec![(deg(0.0), -2.6), (deg(5.0), 0.06)]),
+            (
+                2.0,
+                vec![(deg(0.0), -0.33), (deg(2.0), 0.10), (deg(4.0), 0.5)],
+            ),
+        ])
+        .unwrap();
+        let change = |mach: f64| {
+            Ok(NodeChange {
+                relative: 0.1 * mach,
+                absolute: 0.5 * mach,
+            })
+        };
+        let perturbed = nominal
+            .perturbed(CoefficientKind::MagnusMoment, &change)
+            .unwrap();
+        let rows: Vec<(f64, Vec<(Angle, f64)>)> = perturbed.rows().collect();
+        let original: Vec<(f64, Vec<(Angle, f64)>)> = nominal.rows().collect();
+        assert_eq!(rows[0], original[0]);
+        assert_eq!(rows[1].0, 2.0);
+        for (got, was) in rows[1].1.iter().zip(&original[1].1) {
+            assert_eq!(got.0, was.0);
+            assert_eq!(got.1, was.1 * 1.2 + 1.0);
+        }
+        assert_eq!(perturbed.mach_range(), nominal.mach_range());
+        // Between the rows the table stays linear in Mach: at Mach 1 and
+        // zero yaw, ½ (−2.6) + ½ (−0.33 · 1.2 + 1).
+        let mid = perturbed.coefficient(1.0, deg(0.0)).unwrap();
+        assert!((mid - 0.5 * (-2.6 + (-0.33 * 1.2 + 1.0))).abs() <= 4.0 * f64::EPSILON);
+    }
+
+    #[test]
+    fn spin_properties_change_the_named_table_only() {
+        let twist = Twist::right_hand(Length::from_inches(12.0)).unwrap();
+        let deg = Angle::from_degrees;
+        let yaw_table = YawCoefficientTable::new(&[
+            (0.0, [(deg(0.0), 1.0), (deg(5.0), 2.0)]),
+            (2.5, [(deg(0.0), 1.0), (deg(5.0), 2.0)]),
+        ])
+        .unwrap();
+        let spin = SpinProperties::new(
+            Mass::from_grains(168.0),
+            Length::from_inches(0.308),
+            MomentOfInertia::from_kilogram_square_meters(7.2e-8),
+            MomentOfInertia::from_kilogram_square_meters(5.4e-7),
+            twist,
+        )
+        .unwrap()
+        .with_lift_force(table())
+        .with_magnus_moment(CoefficientTable::new(&[(0.0, 1.0), (2.5, 1.0)]).unwrap())
+        .with_yaw_dependent_magnus_moment(yaw_table);
+        assert_eq!(
+            spin.coefficient_table(CoefficientKind::LiftForce),
+            spin.lift_force()
+        );
+        assert_eq!(
+            spin.coefficient_table(CoefficientKind::MagnusMoment),
+            spin.magnus_moment()
+        );
+        assert!(spin.coefficient_table(CoefficientKind::YawDrag).is_none());
+        let mut changed = spin.clone();
+        changed
+            .perturb(CoefficientKind::MagnusMoment, &constant(0.0, 0.5))
+            .unwrap();
+        // An absent table stays absent.
+        changed
+            .perturb(CoefficientKind::YawDrag, &constant(0.0, 0.5))
+            .unwrap();
+        assert!(changed.yaw_drag().is_none());
+        assert_eq!(changed.lift_force(), spin.lift_force());
+        // The zero-yaw and the yaw-dependent Magnus moment move together.
+        assert_eq!(
+            changed.magnus_moment().unwrap().coefficient(1.0).unwrap(),
+            1.5
+        );
+        let yaw = changed.yaw_dependent_magnus_moment().unwrap();
+        assert_eq!(yaw.coefficient(1.0, deg(0.0)).unwrap(), 1.5);
+        assert_eq!(yaw.coefficient(1.0, deg(5.0)).unwrap(), 2.5);
     }
 }
