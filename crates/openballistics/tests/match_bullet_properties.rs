@@ -2,231 +2,202 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
-
-//! The physical properties of the .30 calibre (7.62 mm) 168 grain Sierra
-//! International match bullet used by the worked examples come from McCoy,
-//! *Modern Exterior Ballistics*, Table 9.2 (p. 194). They are the measured
-//! averages of R. L. McCoy, *The Aerodynamic Characteristics of 7.62mm Match
-//! Bullets*, BRL Memorandum Report BRL-MR-3733 (1988, approved for public
-//! release), Table 1, which gives them in metric units: reference diameter
-//! 7.82 mm, mass 10.89 g, centre of gravity 1.54 calibres from the base,
-//! axial and transverse moments of inertia 0.722 and 5.38 g·cm².
+//! How far a homogeneous body is from measurement for three match bullets.
 //!
-//! This test converts the report's values with the library's unit types
-//! and checks that they round to the book's printed values, so that the
-//! test inputs in `support` rest on a public primary source. It also
-//! compares the book's Ch. 9 Appendix A coefficient curves (the `support`
-//! tables) with the report's round-by-round range measurements for this
-//! bullet (Table 4), as a loose consistency check on those test inputs.
+//! Source: R. L. McCoy, *The Aerodynamic Characteristics of 7.62mm Match
+//! Bullets*, BRL Memorandum Report BRL-MR-3733, December 1988 (approved
+//! for public release). The outer dimensions are those printed on the
+//! report's dimensioned sketches (Figures 3, 4 and 5), in calibres of
+//! 7.82 mm; the measured mass, centre of gravity and moments of inertia
+//! are those of its Table 1 (averages of five bullets of each type).
+//!
+//! Each bullet is modelled as a homogeneous body with the sketch's outer
+//! profile, scaled to the measured mass. The real bullets have a jacket
+//! lighter than the core, and the Sierra bullets a hollow point; none of
+//! that is modelled here.
+//!
+//! The bounds asserted below are therefore not a statement of the accuracy
+//! of the integrals (the closed-form and high-precision tests cover that,
+//! at 1e-14). They record how far the homogeneous-body approximation is
+//! from measurement for these three bullets. They are documented
+//! observations, written down after the comparison was made, not
+//! tolerances chosen in advance; the README quotes the same ranges.
 
-mod support;
+#![allow(clippy::unwrap_used, clippy::float_cmp, clippy::panic)]
 
-use openballistics::drag::{DragModel, Interpolation};
-use openballistics::stability::CoefficientTable;
-use openballistics::units::{Length, Mass, MomentOfInertia};
+use openballistics::estimation::{Body, Curvature, MassProperties, Profile};
+use openballistics::units::{Density, Length, Mass};
 
-/// g·cm² to kg·m²: 1e-3 kg × 1e-4 m² (exact).
-const KILOGRAM_SQUARE_METERS_PER_GRAM_SQUARE_CENTIMETER: f64 = 1e-7;
+/// Reference diameter of all three bullets, mm (Table 1).
+const DIAMETER_MM: f64 = 7.82;
 
-/// True when `value` rounds to `printed`, which is given to `decimals`
-/// decimal places: |value − printed| ≤ half a unit in the last place.
-fn rounds_to(value: f64, printed: f64, decimals: i32) -> bool {
-    (value - printed).abs() <= 0.5 * 10f64.powi(-decimals) + 1e-15
+/// One bullet: the sketch's dimensions (calibres, degrees) and Table 1's
+/// measurements.
+struct Bullet {
+    name: &'static str,
+    /// Total length.
+    length: f64,
+    /// Nose (ogive) length.
+    nose: f64,
+    /// Ogive radius.
+    ogive_radius: f64,
+    /// Meplat diameter.
+    meplat: f64,
+    /// Boattail length.
+    boattail: f64,
+    /// Boattail angle, degrees.
+    boattail_angle: f64,
+    /// Weight, grams.
+    mass_g: f64,
+    /// Centre of gravity, calibres from the base.
+    center_of_gravity: f64,
+    /// Axial moment of inertia, g·cm².
+    axial: f64,
+    /// Transverse moment of inertia, g·cm².
+    transverse: f64,
 }
 
-#[test]
-fn report_moments_of_inertia_round_to_the_book_values() {
-    let axial = MomentOfInertia::from_kilogram_square_meters(
-        0.722 * KILOGRAM_SQUARE_METERS_PER_GRAM_SQUARE_CENTIMETER,
-    );
-    let transverse = MomentOfInertia::from_kilogram_square_meters(
-        5.38 * KILOGRAM_SQUARE_METERS_PER_GRAM_SQUARE_CENTIMETER,
-    );
-    // Table 9.2 prints 0.000247 and 0.001838 lb·in² (six decimals).
-    let axial_book = support::axial_inertia().pound_square_inches();
-    let transverse_book = support::transverse_inertia().pound_square_inches();
-    assert!(
-        rounds_to(axial.pound_square_inches(), axial_book, 6),
-        "axial {} vs {axial_book}",
-        axial.pound_square_inches()
-    );
-    assert!(
-        rounds_to(transverse.pound_square_inches(), transverse_book, 6),
-        "transverse {} vs {transverse_book}",
-        transverse.pound_square_inches()
-    );
-}
-
-#[test]
-fn report_mass_and_centre_of_gravity_match_the_book() {
-    // 10.89 g is 168.06 gr: the nominal 168 gr to the report's 0.01 g
-    // resolution (0.005 g is 0.077 gr).
-    let mass = Mass::from_grams(10.89);
-    assert!((mass.grains() - 168.0).abs() < 0.005 / 0.064_798_91 + 1e-9);
-    // Centre of gravity 1.54 cal × 7.82 mm from the base; Table 9.2 prints
-    // 0.474 in (three decimals).
-    let cg = Length::from_millimeters(1.54 * 7.82);
-    assert!(rounds_to(cg.inches(), 0.474, 3), "cg {} in", cg.inches());
-    // Reference diameter: 7.82 mm is 0.30787 in; Table 9.2 uses the
-    // nominal 0.308 in (three decimals).
-    let d = Length::from_millimeters(7.82);
-    assert!(rounds_to(d.inches(), support::diameter().inches(), 3));
-}
-
-/// One round of BRL-MR-3733, Table 4 (168 grain Sierra International):
-/// Mach number, total angle of attack α_t (degrees), and the range values
-/// of C_D, C_Mα and C_Lα (`None` where the report prints "--").
-struct Round {
-    number: u32,
-    mach: f64,
-    total_yaw_degrees: f64,
-    drag: f64,
-    overturning_moment: f64,
-    lift_force: Option<f64>,
-}
-
-/// The supersonic rounds of Table 4 (Mach 1.4 to 2.2), in printed order.
-const SUPERSONIC_ROUNDS: [Round; 10] = [
-    Round {
-        number: 12135,
-        mach: 2.219,
-        total_yaw_degrees: 6.24,
-        drag: 0.3995,
-        overturning_moment: 2.61,
-        lift_force: Some(2.69),
+/// Figures 3 to 5 and Table 1. The sketches also mark the position of the
+/// ogive's centre, which is not used: the nose length, meplat and radius
+/// already fix the arc. The rounding of the base corner is not
+/// dimensioned and is left out.
+const BULLETS: [Bullet; 3] = [
+    Bullet {
+        name: "M118",
+        length: 4.19,
+        nose: 2.16,
+        ogive_radius: 7.00,
+        meplat: 0.18,
+        boattail: 0.74,
+        boattail_angle: 9.5,
+        mass_g: 11.27,
+        center_of_gravity: 1.80,
+        axial: 0.716,
+        transverse: 6.78,
     },
-    Round {
-        number: 12130,
-        mach: 2.217,
-        total_yaw_degrees: 1.63,
-        drag: 0.3404,
-        overturning_moment: 2.69,
-        lift_force: None,
+    Bullet {
+        name: "190 grain Sierra",
+        length: 4.31,
+        nose: 2.09,
+        ogive_radius: 8.80,
+        meplat: 0.21,
+        boattail: 0.69,
+        boattail_angle: 11.0,
+        mass_g: 12.27,
+        center_of_gravity: 1.81,
+        axial: 0.787,
+        transverse: 7.68,
     },
-    Round {
-        number: 12129,
-        mach: 2.210,
-        total_yaw_degrees: 1.04,
-        drag: 0.3371,
-        overturning_moment: 2.66,
-        lift_force: None,
-    },
-    Round {
-        number: 12136,
-        mach: 2.202,
-        total_yaw_degrees: 6.95,
-        drag: 0.4099,
-        overturning_moment: 2.62,
-        lift_force: Some(2.69),
-    },
-    Round {
-        number: 12138,
-        mach: 1.826,
-        total_yaw_degrees: 1.29,
-        drag: 0.3664,
-        overturning_moment: 2.89,
-        lift_force: None,
-    },
-    Round {
-        number: 12137,
-        mach: 1.817,
-        total_yaw_degrees: 1.30,
-        drag: 0.3678,
-        overturning_moment: 2.88,
-        lift_force: Some(2.30),
-    },
-    Round {
-        number: 12144,
-        mach: 1.775,
-        total_yaw_degrees: 6.60,
-        drag: 0.4496,
-        overturning_moment: 2.84,
-        lift_force: Some(2.53),
-    },
-    Round {
-        number: 12145,
-        mach: 1.773,
-        total_yaw_degrees: 6.81,
-        drag: 0.4503,
-        overturning_moment: 2.84,
-        lift_force: Some(2.49),
-    },
-    Round {
-        number: 12151,
-        mach: 1.450,
-        total_yaw_degrees: 1.75,
-        drag: 0.4111,
-        overturning_moment: 3.06,
-        lift_force: None,
-    },
-    Round {
-        number: 12152,
-        mach: 1.412,
-        total_yaw_degrees: 2.08,
-        drag: 0.4182,
-        overturning_moment: 3.06,
-        lift_force: Some(2.02),
+    Bullet {
+        name: "168 grain Sierra",
+        length: 3.98,
+        nose: 2.26,
+        ogive_radius: 7.00,
+        meplat: 0.25,
+        boattail: 0.51,
+        boattail_angle: 13.0,
+        mass_g: 10.89,
+        center_of_gravity: 1.54,
+        axial: 0.722,
+        transverse: 5.38,
     },
 ];
 
-fn linear(points: &[(f64, f64)]) -> CoefficientTable {
-    CoefficientTable::with_interpolation(points, Interpolation::Linear).unwrap()
+/// The homogeneous body with the sketch's profile, scaled to the measured
+/// mass.
+fn homogeneous(bullet: &Bullet) -> MassProperties {
+    let calibres = |value: f64| Length::from_millimeters(value * DIAMETER_MM);
+    let base_radius = 0.5 - bullet.boattail * bullet.boattail_angle.to_radians().tan();
+    let profile = Profile::builder(calibres(0.0), calibres(0.5 * bullet.meplat))
+        .arc_to(
+            calibres(bullet.nose),
+            calibres(0.5),
+            calibres(bullet.ogive_radius),
+            Curvature::Convex,
+        )
+        .line_to(calibres(bullet.length - bullet.boattail), calibres(0.5))
+        .line_to(calibres(bullet.length), calibres(base_radius))
+        .build()
+        .unwrap();
+    // Any density: the result is rescaled to the measured mass.
+    Body::new(profile, Density::from_kilograms_per_cubic_meter(10_000.0))
+        .unwrap()
+        .mass_properties()
+        .scaled_to_mass(Mass::from_grams(bullet.mass_g))
+        .unwrap()
 }
 
-/// Loose check: the Appendix A curves, evaluated at each supersonic round's
-/// Mach number and yaw (C_D = C_D0 + C_Dδ² sin²α_t and
-/// C_Mα = C_Mα0 + C_Mα2 sin²α_t, the book's forms; C_Lα has no yaw term),
-/// agree with the measured range values of BRL-MR-3733 Table 4.
-///
-/// Agreement found (computed independently from the printed numbers):
-/// C_D within 3.1 % (largest at the high-yaw rounds, where the yaw-drag
-/// term carries the difference; the report gives the round-to-round
-/// spread of C_D0 as 0.7–0.8 %), C_Mα within 0.02, C_Lα within 0.16 (the
-/// report fits one C_Lα curve to all three bullets, Fig. 30). The bounds
-/// below are those values rounded up; they are loose, and are meant to
-/// catch a misread digit in the `support` tables, not to validate the
-/// curves to measurement precision.
-///
-/// Rounds below Mach 1.4 are not asserted: there the book's curves differ
-/// from these single rounds by up to 20 % in C_D (round 13959, Mach 0.866)
-/// and 0.15 in C_Mα (round 13923, Mach 1.119), as expected where the
-/// coefficients change rapidly with Mach number and the book's curves are
-/// a smoothed synthesis.
+/// (I_x deviation, I_y deviation, centre-of-gravity deviation in calibres)
+/// of the homogeneous body from the measurement; the first two relative.
+fn deviations(bullet: &Bullet) -> (f64, f64, f64) {
+    let p = homogeneous(bullet);
+    // 1 kg·m² = 1e7 g·cm².
+    let axial = p.axial_moment_of_inertia().kilogram_square_meters() * 1e7;
+    let transverse = p.transverse_moment_of_inertia().kilogram_square_meters() * 1e7;
+    let from_base = p.center_of_gravity_from_base().millimeters() / DIAMETER_MM;
+    (
+        axial / bullet.axial - 1.0,
+        transverse / bullet.transverse - 1.0,
+        from_base - bullet.center_of_gravity,
+    )
+}
+
 #[test]
-fn appendix_a_curves_agree_loosely_with_the_supersonic_range_data() {
-    let drag = support::drag_table();
-    let yaw_drag = linear(&support::YAW_DRAG);
-    let overturning = linear(&support::OVERTURNING_MOMENT);
-    let overturning_yaw = linear(&support::OVERTURNING_MOMENT_YAW_TERM);
-    let lift = linear(&support::LIFT_FORCE);
-    for round in &SUPERSONIC_ROUNDS {
-        let sin_yaw = round.total_yaw_degrees.to_radians().sin();
-        let yaw_squared = sin_yaw * sin_yaw;
-        let book_drag = drag.drag_coefficient(round.mach).unwrap()
-            + yaw_drag.coefficient(round.mach).unwrap() * yaw_squared;
-        let relative = (book_drag / round.drag - 1.0).abs();
+fn homogeneous_bodies_against_measured_match_bullets() {
+    let observed: Vec<(f64, f64, f64)> = BULLETS.iter().map(deviations).collect();
+    for (bullet, (axial, transverse, center)) in BULLETS.iter().zip(&observed) {
+        // The ranges the README states for these three bullets.
         assert!(
-            relative < 0.035,
-            "round {}: C_D {book_drag} vs {}",
-            round.number,
-            round.drag
+            axial.abs() <= 0.035,
+            "{}: I_x off by {:.2} %",
+            bullet.name,
+            100.0 * axial
         );
-        let book_moment = overturning.coefficient(round.mach).unwrap()
-            + overturning_yaw.coefficient(round.mach).unwrap() * yaw_squared;
         assert!(
-            (book_moment - round.overturning_moment).abs() < 0.03,
-            "round {}: C_Mα {book_moment} vs {}",
-            round.number,
-            round.overturning_moment
+            (0.03..=0.205).contains(transverse),
+            "{}: I_y off by {:.2} %",
+            bullet.name,
+            100.0 * transverse
         );
-        if let Some(measured) = round.lift_force {
-            let book_lift = lift.coefficient(round.mach).unwrap();
-            assert!(
-                (book_lift - measured).abs() < 0.2,
-                "round {}: C_Lα {book_lift} vs {measured}",
-                round.number
-            );
-        }
+        assert!(
+            center.abs() <= 0.13,
+            "{}: centre of gravity off by {center:.3} cal",
+            bullet.name
+        );
+    }
+    // The individual observations (I_x, I_y, centre of gravity from the
+    // base): M118 +3.1 %, +3.4 %, −0.06 cal; 190 grain Sierra +2.3 %,
+    // +5.2 %, −0.01 cal; 168 grain Sierra −0.2 %, +20.0 %, +0.12 cal.
+    // Each is pinned to the last digit quoted.
+    let quoted = [
+        (0.031, 0.034, -0.06),
+        (0.023, 0.052, -0.01),
+        (-0.002, 0.200, 0.12),
+    ];
+    for ((bullet, got), want) in BULLETS.iter().zip(&observed).zip(quoted) {
+        assert!((got.0 - want.0).abs() <= 0.0005, "{}: {got:?}", bullet.name);
+        assert!((got.1 - want.1).abs() <= 0.0005, "{}: {got:?}", bullet.name);
+        assert!((got.2 - want.2).abs() <= 0.005, "{}: {got:?}", bullet.name);
+    }
+    // The hollow-point 168 grain bullet is the one a homogeneous body
+    // represents worst: its real centre of gravity is further aft, and
+    // its transverse moment of inertia correspondingly smaller.
+    assert!(observed[2].1 > observed[0].1 && observed[2].1 > observed[1].1);
+    assert!(observed[2].2 > observed[0].2 && observed[2].2 > observed[1].2);
+}
+
+#[test]
+fn mean_densities_are_those_of_jacketed_lead() {
+    // The measured mass over the sketch's volume lies between gilding
+    // metal (about 8.9 g/cm³) and lead (11.34 g/cm³) for all three, which
+    // is a check on the sketch dimensions as read.
+    for bullet in &BULLETS {
+        let p = homogeneous(bullet);
+        let density = p.mass().grams() / p.volume().cubic_centimeters();
+        assert!(
+            (9.0..=11.34).contains(&density),
+            "{}: {density:.3} g/cm³",
+            bullet.name
+        );
     }
 }

@@ -400,11 +400,11 @@ body (one density throughout) is an approximation of a jacketed bullet:
 for the three 7.62 mm match bullets measured in R. L. McCoy, *The
 Aerodynamic Characteristics of 7.62mm Match Bullets*, BRL Memorandum
 Report BRL-MR-3733 (1988), homogeneous bodies drawn from the report's
-dimensioned sketches and
-scaled to the measured mass gave the axial moment of inertia within about
-3 %, the transverse moment within about 3 to 20 % and the centre of
-gravity within 0.01 to 0.12 calibres, the worst being a hollow-point
-bullet. Model the jacket, core, tip and cavities when that matters.
+dimensioned sketches and scaled to the measured mass gave the axial moment
+of inertia within 3.5 % of the measured value, the transverse moment 3 to
+20.5 % above it and the centre of gravity within 0.13 calibres of it, the
+worst being a hollow-point bullet (a test asserts these ranges). Model the
+jacket, core, tip and cavities when that matters.
 
 `Profile::from_geometry` builds the profile of the body a drag-estimator
 `ProjectileGeometry` describes (nose arc from the headshape parameter,
