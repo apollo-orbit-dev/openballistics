@@ -31,10 +31,31 @@
 //! yaw.
 //!
 //! Estimates: `Moore72Geometry::from_profile` and `coefficients_at` at
-//! the Mach number of each measured node. The lift force slope is the
-//! estimated normal-force slope less the mean measured drag coefficient
-//! of the node's rounds. The centre of gravity is the printed distance
-//! from the base.
+//! the Mach number of each measured node. The centre of gravity is the
+//! printed distance from the base.
+//!
+//! Which drag enters the lift: the lift force slope is the estimated
+//! normal-force slope less a drag coefficient, which should be the
+//! zero-yaw drag coefficient. This crate cannot provide one for these
+//! six projectiles: their reports give the yaw drag as plotted curves
+//! only, so `Round::drag` is the drag at the round's yaw (the only
+//! zero-yaw drag this crate holds is the report's own reduction for the
+//! tracer-on firings of the APIT M20, which have no lift or moment
+//! data). The comparison therefore uses the mean of `Round::drag` over
+//! the rounds of each node. That is higher than the zero-yaw drag and
+//! lowers the estimated lift. The size of this is bounded here by a
+//! second computation with the lowest drag among the rounds of each
+//! node: the rms difference below Mach 1.05 moves from 14.4 % to 13.9 %
+//! and the mean above it from −19.0 % to −18.6 %.
+//!
+//! Projectiles of this crate that are not compared, and why. The
+//! estimator is offered only for a nose that starts at a flat meplat, one
+//! cylinder and one conical boattail. As their sketches in BRL-MR-3476
+//! were read for this comparison, the 5.56 mm SS109 and M855 have a
+//! rounded tip with no meplat diameter given, and the tracer M856 has a
+//! boattail that is not one cone. The tracer L110 has no node of either
+//! coefficient below Mach 1.19 in this crate. The APIT M20 with its
+//! tracer burning has no lift or moment measurement at all.
 //!
 //! Expected values: the per-node estimates and the summary statistics
 //! were computed beforehand by a separate implementation of the report's
@@ -183,7 +204,22 @@ impl Compared {
     }
 }
 
+/// Which drag coefficient of a node's rounds is taken off the estimated
+/// normal-force slope.
+#[derive(Debug, Clone, Copy)]
+enum NodeDrag {
+    /// The mean over the rounds: the comparison.
+    Mean,
+    /// The lowest among the rounds: the round of least yaw drag, as a
+    /// bound on the effect of using drag at yaw.
+    Lowest,
+}
+
 fn lift_nodes(body: &Body) -> Vec<Compared> {
+    lift_nodes_with(body, NodeDrag::Mean)
+}
+
+fn lift_nodes_with(body: &Body, choice: NodeDrag) -> Vec<Compared> {
     let geometry = geometry(body);
     body.projectile
         .nodes(Coefficient::LiftForce)
@@ -196,7 +232,10 @@ fn lift_nodes(body: &Body) -> Vec<Compared> {
                 .iter()
                 .filter_map(|round| round.drag().value())
                 .collect();
-            let drag = drags.iter().sum::<f64>() / drags.len() as f64;
+            let drag = match choice {
+                NodeDrag::Mean => drags.iter().sum::<f64>() / drags.len() as f64,
+                NodeDrag::Lowest => drags.iter().copied().fold(f64::INFINITY, f64::min),
+            };
             let estimate = coefficients_at(&geometry, node.mach()).unwrap();
             Compared {
                 mach: node.mach(),
@@ -452,6 +491,49 @@ fn lift_force_disagreement_with_measurement() {
     assert!(above.highest < 0.0);
     assert!((above.mean - -0.19).abs() <= 0.01, "{}", above.mean);
     assert!((above.rms - 0.21).abs() <= 0.01, "{}", above.rms);
+}
+
+#[test]
+fn lift_force_disagreement_depends_little_on_the_yaw_drag() {
+    // The drag of the comparison is the drag at each round's yaw. With
+    // the lowest drag among the rounds of each node instead (computed by
+    // the same separate implementation): Mach 1.05 and below, mean
+    // +0.0106 and rms 0.1387 (against +0.0040 and 0.1437); above, mean
+    // −0.1855 and rms 0.2069 (against −0.1898 and 0.2108).
+    let nodes: Vec<Compared> = BODIES
+        .iter()
+        .flat_map(|body| lift_nodes_with(body, NodeDrag::Lowest))
+        .collect();
+    let split = |keep: fn(f64) -> bool| -> Vec<f64> {
+        nodes
+            .iter()
+            .filter(|node| keep(node.mach))
+            .map(Compared::relative_error)
+            .collect()
+    };
+    let below = summary(&split(|mach| mach <= SPLIT));
+    assert_eq!(below.count, 12);
+    assert!((below.mean - 0.0106).abs() <= 0.001, "{}", below.mean);
+    assert!((below.rms - 0.1387).abs() <= 0.001, "{}", below.rms);
+    let above = summary(&split(|mach| mach > SPLIT));
+    assert_eq!(above.count, 7);
+    assert!((above.mean - -0.1855).abs() <= 0.001, "{}", above.mean);
+    assert!((above.rms - 0.2069).abs() <= 0.001, "{}", above.rms);
+    // And the comparison itself, to the same precision.
+    let nodes: Vec<Compared> = BODIES.iter().flat_map(lift_nodes).collect();
+    let split = |keep: fn(f64) -> bool| -> Vec<f64> {
+        nodes
+            .iter()
+            .filter(|node| keep(node.mach))
+            .map(Compared::relative_error)
+            .collect()
+    };
+    let below = summary(&split(|mach| mach <= SPLIT));
+    assert!((below.mean - 0.0040).abs() <= 0.001, "{}", below.mean);
+    assert!((below.rms - 0.1437).abs() <= 0.001, "{}", below.rms);
+    let above = summary(&split(|mach| mach > SPLIT));
+    assert!((above.mean - -0.1898).abs() <= 0.001, "{}", above.mean);
+    assert!((above.rms - 0.2108).abs() <= 0.001, "{}", above.rms);
 }
 
 #[test]
