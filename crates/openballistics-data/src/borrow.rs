@@ -854,7 +854,9 @@ impl BorrowedCoefficients {
     /// which is (σ_N / C_Nα)² of the variance σ_Δ² C_Nα² of this
     /// function's term, whatever σ_Δ. With σ_N the pooled
     /// [repeat-shot scatter](ReferenceProjectile::repeat_shot_scatter) of
-    /// C_Lα of a reference divided by √n at each of its lift force nodes,
+    /// C_Lα of a reference divided by √n at each of its lift force nodes
+    /// (the scatter of the drag in C_Nα is left out, as it is in the node
+    /// scatter terms),
     /// that ratio is at most 2.4 % (the single-round nodes of the 190
     /// Grain Sierra Matchking), 1.5 % for the APIT M20 and below 1 % for
     /// the other six references that have such a scatter; of the whole

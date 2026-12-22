@@ -615,11 +615,14 @@ impl ReferenceProjectile {
     /// what is needed to reduce it (see
     /// [`yaw_drag_coefficient`](Self::yaw_drag_coefficient)). The relation
     /// holds at a yaw with a factor cos α_t on the lift (McCoy (13.66)),
-    /// which is left out, so that the table is too large by
-    /// (1 − cos α_t) C_Lα. With α_t the total angle of attack that the
+    /// which is left out, so that the contribution of each round is too
+    /// large by (1 − cos α_t) C_Lα of that round. The figures that follow
+    /// are for the single round of largest yaw, and so bound the excess of
+    /// a node, which is the mean over its rounds. With α_t the total angle
+    /// of attack that the
     /// reports print for each round, the largest among the rounds of the
     /// lift force nodes is 18.29 degrees (round 13931 of the 190 Grain
-    /// Sierra Matchking, at Mach 0.639): 1 − cos α_t is 5.0 % there, the
+    /// Sierra Matchking, at Mach 0.639): 1 − cos α_t is 5.05 % there, the
     /// term is 0.10, which is 4.7 % of the C_Nα of that node, and a C_Mα
     /// transferred by 0.11 calibre (the largest shift within the groups
     /// of similar projectiles of this crate) changes by 0.011, 0.3 % of

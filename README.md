@@ -1179,8 +1179,9 @@ number for each:
    with the yaw drag coefficients their report quotes and the mean
    squared yaw of the rounds), 0.012 in the transferred C_Mα; the drag
    taken as a straight line between lift force nodes is off by up to
-   0.075, at most 0.3 % of C_Mα; and the factor cos α_t that the normal
-   force leaves out is up to 5.0 % of C_Lα (a round of the 190 Grain
+   0.075 among the rounds of 6 degrees of yaw or less, at most 0.3 % of
+   C_Mα; and the factor cos α_t that the normal
+   force leaves out is up to 5.05 % of C_Lα (a single round of the 190 Grain
    Sierra Matchking at a total angle of attack of 18.29 degrees), at
    most 0.3 % of C_Mα.
 
@@ -1209,8 +1210,9 @@ same tables, differences and warnings as plain objects,
 `borrowedNodeScatterUncertainties` and `shiftUncertainty` (with the
 returned `normalForce` table) the terms of an analysis; spread
 `liftForce` and `overturningMoment` into the shot's `spin`. A table's
-optional `origin` field carries the mark, and results list the marked
-coefficients in `coefficientOrigins`.
+optional `origin` field carries the mark, and trajectory rows, Monte
+Carlo results and error budgets list the marked coefficients in
+`coefficientOrigins`.
 
 ### Uncertain aerodynamic coefficients
 
