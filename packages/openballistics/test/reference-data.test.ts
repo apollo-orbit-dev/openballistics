@@ -26,7 +26,9 @@ import {
   init,
   linearStability,
   referenceData,
+  referenceNodeScatterUncertainty,
   referenceProjectiles,
+  referenceRepeatShotScatter,
   referenceSpinProperties,
   trajectory,
   units,
@@ -415,6 +417,71 @@ describe("agreement with the native build", () => {
     }
     expect(failures).toEqual([]);
     expect(numbers).toBeGreaterThan(5000);
+  });
+
+  it("reproduces the repeat-shot scatter and the node scatter uncertainty", () => {
+    const scatter = native["scatter"] as { [id: string]: { [coefficient: string]: { [key: string]: Json } } };
+    const failures: string[] = [];
+    let numbers = 0;
+    let unavailable = 0;
+    for (const id of IDS) {
+      for (const coefficient of ["overturningMoment", "liftForce"] as const) {
+        const expected = scatter[id]![coefficient]!;
+        if (expected["repeatShotScatter"] === null) {
+          unavailable++;
+          expect(thrown(() => referenceRepeatShotScatter(id, coefficient))).toBeInstanceOf(NotAvailableError);
+        } else {
+          numbers += compare(
+            `scatter.${id}.${coefficient}.repeat`,
+            referenceRepeatShotScatter(id, coefficient),
+            expected["repeatShotScatter"]!,
+            failures,
+          );
+        }
+        if (expected["nodeScatterUncertainty"] === null) {
+          expect(thrown(() => referenceNodeScatterUncertainty(id, coefficient, 0.05))).toBeInstanceOf(
+            NotAvailableError,
+          );
+        } else {
+          numbers += compare(
+            `scatter.${id}.${coefficient}.nodes`,
+            referenceNodeScatterUncertainty(id, coefficient, 0.05),
+            expected["nodeScatterUncertainty"]!,
+            failures,
+          );
+        }
+      }
+    }
+    expect(failures).toEqual([]);
+    expect(numbers).toBeGreaterThan(200);
+    // The live-tracer projectile (two coefficients) and the lift of the
+    // Ball M855 and of the Tracer L110, where no node has two rounds.
+    expect(unavailable).toBe(4);
+  });
+
+  it("takes a node scatter uncertainty in an analysis and rejects what the data do not hold", () => {
+    // Ball M33, C_Mα, as printed: nodes of the rounds (4.42, 4.39),
+    // (4.24, 4.19, 4.04), (3.70, 3.69), (3.39, 3.40) and (3.07, 3.01) give
+    // sums of squares 0.00045, 0.0216667, 0.00005, 0.00005 and 0.0018 with
+    // 6 degrees of freedom: √(0.0240167/6) = 0.06327.
+    const m33 = referenceRepeatShotScatter("ballM33", "overturningMoment");
+    expect(m33.degreesOfFreedom).toBe(6);
+    expect(m33.nodes).toBe(5);
+    expect(m33.rounds).toBe(11);
+    expect(Math.abs(m33.standardDeviation - 0.06327)).toBeLessThan(5e-6);
+    const uncertainty = referenceNodeScatterUncertainty("ballM33", "overturningMoment", m33.standardDeviation);
+    expect(uncertainty.scale).toBe("absolute");
+    expect(uncertainty.acrossMach).toBe("independent");
+    expect(uncertainty.deviate).toEqual({ kind: "normal" });
+    // The knots are the Mach numbers of the table's nodes.
+    const spin = referenceSpinProperties("ballM33", { length: 0.381, direction: "right" });
+    const knots = uncertainty.profile as readonly (readonly [number, number])[];
+    expect(knots.map(([mach]) => mach)).toEqual(spin.overturningMoment.points.map(([mach]) => mach));
+    expect(thrown(() => referenceRepeatShotScatter("ballM33", "spinDamping"))).toBeInstanceOf(InvalidInputError);
+    expect(thrown(() => referenceNodeScatterUncertainty("ballM33", "liftForce", 0))).toBeInstanceOf(InvalidInputError);
+    expect(thrown(() => referenceNodeScatterUncertainty("ballM33", "liftForce", Number.NaN))).toBeInstanceOf(
+      InvalidInputError,
+    );
   });
 
   it("reproduces a trajectory computed with the reference spin properties", () => {

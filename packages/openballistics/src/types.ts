@@ -997,6 +997,81 @@ export interface SiteConditions {
   readonly carbonDioxideFraction?: number;
 }
 
+/**
+ * An aerodynamic coefficient table of a spin description whose
+ * uncertainty an analysis can take: the tables of {@link SpinProperties}
+ * by the same names. `"magnusMoment"` addresses `magnusMoment` and
+ * `yawDependentMagnusMoment` together, with the same random deviates.
+ */
+export type CoefficientName =
+  | "spinDamping"
+  | "overturningMoment"
+  | "liftForce"
+  | "pitchDamping"
+  | "magnusMoment"
+  | "magnusForce"
+  | "yawDrag"
+  | "overturningMomentYawTerm"
+  | "pitchDampingForce";
+
+/**
+ * The distribution of the random deviate u of a coefficient term:
+ * standard normal (the profile is then a standard deviation), or uniform
+ * on [low, high] (the profile is then the size of one unit of the
+ * deviate). With `{ kind: "uniform", low: 0, high: 1 }` and a bound as
+ * the profile, the coefficient lies between its tabulated value and that
+ * value changed by the bound, every value in between equally likely: that
+ * it is uniform is the caller's assumption, and the centre of the
+ * analysis is then not the tabulated coefficient.
+ */
+export type CoefficientDeviate =
+  | { readonly kind: "normal" }
+  | { readonly kind: "uniform"; readonly low: number; readonly high: number };
+
+/**
+ * The uncertainty of one coefficient table in one term. Experimental.
+ *
+ * The perturbation w(M) acts on the node values of the table, which keeps
+ * its Mach numbers and its interpolation: a node C at Mach M becomes
+ * C (1 + w(M)) for `"relative"` and C + w(M) for `"absolute"`.
+ */
+export interface CoefficientUncertainty {
+  /** A fraction of the coefficient (0.1 is ten percent), or coefficient units. */
+  readonly scale: "relative" | "absolute";
+  /**
+   * The size of the uncertainty against Mach number. A number: the same
+   * at every Mach number. Pairs: `[Mach, value]` knots in increasing Mach
+   * number, linear in between and undefined outside them; a table with a
+   * node outside the knots is refused, never extrapolated.
+   */
+  readonly profile: number | readonly (readonly [number, number])[];
+  /**
+   * The correlation across Mach number; required with knots, and `"full"`
+   * for a number. `"full"`: one deviate for the whole curve, for a
+   * systematic error (the table is too high or too low everywhere
+   * together). `"independent"`: one deviate per knot, for the scatter of
+   * separately measured values. Using the wrong one misstates the spread
+   * of the result by a factor of about √n for n knots that matter to the
+   * flight.
+   */
+  readonly acrossMach?: "full" | "independent";
+  /** Default normal. */
+  readonly deviate?: CoefficientDeviate;
+}
+
+/**
+ * One independent source of coefficient uncertainty: one member, or
+ * several members that share one random deviate (all `"full"`, with the
+ * same deviate), for coefficients whose errors come from one source.
+ * Experimental.
+ */
+export interface CoefficientTerm {
+  readonly members: readonly {
+    readonly coefficient: CoefficientName;
+    readonly uncertainty: CoefficientUncertainty;
+  }[];
+}
+
 /** An uncertainty analysis of a shot at a target. */
 export interface UncertaintyAnalysis {
   readonly shot: Shot;
@@ -1006,6 +1081,28 @@ export interface UncertaintyAnalysis {
   readonly siteConditions?: SiteConditions;
   /** Confidence level of the hit-probability intervals, default 0.95. */
   readonly confidenceLevel?: number;
+  /**
+   * The uncertain coefficient tables of the shot's spin description, as
+   * mutually independent terms. Their random deviates are drawn after the
+   * inputs above, in the order of the terms (within an `"independent"`
+   * term, its knots in increasing Mach number). The uncertainty of a
+   * coefficient is the sum of the terms that name it. The spread that
+   * results is that of the trajectory model's output under these
+   * distributions; it contains no error of the model itself.
+   * Experimental.
+   */
+  readonly coefficientUncertainties?: readonly CoefficientTerm[];
+  /**
+   * What a Monte Carlo run does with a sample whose trajectory fails
+   * (for the same reasons as a shot computed directly). `"abort"` (the
+   * default): the first one ends the run with its error. `"count"`: the
+   * run completes and lists the failures; a failed sample counts as not a
+   * hit, and the mean, covariance and percentiles are those of the
+   * samples that succeeded. The impact with every input at its mean is
+   * computed first, and its failure is an error under either setting.
+   * Experimental.
+   */
+  readonly failedSamples?: "abort" | "count";
 }
 
 /** A point of impact in the target plane, m. */
@@ -1027,22 +1124,68 @@ export interface HitProbability {
   /** Wilson score interval. */
   readonly wilson: Pair;
   readonly confidenceLevel: number;
+  /**
+   * The number of samples whose trajectory failed (zero unless
+   * `failedSamples` is `"count"`). They are counted as not hits, so
+   * `estimate` is then a lower bound of the hit probability and
+   * (hits + failed)/samples the upper bound.
+   */
+  readonly failed: number;
 }
 
-/** The result of {@link monteCarlo}. */
+/** Why the trajectory of a sample failed, by the kind of its error. */
+export type SampleFailureKind =
+  | "coefficientPerturbation"
+  | "gyroscopicallyUnstable"
+  | "yawOfRepose"
+  | "outOfRange"
+  | "integration"
+  | "invalidInput"
+  | "other";
+
+/**
+ * The result of {@link monteCarlo}. When samples failed (`failedSamples:
+ * "count"`), the impacts, mean, covariance and percentiles describe the
+ * samples whose trajectories succeeded: they are conditional on the
+ * trajectory model accepting the sample.
+ */
 export interface MonteCarloResult {
-  /** Every impact, in sampling order. */
+  /** The impact of every sample whose trajectory succeeded, in sampling order. */
   readonly impacts: readonly Impact[];
   readonly mean: Impact;
-  /** Sample covariance of (height, windage), m² (square metres), divisor N − 1. */
+  /** Sample covariance of (height, windage), m² (square metres), divisor n − 1 for n impacts. */
   readonly covariance: readonly [Pair, Pair];
   readonly hitProbability: HitProbability;
   /** The requested quantiles of height and of windage, each separately. */
   readonly percentiles: readonly { readonly quantile: number; readonly height: number; readonly windage: number }[];
+  /** The number of samples attempted. */
+  readonly samples: number;
+  /** The samples whose trajectory failed, by number (from 0), in sampling order. */
+  readonly failures: readonly { readonly index: number; readonly kind: SampleFailureKind }[];
+  /** The sample number of each impact when some samples failed; empty when none did (impact i is sample i). */
+  readonly sampleIndices: readonly number[];
+  /**
+   * The successful samples that the linear theory of yawing motion calls
+   * unstable at the muzzle or at the target: a gyroscopic stability
+   * factor from 0 to 1, or a failed dynamic stability criterion. They
+   * stay in the statistics. Evaluated only with
+   * `coefficientUncertainties`, and only where the spin description has
+   * the tables the criteria need.
+   */
+  readonly stabilityFlags: readonly {
+    readonly index: number;
+    readonly gyroscopicallyUnstable: boolean;
+    readonly dynamicallyUnstable: boolean;
+  }[];
+  /** failed/samples with its Clopper–Pearson interval at the confidence level. */
+  readonly failureFraction: { readonly estimate: number; readonly clopperPearson: Pair };
 }
 
-/** The name of an uncertain input. */
-export type InputName = keyof UncertainInputs | "other";
+/**
+ * The name of an uncertain input; `"coefficientTerm"` for a random deviate
+ * of a term of `coefficientUncertainties`.
+ */
+export type InputName = keyof UncertainInputs | "coefficientTerm" | "other";
 
 /** The sensitivity of the impact to one input. */
 export interface Sensitivity {
@@ -1059,12 +1202,44 @@ export interface Sensitivity {
   readonly heightElasticity?: number;
   /** (∂w/∂x)(x/w) for inputs that are values; absent otherwise. */
   readonly windageElasticity?: number;
+  /**
+   * An indication (not a bound) of the error of
+   * `heightPerStandardDeviation`, m: σ |h₊ − 2h₀ + h₋| / (x₊ − x₋) from
+   * the three impacts of the central difference. If it is not small
+   * beside the value, the value is limited by integration noise (tighten
+   * the integrator tolerances) or the impact is strongly non-linear in
+   * the input.
+   */
+  readonly heightDifferenceCheck: number;
+  /** The same for `windagePerStandardDeviation`, m. */
+  readonly windageDifferenceCheck: number;
+  /**
+   * For `"coefficientTerm"`: the index of the term in
+   * `coefficientUncertainties`. The input is then the term's random
+   * deviate: `mean` and `standardDeviation` are those of the deviate (0
+   * and 1 for a normal one).
+   */
+  readonly term?: number;
+  /** For a deviate of one knot of an `"independent"` term: the index of the knot. */
+  readonly knot?: number;
+  /** The Mach number of that knot. */
+  readonly mach?: number;
+  /** For `"coefficientTerm"`: the coefficients of the term. */
+  readonly coefficients?: readonly CoefficientName[];
 }
 
-/** The linearised error budget, largest contribution first. */
+/**
+ * The linearised error budget, largest contribution first. A term of
+ * `coefficientUncertainties` is one row (the sum over its deviates); the
+ * coefficients of a shared term appear together and cannot be told apart.
+ */
 export interface ErrorBudget {
   readonly contributions: readonly {
     readonly input: InputName;
+    /** For `"coefficientTerm"`: the index of the term. */
+    readonly term?: number;
+    /** For `"coefficientTerm"`: the coefficients of the term. */
+    readonly coefficients?: readonly CoefficientName[];
     /** (∂h/∂x)² σ², m². */
     readonly heightVariance: number;
     /** (∂w/∂x)² σ², m². */
@@ -1835,4 +2010,20 @@ export interface Spin73ProbableError {
   readonly probableError: number;
   /** Number of data points of the fit at that Mach number, as printed. */
   readonly dataPoints: number;
+}
+
+/**
+ * The scatter of repeat shots of a coefficient of a reference projectile:
+ * the pooled standard deviation of the rounds about the means of their
+ * nodes. See {@link referenceRepeatShotScatter}.
+ */
+export interface RepeatShotScatter {
+  /** The pooled standard deviation, in the coefficient's units. */
+  readonly standardDeviation: number;
+  /** Its degrees of freedom: the sum of (rounds − 1) over the nodes of at least two rounds. */
+  readonly degreesOfFreedom: number;
+  /** The number of nodes of at least two rounds. */
+  readonly nodes: number;
+  /** The number of rounds in those nodes. */
+  readonly rounds: number;
 }

@@ -483,6 +483,46 @@ pub fn nominal_impact_js(analysis: JsValue) -> Result<JsValue, JsValue> {
     to_js(analysis::nominal_impact(&input))
 }
 
+/// The standard deviation of a normal distribution from its probable
+/// error. See
+/// `openballistics::statistics::standard_deviation_from_probable_error`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = standardDeviationFromProbableError)]
+pub fn standard_deviation_from_probable_error_js(probable_error: f64) -> Result<JsValue, JsValue> {
+    to_js(analysis::standard_deviation_from_probable_error(
+        probable_error,
+    ))
+}
+
+/// The SPIN-73 probable errors of the pitch damping coefficient as an
+/// uncertainty of its table. See
+/// `openballistics::estimation::spin73::pitch_damping_uncertainty`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = spin73PitchDampingUncertainty)]
+pub fn spin73_pitch_damping_uncertainty_js(across_mach: JsValue) -> Result<JsValue, JsValue> {
+    let across_mach: analysis::AcrossMachValue = from_js("acrossMach", across_mach)?;
+    to_js(analysis::spin73_pitch_damping_uncertainty(across_mach))
+}
+
+/// The SPIN-73 probable errors of the Magnus moment coefficient as an
+/// uncertainty of its table. See
+/// `openballistics::estimation::spin73::magnus_moment_uncertainty`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = spin73MagnusMomentUncertainty)]
+pub fn spin73_magnus_moment_uncertainty_js(across_mach: JsValue) -> Result<JsValue, JsValue> {
+    let across_mach: analysis::AcrossMachValue = from_js("acrossMach", across_mach)?;
+    to_js(analysis::spin73_magnus_moment_uncertainty(across_mach))
+}
+
 /// The version of the core library.
 #[wasm_bindgen(js_name = version)]
 #[must_use]
@@ -543,4 +583,47 @@ pub fn reference_spin_properties_js(id: JsValue, twist: JsValue) -> Result<JsVal
     let id: alloc::string::String = from_js("id", id)?;
     let twist: crate::input::TwistInput = from_js("twist", twist)?;
     reference_to_js(reference::reference_spin_properties(&id, &twist))
+}
+
+/// The pooled within-node standard deviation of the rounds of a
+/// coefficient of a reference projectile. See
+/// `openballistics_data::ReferenceProjectile::repeat_shot_scatter`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or where no node has two
+/// rounds.
+#[cfg(feature = "reference-data")]
+#[wasm_bindgen(js_name = referenceRepeatShotScatter)]
+pub fn reference_repeat_shot_scatter_js(
+    id: JsValue,
+    coefficient: JsValue,
+) -> Result<JsValue, JsValue> {
+    let id: alloc::string::String = from_js("id", id)?;
+    let coefficient: analysis::CoefficientName = from_js("coefficient", coefficient)?;
+    reference_to_js(reference::reference_repeat_shot_scatter(&id, coefficient))
+}
+
+/// The scatter of the nodes of a coefficient of a reference projectile as
+/// an uncertainty of its table. See
+/// `openballistics_data::ReferenceProjectile::node_scatter_uncertainty`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input, a coefficient without a
+/// table or any core error.
+#[cfg(feature = "reference-data")]
+#[wasm_bindgen(js_name = referenceNodeScatterUncertainty)]
+pub fn reference_node_scatter_uncertainty_js(
+    id: JsValue,
+    coefficient: JsValue,
+    round_standard_deviation: f64,
+) -> Result<JsValue, JsValue> {
+    let id: alloc::string::String = from_js("id", id)?;
+    let coefficient: analysis::CoefficientName = from_js("coefficient", coefficient)?;
+    to_js(reference::reference_node_scatter_uncertainty(
+        &id,
+        coefficient,
+        round_standard_deviation,
+    ))
 }

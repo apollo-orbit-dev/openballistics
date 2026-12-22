@@ -52,6 +52,9 @@ import {
   profileFromGeometry,
   radiusAt,
   sensitivities,
+  spin73MagnusMomentUncertainty,
+  spin73PitchDampingUncertainty,
+  standardDeviationFromProbableError,
   spin73CoefficientTable,
   trajectory,
   units,
@@ -749,6 +752,83 @@ scenarios.sensitivities = () => sensitivities(analysis);
 scenarios.errorBudget = () => errorBudget(analysis);
 scenarios.nominalImpact = () => nominalImpact(analysis);
 
+// Uncertain coefficient tables on the modified point-mass scenario: a
+// shared term, a term independent across Mach number, a uniform one-sided
+// term and a profile of knots, with failed samples counted.
+const coefficientAnalysis: UncertaintyAnalysis = {
+  shot: {
+    projectile: modifiedShot("lieskeReiter").projectile,
+    atmosphere: { kind: "standard" },
+    muzzleVelocity: units.fromFeetPerSecond(2650),
+    elevation: units.fromMilliradians(9),
+    model: { kind: "modifiedPointMass", yawOfRepose: "lieskeReiter" },
+  },
+  target: { distance: 400, shape: { kind: "circle", radius: 0.3 }, centerHeight: 2.06, centerWindage: 0.015 },
+  inputs: { muzzleVelocity: { kind: "normal", mean: units.fromFeetPerSecond(2650), standardDeviation: 3 } },
+  coefficientUncertainties: [
+    {
+      members: [
+        { coefficient: "liftForce", uncertainty: { scale: "relative", profile: 0.05 } },
+        { coefficient: "overturningMoment", uncertainty: { scale: "relative", profile: 0.05 } },
+      ],
+    },
+    {
+      members: [
+        {
+          coefficient: "magnusMoment",
+          uncertainty: {
+            scale: "absolute",
+            profile: [
+              [0, 0.2],
+              [1.1, 0.15],
+              [3, 0.1],
+            ],
+            acrossMach: "independent",
+          },
+        },
+      ],
+    },
+    {
+      members: [
+        {
+          coefficient: "overturningMoment",
+          uncertainty: { scale: "absolute", profile: 3, deviate: { kind: "uniform", low: 0, high: 1 } },
+        },
+      ],
+    },
+    {
+      members: [
+        {
+          coefficient: "spinDamping",
+          uncertainty: {
+            scale: "relative",
+            profile: [
+              [0, 0.1],
+              [3, 0.2],
+            ],
+            acrossMach: "full",
+          },
+        },
+      ],
+    },
+  ],
+  failedSamples: "count",
+};
+
+scenarios.coefficientUncertainty = () => ({
+  monteCarlo: monteCarlo(coefficientAnalysis, 48, 7, [0.05, 0.5, 0.95]),
+  sensitivities: sensitivities(coefficientAnalysis),
+  errorBudget: errorBudget(coefficientAnalysis),
+  nominalImpact: nominalImpact(coefficientAnalysis),
+});
+scenarios.coefficientUncertaintySources = () => ({
+  pitchDampingFull: spin73PitchDampingUncertainty("full"),
+  pitchDampingIndependent: spin73PitchDampingUncertainty("independent"),
+  magnusMomentFull: spin73MagnusMomentUncertainty("full"),
+  magnusMomentIndependent: spin73MagnusMomentUncertainty("independent"),
+  standardDeviation: standardDeviationFromProbableError(1.5),
+});
+
 describe("agreement with the native build", () => {
   it("covers every scenario of the native reference", () => {
     expect(Object.keys(scenarios).sort()).toEqual(Object.keys(reference).sort());
@@ -765,4 +845,14 @@ describe("agreement with the native build", () => {
       if (typeof expected !== "string") expect(stats.numbers).toBeGreaterThan(0);
     });
   }
+
+  it("counts failed samples and flags in the coefficient scenario", () => {
+    // The agreement above is of a run in which samples did fail and were
+    // flagged, with the same sample numbers as the native build.
+    const result = monteCarlo(coefficientAnalysis, 48, 7);
+    expect(result.failures.length).toBeGreaterThan(0);
+    expect(result.stabilityFlags.length).toBeGreaterThan(0);
+    expect(result.hitProbability.hits).toBeGreaterThan(0);
+    expect(result.impacts.length + result.failures.length).toBe(48);
+  });
 });

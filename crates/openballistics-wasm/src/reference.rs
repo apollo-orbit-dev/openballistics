@@ -22,6 +22,7 @@ use openballistics_data::{
 };
 use serde::Serialize;
 
+use crate::analysis::{CoefficientName, CoefficientUncertaintyValue};
 use crate::error::BindingError;
 use crate::input::TwistInput;
 
@@ -683,4 +684,74 @@ pub fn reference_spin_properties(
         overturning_moment: overturning_moment.into(),
         lift_force: lift_force.into(),
     })
+}
+
+/// The scatter of repeat shots of a coefficient.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepeatShotScatterOutput {
+    /// The pooled within-node standard deviation, coefficient units.
+    pub standard_deviation: f64,
+    /// Its degrees of freedom.
+    pub degrees_of_freedom: usize,
+    /// The number of nodes of at least two rounds.
+    pub nodes: usize,
+    /// The number of rounds in those nodes.
+    pub rounds: usize,
+}
+
+/// The coefficient of the reference data for a coefficient name.
+fn measured_coefficient(coefficient: CoefficientName) -> Result<Coefficient, BindingError> {
+    match coefficient {
+        CoefficientName::OverturningMoment => Ok(Coefficient::OverturningMoment),
+        CoefficientName::LiftForce => Ok(Coefficient::LiftForce),
+        _ => Err(BindingError::InvalidInput(
+            "the reference data hold nodes of `overturningMoment` and `liftForce` only".into(),
+        )),
+    }
+}
+
+/// The pooled within-node standard deviation of the rounds of a
+/// coefficient. See
+/// `openballistics_data::ReferenceProjectile::repeat_shot_scatter`.
+///
+/// # Errors
+///
+/// [`BindingError::InvalidInput`] for an unknown identifier or a
+/// coefficient without measured nodes, and
+/// [`BindingError::ReferenceDataNotAvailable`] where no node has two
+/// rounds.
+pub fn reference_repeat_shot_scatter(
+    id: &str,
+    coefficient: CoefficientName,
+) -> Result<RepeatShotScatterOutput, BindingError> {
+    let scatter = projectile_of(id)?
+        .repeat_shot_scatter(measured_coefficient(coefficient)?)
+        .map_err(data_error)?;
+    Ok(RepeatShotScatterOutput {
+        standard_deviation: scatter.standard_deviation(),
+        degrees_of_freedom: scatter.degrees_of_freedom(),
+        nodes: scatter.nodes(),
+        rounds: scatter.rounds(),
+    })
+}
+
+/// The scatter of the nodes of a coefficient as an uncertainty of its
+/// table, from the standard deviation of a single round. See
+/// `openballistics_data::ReferenceProjectile::node_scatter_uncertainty`.
+///
+/// # Errors
+///
+/// As [`reference_repeat_shot_scatter`], with
+/// [`BindingError::ReferenceDataNotAvailable`] where the coefficient has
+/// no table, and a core error unless the number is finite and positive.
+pub fn reference_node_scatter_uncertainty(
+    id: &str,
+    coefficient: CoefficientName,
+    round_standard_deviation: f64,
+) -> Result<CoefficientUncertaintyValue, BindingError> {
+    let uncertainty = projectile_of(id)?
+        .node_scatter_uncertainty(measured_coefficient(coefficient)?, round_standard_deviation)
+        .map_err(data_error)?;
+    CoefficientUncertaintyValue::from_core(&uncertainty)
 }

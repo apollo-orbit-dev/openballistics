@@ -54,6 +54,9 @@ import type {
   Spin73ProbableError,
   Spin73TableOptions,
   CoefficientTable,
+  CoefficientName,
+  CoefficientUncertainty,
+  RepeatShotScatter,
   SpinProperties,
   StabilityParameters,
   TrajectoryPoint,
@@ -748,13 +751,21 @@ export function ballisticCoefficientFromVelocities(
  * results (and the same as the Rust library with that generator).
  * Experimental.
  *
+ * With `coefficientUncertainties` the aerodynamic coefficient tables of
+ * the shot's spin description are sampled too, and with `failedSamples:
+ * "count"` samples whose trajectory fails are counted instead of ending
+ * the run (see {@link UncertaintyAnalysis} and {@link MonteCarloResult}).
+ *
  * @param analysis - The shot, target and uncertain inputs.
  * @param samples - Number of samples (at least 2).
  * @param seed - An integer from 0 to 2^53 − 1.
  * @param percentiles - Quantiles to report, each from 0 to 1.
  * @returns The result.
- * @throws {@link InvalidInputError} for invalid input, and any error of
- *   {@link trajectory} for a sample.
+ * @throws {@link InvalidInputError} for invalid input (including a
+ *   coefficient term that is invalid, names a table the spin description
+ *   does not have, or has knots that do not span the table's Mach
+ *   numbers), and any error of {@link trajectory} for a sample, unless
+ *   failed samples are counted.
  */
 export function monteCarlo(
   analysis: UncertaintyAnalysis,
@@ -769,10 +780,14 @@ export function monteCarlo(
  * The derivatives of the impact height and windage with respect to each
  * uncertain input, at the inputs' means, by central differences with a
  * step of 1e-3 standard deviations, reported as the change of the impact
- * per standard deviation (m), with elasticities. Experimental.
+ * per standard deviation (m), with elasticities and an indication of the
+ * error of each difference. After the inputs come the random deviates of
+ * the coefficient terms, one row each (one per knot for an
+ * `"independent"` term). Experimental.
  *
  * @param analysis - The shot, target and uncertain inputs.
- * @returns One sensitivity per uncertain input.
+ * @returns One sensitivity per uncertain input and per deviate of a
+ *   coefficient term.
  * @throws As {@link monteCarlo}.
  */
 export function sensitivities(analysis: UncertaintyAnalysis): Sensitivity[] {
@@ -876,6 +891,130 @@ export function referenceData(id: ReferenceProjectileId): ReferenceData {
  */
 export function referenceSpinProperties(id: ReferenceProjectileId, twist: Twist): ReferenceSpinProperties {
   return call(() => wasm.referenceSpinProperties(id, twist));
+}
+
+/**
+ * The standard deviation of a normal distribution from its probable
+ * error r, the half-width of the central interval that holds half of the
+ * probability: σ = r / 0.6745, the divisor being the upper quartile of the
+ * standard normal distribution. It holds for a normal distribution only:
+ * applying it to a quoted probable error assumes normality and that the
+ * source uses the term in this sense.
+ *
+ * @param probableError - The probable error: finite and not negative.
+ * @returns The standard deviation, in the unit of the argument.
+ * @throws {@link InvalidInputError} for an invalid argument.
+ */
+export function standardDeviationFromProbableError(probableError: number): number {
+  return call(() => wasm.standardDeviationFromProbableError(probableError));
+}
+
+/**
+ * The SPIN-73 report's probable errors of the pitch damping coefficient
+ * (`pitchDampingProbableErrors` of {@link estimateSpin73}) as an
+ * uncertainty of a pitch damping table, for `coefficientUncertainties`:
+ * absolute, with a normal deviate, with knots at the report's Mach
+ * numbers 0.8, 1.05, 1.5 and 2.0. Experimental.
+ *
+ * The report prints the probable errors and does not define the term.
+ * This library assumes: that a probable error is the deviation exceeded
+ * with probability one half and the error is normal (hence the division
+ * by 0.6745, {@link standardDeviationFromProbableError}); that a statistic
+ * of the report's own comparison projectiles applies to the projectile at
+ * hand; and linear interpolation between the report's Mach numbers. The
+ * correlation across Mach number is a required argument because the
+ * report says nothing about it.
+ *
+ * The result is defined from Mach 0.8 to 2.0 only: an analysis refuses it
+ * for a table with a node outside that range. Restrict the table
+ * (`machRange` of {@link spin73CoefficientTable}) or add knots with
+ * figures of your own to the `profile`. The report states no probable
+ * error for the spin damping or the Magnus force.
+ *
+ * @param acrossMach - `"full"`: the estimate is too high or too low at
+ *   every Mach number together; `"independent"`: each of the report's
+ *   Mach numbers has its own error.
+ * @returns The uncertainty, in this library's normalisation of the
+ *   coefficient.
+ * @throws {@link InvalidInputError} for an invalid argument.
+ */
+export function spin73PitchDampingUncertainty(acrossMach: "full" | "independent"): CoefficientUncertainty {
+  return call(() => wasm.spin73PitchDampingUncertainty(acrossMach));
+}
+
+/**
+ * The SPIN-73 report's probable errors of the Magnus moment coefficient
+ * as an uncertainty of a Magnus moment table: as
+ * {@link spin73PitchDampingUncertainty}, with the same assumptions, with
+ * knots at Mach 0.8, 0.95, 1.1, 1.2, 1.5, 2.0 and 2.5, and defined from
+ * Mach 0.8 to 2.5 only. Experimental.
+ *
+ * @param acrossMach - The correlation across Mach number.
+ * @returns The uncertainty, in this library's normalisation of the
+ *   coefficient.
+ * @throws {@link InvalidInputError} for an invalid argument.
+ */
+export function spin73MagnusMomentUncertainty(acrossMach: "full" | "independent"): CoefficientUncertainty {
+  return call(() => wasm.spin73MagnusMomentUncertainty(acrossMach));
+}
+
+/**
+ * The scatter of repeat shots of a coefficient of a reference projectile:
+ * the pooled standard deviation of the rounds about the means of their
+ * nodes, over the nodes of at least two rounds, with its degrees of
+ * freedom ν. Experimental.
+ *
+ * It is a statistic of very few rounds (ν from 1 to 10) and is applied to
+ * nothing by this library. It assumes the same absolute scatter at every
+ * node; it contains the variation of the coefficient across the Mach
+ * numbers of a node and between the yaw levels of its rounds, not only
+ * measurement error; and it is itself uncertain: for normal scatter the
+ * 95 % interval of the true standard deviation divided by this one is
+ * 0.45 to 31.9 for ν = 1, 0.57 to 3.7 for ν = 3 and 0.70 to 1.75 for
+ * ν = 10.
+ *
+ * @param id - The projectile's identifier.
+ * @param coefficient - `"overturningMoment"` or `"liftForce"`.
+ * @returns The pooled standard deviation with its degrees of freedom.
+ * @throws {@link InvalidInputError} for an unknown identifier or another
+ *   coefficient; {@link NotAvailableError} (kind
+ *   `ReferenceDataNotAvailable`) where no node has two rounds.
+ */
+export function referenceRepeatShotScatter(
+  id: ReferenceProjectileId,
+  coefficient: CoefficientName,
+): RepeatShotScatter {
+  return call(() => wasm.referenceRepeatShotScatter(id, coefficient));
+}
+
+/**
+ * The scatter of the nodes of a coefficient of a reference projectile as
+ * an uncertainty of its table ({@link referenceSpinProperties}), from a
+ * standard deviation of a single round that the caller gives: absolute,
+ * normal, independent from node to node, with one knot at each node's
+ * Mach number and the standard deviation `roundStandardDeviation`/√n for
+ * a node of n rounds. Experimental.
+ *
+ * There is no default for the number: it can be the pooled
+ * {@link referenceRepeatShotScatter} (with its few degrees of freedom in
+ * mind) or the caller's own. It covers the random part only: a systematic
+ * error common to all nodes, the one-sided yaw bias of the caliber .50
+ * nodes and the error of the straight line between nodes are not in it.
+ *
+ * @param id - The projectile's identifier.
+ * @param coefficient - `"overturningMoment"` or `"liftForce"`.
+ * @param roundStandardDeviation - The standard deviation of one round, in
+ *   the coefficient's units: finite and positive.
+ * @returns The uncertainty.
+ * @throws {@link InvalidInputError} for invalid input;
+ *   {@link NotAvailableError} where the coefficient has no table.
+ */
+export function referenceNodeScatterUncertainty(
+  id: ReferenceProjectileId,
+  coefficient: CoefficientName,
+  roundStandardDeviation: number,
+): CoefficientUncertainty {
+  return call(() => wasm.referenceNodeScatterUncertainty(id, coefficient, roundStandardDeviation));
 }
 
 /**

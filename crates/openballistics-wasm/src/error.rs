@@ -157,9 +157,17 @@ pub struct ErrorObject {
     /// The quantity that the reference data do not give.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quantity: Option<&'static str>,
-    /// The coefficient that an estimator does not provide.
+    /// The coefficient that an estimator does not provide, or whose
+    /// perturbed table could not be built.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub coefficient: Option<&'static str>,
+    /// The tabulated value of a coefficient node that a perturbation made
+    /// unusable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nominal: Option<f64>,
+    /// The perturbed value of that node.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub perturbed: Option<f64>,
 }
 
 impl From<&BindingError> for ErrorObject {
@@ -415,6 +423,21 @@ impl From<&BindingError> for ErrorObject {
                 coefficient: Some(coefficient),
                 min: Some(min),
                 max: Some(max),
+                reason: Some(reason),
+                ..base
+            },
+            Error::CoefficientPerturbationInvalid {
+                coefficient,
+                mach,
+                nominal,
+                perturbed,
+                reason,
+            } => Self {
+                kind: "CoefficientPerturbationInvalid",
+                coefficient: Some(coefficient),
+                mach: Some(mach),
+                nominal: Some(nominal),
+                perturbed: Some(perturbed),
                 reason: Some(reason),
                 ..base
             },

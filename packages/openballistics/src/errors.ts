@@ -16,6 +16,10 @@
  *   a coefficient table) that were not given.
  * - `GyroscopicallyUnstable`: the linear theory (or the yaw of repose)
  *   does not apply because the projectile is gyroscopically unstable.
+ * - `CoefficientPerturbationInvalid`: a sample of an uncertain coefficient
+ *   table gave a node value from which no table can be built
+ *   (`coefficient`; `mach` of the node; its `nominal` and `perturbed`
+ *   value; `reason`).
  * - `YawOutOfRange`: a yaw-dependent coefficient table was evaluated beyond
  *   its angles (`yaw`, `max` in rad).
  * - `YawOfReposeTooLarge`: the yaw of repose exceeds the shot's
@@ -128,6 +132,14 @@ export type ErrorDetails =
   | { readonly kind: "InvalidCoefficientTable"; readonly reason: string; readonly row: number }
   | { readonly kind: "MissingProjectileData"; readonly data: string }
   | { readonly kind: "GyroscopicallyUnstable"; readonly stabilityFactor: number }
+  | {
+      readonly kind: "CoefficientPerturbationInvalid";
+      readonly coefficient: string;
+      readonly mach: number;
+      readonly nominal: number;
+      readonly perturbed: number;
+      readonly reason: string;
+    }
   | { readonly kind: "YawOutOfRange"; readonly yaw: number; readonly min: number; readonly max: number }
   | { readonly kind: "YawOfReposeNotConverged"; readonly relativeChange: number }
   | { readonly kind: "YawOfReposeTooLarge"; readonly yaw: number; readonly max: number }
@@ -203,7 +215,8 @@ export class NotAvailableError extends OpenBallisticsError {}
  * `DragTableSpansUnverifiedBand`,
  * `AltitudeOutOfRange`, `GravityHeightOutOfRange`, `WindHeightOutOfRange`,
  * `TemperatureOutOfRange`,
- * `YawOutOfRange`, `YawOfReposeTooLarge`, `GyroscopicallyUnstable`).
+ * `YawOutOfRange`, `YawOfReposeTooLarge`, `GyroscopicallyUnstable`,
+ * `CoefficientPerturbationInvalid`).
  */
 export class OutOfRangeError extends OpenBallisticsError {}
 
@@ -246,6 +259,7 @@ const CATEGORY: { readonly [K in ErrorKind]: typeof OpenBallisticsError } = {
   InvalidCoefficientTable: InvalidInputError,
   MissingProjectileData: InvalidInputError,
   GyroscopicallyUnstable: OutOfRangeError,
+  CoefficientPerturbationInvalid: OutOfRangeError,
   YawOutOfRange: OutOfRangeError,
   YawOfReposeNotConverged: ConvergenceError,
   YawOfReposeTooLarge: OutOfRangeError,

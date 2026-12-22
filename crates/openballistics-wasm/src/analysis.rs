@@ -13,13 +13,15 @@
 use alloc::vec::Vec;
 
 use openballistics::atmosphere::{Humidity, SiteConditions};
+use openballistics::stability::CoefficientKind;
 use openballistics::truing::{
     Configuration, Estimate, Observation, ObservationUncertainty, Parameter, ParameterEstimate,
     Truing, TruingResult, ballistic_coefficient_from_velocities as core_velocity_pair,
 };
 use openballistics::uncertainty::{
-    Contribution, Distribution, ErrorBudget, Impact, Input, MonteCarloResult, Sensitivity, Target,
-    TargetShape, UncertainInputs, UncertaintyAnalysis,
+    CoefficientUncertainties, CoefficientUncertainty, Contribution, Deviate, Distribution,
+    ErrorBudget, FailedSamples, Impact, Input, MachCorrelation, MachProfile, MonteCarloResult,
+    SampleFailureKind, Sensitivity, Target, TargetShape, UncertainInputs, UncertaintyAnalysis,
 };
 use openballistics::units::{Angle, Length, Pressure, Temperature, Time, Velocity};
 use rand_chacha::ChaCha20Rng;
@@ -584,6 +586,222 @@ impl SiteConditionsInput {
     }
 }
 
+/// An aerodynamic coefficient table of the spin properties.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CoefficientName {
+    /// C_lp.
+    SpinDamping,
+    /// C_Mα.
+    OverturningMoment,
+    /// C_Lα.
+    LiftForce,
+    /// C_Mq + C_Mα̇.
+    PitchDamping,
+    /// C_Mpα (the zero-yaw table and the yaw-dependent table together).
+    MagnusMoment,
+    /// C_Npα.
+    MagnusForce,
+    /// C_Dδ².
+    YawDrag,
+    /// C_Mα2.
+    OverturningMomentYawTerm,
+    /// C_Nq + C_Nα̇.
+    PitchDampingForce,
+}
+
+impl CoefficientName {
+    /// The core coefficient.
+    #[must_use]
+    pub fn build(self) -> CoefficientKind {
+        match self {
+            Self::SpinDamping => CoefficientKind::SpinDamping,
+            Self::OverturningMoment => CoefficientKind::OverturningMoment,
+            Self::LiftForce => CoefficientKind::LiftForce,
+            Self::PitchDamping => CoefficientKind::PitchDamping,
+            Self::MagnusMoment => CoefficientKind::MagnusMoment,
+            Self::MagnusForce => CoefficientKind::MagnusForce,
+            Self::YawDrag => CoefficientKind::YawDrag,
+            Self::OverturningMomentYawTerm => CoefficientKind::OverturningMomentYawTerm,
+            Self::PitchDampingForce => CoefficientKind::PitchDampingForce,
+        }
+    }
+}
+
+/// Whether an uncertainty is a fraction of the coefficient or in its
+/// units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScaleValue {
+    /// A fraction of the coefficient.
+    Relative,
+    /// Coefficient units.
+    Absolute,
+}
+
+/// The correlation of an uncertainty across Mach number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AcrossMachValue {
+    /// One deviate for the whole curve.
+    Full,
+    /// One deviate per knot.
+    Independent,
+}
+
+impl AcrossMachValue {
+    /// The core correlation.
+    #[must_use]
+    pub fn build(self) -> MachCorrelation {
+        match self {
+            Self::Full => MachCorrelation::Full,
+            Self::Independent => MachCorrelation::Independent,
+        }
+    }
+}
+
+/// The distribution of the deviate of a term.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum DeviateValue {
+    /// Standard normal.
+    Normal,
+    /// Uniform on [low, high].
+    Uniform {
+        /// Lower bound.
+        low: f64,
+        /// Upper bound.
+        high: f64,
+    },
+}
+
+/// The size of an uncertainty against Mach number: a number, or
+/// `[Mach, value]` knots.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum MachProfileValue {
+    /// The same at every Mach number.
+    Constant(f64),
+    /// Knots, linear in between and undefined outside.
+    Knots(Vec<(f64, f64)>),
+}
+
+/// The uncertainty of one coefficient table in a term. The same object is
+/// an input of an analysis and the result of the functions that build an
+/// uncertainty from a source.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CoefficientUncertaintyValue {
+    /// Relative or absolute.
+    pub scale: ScaleValue,
+    /// The profile in Mach number.
+    pub profile: MachProfileValue,
+    /// The correlation across Mach number: required with knots, and
+    /// "full" for a constant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub across_mach: Option<AcrossMachValue>,
+    /// The deviate (default normal).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deviate: Option<DeviateValue>,
+}
+
+impl CoefficientUncertaintyValue {
+    /// The core uncertainty.
+    ///
+    /// # Errors
+    ///
+    /// [`BindingError::InvalidInput`] for knots without `acrossMach`.
+    pub fn build(&self) -> Result<CoefficientUncertainty, BindingError> {
+        let (profile, across_mach) = match (&self.profile, self.across_mach) {
+            (MachProfileValue::Constant(value), across_mach) => (
+                MachProfile::constant(*value),
+                across_mach.map_or(MachCorrelation::Full, AcrossMachValue::build),
+            ),
+            (MachProfileValue::Knots(points), Some(across_mach)) => {
+                (MachProfile::knots(points), across_mach.build())
+            }
+            (MachProfileValue::Knots(_), None) => {
+                return Err(invalid(
+                    "a coefficient uncertainty with a profile of knots needs `acrossMach` \
+                     (\"full\" or \"independent\")",
+                ));
+            }
+        };
+        let uncertainty = match self.scale {
+            ScaleValue::Relative => CoefficientUncertainty::relative_profile(profile, across_mach),
+            ScaleValue::Absolute => CoefficientUncertainty::absolute_profile(profile, across_mach),
+        };
+        Ok(match self.deviate {
+            None | Some(DeviateValue::Normal) => uncertainty,
+            Some(DeviateValue::Uniform { low, high }) => {
+                uncertainty.with_deviate(Deviate::Uniform { low, high })
+            }
+        })
+    }
+
+    /// The object for a core uncertainty.
+    ///
+    /// # Errors
+    ///
+    /// [`BindingError::Unsupported`] for a scale, correlation or deviate
+    /// that has no representation here.
+    pub fn from_core(uncertainty: &CoefficientUncertainty) -> Result<Self, BindingError> {
+        let unsupported =
+            || BindingError::Unsupported("this coefficient uncertainty has no representation");
+        let profile = match uncertainty.profile().constant_value() {
+            Some(value) => MachProfileValue::Constant(value),
+            None => MachProfileValue::Knots(uncertainty.profile().points().to_vec()),
+        };
+        Ok(Self {
+            scale: match uncertainty.scale() {
+                openballistics::uncertainty::CoefficientScale::Relative => ScaleValue::Relative,
+                openballistics::uncertainty::CoefficientScale::Absolute => ScaleValue::Absolute,
+                _ => return Err(unsupported()),
+            },
+            profile,
+            across_mach: Some(match uncertainty.across_mach() {
+                MachCorrelation::Full => AcrossMachValue::Full,
+                MachCorrelation::Independent => AcrossMachValue::Independent,
+                _ => return Err(unsupported()),
+            }),
+            deviate: Some(match uncertainty.deviate() {
+                Deviate::Normal => DeviateValue::Normal,
+                Deviate::Uniform { low, high } => DeviateValue::Uniform { low, high },
+                _ => return Err(unsupported()),
+            }),
+        })
+    }
+}
+
+/// One coefficient of a term with its uncertainty.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CoefficientMemberInput {
+    /// The coefficient.
+    pub coefficient: CoefficientName,
+    /// Its uncertainty.
+    pub uncertainty: CoefficientUncertaintyValue,
+}
+
+/// One independent source of coefficient uncertainty: one member, or
+/// several that share one deviate.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CoefficientTermInput {
+    /// The members.
+    pub members: Vec<CoefficientMemberInput>,
+}
+
+/// What to do with a sample whose trajectory fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FailedSamplesInput {
+    /// End the analysis with the error.
+    Abort,
+    /// Count the failed samples.
+    Count,
+}
+
 /// An uncertainty analysis.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -601,9 +819,62 @@ pub struct AnalysisInput {
     /// Confidence level of the hit-probability intervals.
     #[serde(default)]
     pub confidence_level: Option<f64>,
+    /// The uncertain coefficient tables, as terms in drawing order.
+    #[serde(default)]
+    pub coefficient_uncertainties: Vec<CoefficientTermInput>,
+    /// What to do with a failed sample (default: abort).
+    #[serde(default)]
+    pub failed_samples: Option<FailedSamplesInput>,
 }
 
 impl AnalysisInput {
+    /// The core coefficient uncertainties.
+    fn coefficients(&self) -> Result<CoefficientUncertainties, BindingError> {
+        let mut terms = CoefficientUncertainties::new();
+        for term in &self.coefficient_uncertainties {
+            let members = term
+                .members
+                .iter()
+                .map(|m| Ok((m.coefficient.build(), m.uncertainty.build()?)))
+                .collect::<Result<Vec<_>, BindingError>>()?;
+            terms = match members.as_slice() {
+                [(coefficient, uncertainty)] => terms.with(*coefficient, uncertainty.clone()),
+                _ => terms.with_shared(&members),
+            };
+        }
+        Ok(terms)
+    }
+
+    /// The coefficients of a term and, for a knot of a term that is
+    /// independent across Mach number, the knot's Mach number.
+    fn term_row(&self, input: Input) -> TermRow {
+        let Input::CoefficientTerm { term, knot } = input else {
+            return TermRow::default();
+        };
+        let members = self
+            .coefficient_uncertainties
+            .get(term)
+            .map(|t| t.members.as_slice())
+            .unwrap_or_default();
+        let mach = match (members, knot) {
+            ([member], Some(knot)) => match &member.uncertainty.profile {
+                MachProfileValue::Knots(points) => {
+                    // The core draws the knots in increasing Mach number,
+                    // which is the order a valid profile is given in.
+                    points.get(knot).map(|&(mach, _)| mach)
+                }
+                MachProfileValue::Constant(_) => None,
+            },
+            _ => None,
+        };
+        TermRow {
+            term: Some(term),
+            knot,
+            mach,
+            coefficients: Some(members.iter().map(|m| m.coefficient).collect()),
+        }
+    }
+
     fn run<T>(
         &self,
         f: impl FnOnce(
@@ -619,8 +890,26 @@ impl AnalysisInput {
         if let Some(level) = self.confidence_level {
             analysis = analysis.with_confidence_level(level);
         }
+        if !self.coefficient_uncertainties.is_empty() {
+            analysis = analysis.with_coefficient_uncertainties(self.coefficients()?);
+        }
+        if let Some(policy) = self.failed_samples {
+            analysis = analysis.with_failed_samples(match policy {
+                FailedSamplesInput::Abort => FailedSamples::Abort,
+                FailedSamplesInput::Count => FailedSamples::Count,
+            });
+        }
         f(&analysis)
     }
+}
+
+/// What identifies a row of a coefficient term.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct TermRow {
+    term: Option<usize>,
+    knot: Option<usize>,
+    mach: Option<f64>,
+    coefficients: Option<Vec<CoefficientName>>,
 }
 
 /// A point of impact, m.
@@ -670,6 +959,52 @@ pub struct HitProbabilityOutput {
     pub wilson: [f64; 2],
     /// Confidence level.
     pub confidence_level: f64,
+    /// Samples whose trajectory failed (counted as not hits).
+    pub failed: u64,
+}
+
+/// A sample whose trajectory failed.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SampleFailureOutput {
+    /// The number of the sample, from 0.
+    pub index: usize,
+    /// The kind of its error.
+    pub kind: &'static str,
+}
+
+/// A successful sample that the linear theory calls unstable.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StabilityFlagOutput {
+    /// The number of the sample, from 0.
+    pub index: usize,
+    /// 0 < S_g ≤ 1 at the muzzle or at the target.
+    pub gyroscopically_unstable: bool,
+    /// The dynamic stability criterion fails at the muzzle or the target.
+    pub dynamically_unstable: bool,
+}
+
+/// The fraction of failed samples.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FailureFractionOutput {
+    /// failed/N.
+    pub estimate: f64,
+    /// Its Clopper–Pearson interval at the confidence level.
+    pub clopper_pearson: [f64; 2],
+}
+
+fn failure_kind(kind: SampleFailureKind) -> &'static str {
+    match kind {
+        SampleFailureKind::CoefficientPerturbation => "coefficientPerturbation",
+        SampleFailureKind::GyroscopicallyUnstable => "gyroscopicallyUnstable",
+        SampleFailureKind::YawOfRepose => "yawOfRepose",
+        SampleFailureKind::OutOfRange => "outOfRange",
+        SampleFailureKind::Integration => "integration",
+        SampleFailureKind::InvalidInput => "invalidInput",
+        _ => "other",
+    }
 }
 
 /// The result of a Monte Carlo analysis.
@@ -686,6 +1021,17 @@ pub struct MonteCarloOutput {
     pub hit_probability: HitProbabilityOutput,
     /// Requested percentiles.
     pub percentiles: Vec<PercentileOutput>,
+    /// Samples attempted.
+    pub samples: u64,
+    /// Failed samples, in sampling order.
+    pub failures: Vec<SampleFailureOutput>,
+    /// The sample number of each impact when some samples failed; empty
+    /// when none did.
+    pub sample_indices: Vec<usize>,
+    /// Successful samples that the linear theory calls unstable.
+    pub stability_flags: Vec<StabilityFlagOutput>,
+    /// The fraction of failed samples with its interval.
+    pub failure_fraction: FailureFractionOutput,
 }
 
 fn monte_carlo_output(
@@ -693,7 +1039,31 @@ fn monte_carlo_output(
     percentiles: &[f64],
 ) -> Result<MonteCarloOutput, BindingError> {
     let p = r.hit_probability;
+    let (fraction, interval) = r.failure_fraction()?;
     Ok(MonteCarloOutput {
+        samples: r.samples,
+        failures: r
+            .failures
+            .iter()
+            .map(|f| SampleFailureOutput {
+                index: f.index,
+                kind: failure_kind(f.kind),
+            })
+            .collect(),
+        sample_indices: r.sample_indices.clone(),
+        stability_flags: r
+            .stability_flags
+            .iter()
+            .map(|f| StabilityFlagOutput {
+                index: f.index,
+                gyroscopically_unstable: f.gyroscopically_unstable,
+                dynamically_unstable: f.dynamically_unstable,
+            })
+            .collect(),
+        failure_fraction: FailureFractionOutput {
+            estimate: fraction,
+            clopper_pearson: [interval.0, interval.1],
+        },
         impacts: r.impacts.iter().map(ImpactOutput::from).collect(),
         mean: (&r.mean).into(),
         covariance: r.covariance.map(|row| row.map(|c| c.square_meters())),
@@ -704,6 +1074,7 @@ fn monte_carlo_output(
             clopper_pearson: [p.clopper_pearson.0, p.clopper_pearson.1],
             wilson: [p.wilson.0, p.wilson.1],
             confidence_level: p.confidence_level,
+            failed: p.failed,
         },
         percentiles: percentiles
             .iter()
@@ -770,12 +1141,13 @@ fn input_name(input: Input) -> &'static str {
         Input::Windage => "windage",
         Input::Cant => "cant",
         Input::Range => "range",
+        Input::CoefficientTerm { .. } => "coefficientTerm",
         _ => "other",
     }
 }
 
 /// The sensitivity to one input.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SensitivityOutput {
     /// The input's name.
@@ -794,11 +1166,33 @@ pub struct SensitivityOutput {
     /// Windage elasticity, when defined.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub windage_elasticity: Option<f64>,
+    /// An indication of the error of the height value, m.
+    pub height_difference_check: f64,
+    /// An indication of the error of the windage value, m.
+    pub windage_difference_check: f64,
+    /// For a coefficient term: its index.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub term: Option<usize>,
+    /// For a deviate of one knot: the index of the knot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub knot: Option<usize>,
+    /// For a deviate of one knot: the knot's Mach number.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mach: Option<f64>,
+    /// For a coefficient term: its coefficients.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coefficients: Option<Vec<CoefficientName>>,
 }
 
-impl From<&Sensitivity> for SensitivityOutput {
-    fn from(s: &Sensitivity) -> Self {
+impl SensitivityOutput {
+    fn new(s: &Sensitivity, row: TermRow) -> Self {
         Self {
+            height_difference_check: s.height_difference_check.meters(),
+            windage_difference_check: s.windage_difference_check.meters(),
+            term: row.term,
+            knot: row.knot,
+            mach: row.mach,
+            coefficients: row.coefficients,
             input: input_name(s.input),
             mean: s.mean.si_value(),
             standard_deviation: s.standard_deviation.si_value(),
@@ -811,7 +1205,7 @@ impl From<&Sensitivity> for SensitivityOutput {
 }
 
 /// One input's contribution to the variance.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContributionOutput {
     /// The input's name.
@@ -824,11 +1218,19 @@ pub struct ContributionOutput {
     pub total: f64,
     /// Fraction of the sum over inputs.
     pub fraction: f64,
+    /// For a coefficient term: its index.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub term: Option<usize>,
+    /// For a coefficient term: its coefficients.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coefficients: Option<Vec<CoefficientName>>,
 }
 
-impl From<&Contribution> for ContributionOutput {
-    fn from(c: &Contribution) -> Self {
+impl ContributionOutput {
+    fn new(c: &Contribution, row: TermRow) -> Self {
         Self {
+            term: row.term,
+            coefficients: row.coefficients,
             input: input_name(c.input),
             height_variance: c.height_variance.square_meters(),
             windage_variance: c.windage_variance.square_meters(),
@@ -850,10 +1252,14 @@ pub struct ErrorBudgetOutput {
     pub windage_variance: f64,
 }
 
-impl From<&ErrorBudget> for ErrorBudgetOutput {
-    fn from(b: &ErrorBudget) -> Self {
+impl ErrorBudgetOutput {
+    fn new(b: &ErrorBudget, analysis: &AnalysisInput) -> Self {
         Self {
-            contributions: b.contributions.iter().map(Into::into).collect(),
+            contributions: b
+                .contributions
+                .iter()
+                .map(|c| ContributionOutput::new(c, analysis.term_row(c.input)))
+                .collect(),
             height_variance: b.height_variance.square_meters(),
             windage_variance: b.windage_variance.square_meters(),
         }
@@ -866,7 +1272,12 @@ impl From<&ErrorBudget> for ErrorBudgetOutput {
 ///
 /// Any error building the inputs or of the analysis.
 pub fn sensitivities(analysis: &AnalysisInput) -> Result<Vec<SensitivityOutput>, BindingError> {
-    analysis.run(|a| Ok(a.sensitivities()?.iter().map(Into::into).collect()))
+    analysis.run(|a| {
+        Ok(a.sensitivities()?
+            .iter()
+            .map(|s| SensitivityOutput::new(s, analysis.term_row(s.input)))
+            .collect())
+    })
 }
 
 /// The error budget.
@@ -875,7 +1286,7 @@ pub fn sensitivities(analysis: &AnalysisInput) -> Result<Vec<SensitivityOutput>,
 ///
 /// Any error building the inputs or of the analysis.
 pub fn error_budget(analysis: &AnalysisInput) -> Result<ErrorBudgetOutput, BindingError> {
-    analysis.run(|a| Ok((&a.error_budget()?).into()))
+    analysis.run(|a| Ok(ErrorBudgetOutput::new(&a.error_budget()?, analysis)))
 }
 
 /// The impact with every input at its mean.
@@ -885,4 +1296,42 @@ pub fn error_budget(analysis: &AnalysisInput) -> Result<ErrorBudgetOutput, Bindi
 /// Any error building the inputs or of the analysis.
 pub fn nominal_impact(analysis: &AnalysisInput) -> Result<ImpactOutput, BindingError> {
     analysis.run(|a| Ok((&a.nominal_impact()?).into()))
+}
+
+/// The standard deviation of a normal distribution with the given
+/// probable error.
+///
+/// # Errors
+///
+/// Any error of the core function.
+pub fn standard_deviation_from_probable_error(probable_error: f64) -> Result<f64, BindingError> {
+    Ok(openballistics::statistics::standard_deviation_from_probable_error(probable_error)?)
+}
+
+/// The SPIN-73 probable errors of the pitch damping coefficient as an
+/// uncertainty of its table.
+///
+/// # Errors
+///
+/// Any error of the core function.
+pub fn spin73_pitch_damping_uncertainty(
+    across_mach: AcrossMachValue,
+) -> Result<CoefficientUncertaintyValue, BindingError> {
+    CoefficientUncertaintyValue::from_core(
+        &openballistics::estimation::spin73::pitch_damping_uncertainty(across_mach.build())?,
+    )
+}
+
+/// The SPIN-73 probable errors of the Magnus moment coefficient as an
+/// uncertainty of its table.
+///
+/// # Errors
+///
+/// Any error of the core function.
+pub fn spin73_magnus_moment_uncertainty(
+    across_mach: AcrossMachValue,
+) -> Result<CoefficientUncertaintyValue, BindingError> {
+    CoefficientUncertaintyValue::from_core(
+        &openballistics::estimation::spin73::magnus_moment_uncertainty(across_mach.build())?,
+    )
 }

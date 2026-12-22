@@ -260,6 +260,46 @@ fn trajectory() -> Result<Value, Error> {
     Ok(Value::Array(points))
 }
 
+/// For every projectile and coefficient: the repeat-shot scatter and the
+/// node scatter uncertainty for a round standard deviation of 0.05, or
+/// `null` where the data do not give one.
+fn scatter() -> Value {
+    let mut all = Map::new();
+    for projectile in ReferenceProjectile::all() {
+        let mut entry = Map::new();
+        for (name, coefficient) in [
+            ("overturningMoment", Coefficient::OverturningMoment),
+            ("liftForce", Coefficient::LiftForce),
+        ] {
+            let repeat = projectile.repeat_shot_scatter(coefficient).ok().map(|s| {
+                json!({
+                    "standardDeviation": s.standard_deviation(),
+                    "degreesOfFreedom": s.degrees_of_freedom(),
+                    "nodes": s.nodes(),
+                    "rounds": s.rounds(),
+                })
+            });
+            let nodes = projectile
+                .node_scatter_uncertainty(coefficient, 0.05)
+                .ok()
+                .map(|u| {
+                    json!({
+                        "scale": "absolute",
+                        "profile": u.profile().points(),
+                        "acrossMach": "independent",
+                        "deviate": { "kind": "normal" },
+                    })
+                });
+            entry.insert(
+                name.into(),
+                json!({ "repeatShotScatter": repeat, "nodeScatterUncertainty": nodes }),
+            );
+        }
+        all.insert(id(*projectile).into(), Value::Object(entry));
+    }
+    Value::Object(all)
+}
+
 fn main() -> Result<(), Error> {
     let mut all = Map::new();
     let mut spins = Map::new();
@@ -287,6 +327,7 @@ fn main() -> Result<(), Error> {
         "data": all,
         "spinProperties": spins,
         "trajectory": trajectory()?,
+        "scatter": scatter(),
     });
     println!("{output}");
     Ok(())

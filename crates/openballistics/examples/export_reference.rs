@@ -31,15 +31,18 @@ use openballistics::estimation::spin73::{
     MACH_NUMBERS, MAGNUS_MOMENT_PROBABLE_ERRORS, PITCH_DAMPING_PROBABLE_ERRORS, Spin73Coefficient,
     Spin73Estimate, Spin73Geometry, Spin73ProbableError, Spin73Warning, estimate_coefficients,
 };
+use openballistics::estimation::spin73::{magnus_moment_uncertainty, pitch_damping_uncertainty};
 use openballistics::estimation::{
     Body, BoundaryLayer, Curvature, DragEstimate, DragEstimateWarning, MassProperties, Profile,
     ProfileSegment, ProjectileGeometry, REPORT_MACH_NUMBERS, estimate_drag,
 };
 use openballistics::gravity::{NormalGravity, normal_gravity};
+use openballistics::stability::CoefficientKind;
 use openballistics::stability::{
     AerodynamicCoefficients, CoefficientTable, LinearStability, SpinProperties,
     StabilityParameters, Twist, YawCoefficientTable, linear_stability,
 };
+use openballistics::statistics::standard_deviation_from_probable_error;
 use openballistics::trajectory::{
     AdaptiveTolerances, BallisticCoefficient, HeightProfileWind, Integrator, Model, MuzzleVelocity,
     Projectile, RangeSegmentedWind, Shot, TrajectoryPoint, Wind, WindModel, YawOfRepose,
@@ -50,7 +53,10 @@ use openballistics::truing::{
     TruingResult, ballistic_coefficient_from_velocities,
 };
 use openballistics::uncertainty::{
-    Distribution, Impact, Input, Target, TargetShape, UncertainInputs, UncertaintyAnalysis,
+    CoefficientScale, CoefficientUncertainties, CoefficientUncertainty, Contribution, Deviate,
+    Distribution, ErrorBudget, FailedSamples, Impact, Input, MachCorrelation, MachProfile,
+    MonteCarloResult, SampleFailureKind, Sensitivity, Target, TargetShape, UncertainInputs,
+    UncertaintyAnalysis,
 };
 use openballistics::units::{
     Acceleration, Angle, AngularVelocity, ArealDensity, Density, Length, Mass, MomentOfInertia,
@@ -994,6 +1000,7 @@ fn main() -> Result<(), Error> {
     );
 
     analysis_scenarios(&mut out)?;
+    coefficient_uncertainty_scenarios(&mut out)?;
 
     println!("{}", Value::Object(out));
     Ok(())
@@ -1065,8 +1072,280 @@ fn input_name(input: Input) -> &'static str {
         Input::Windage => "windage",
         Input::Cant => "cant",
         Input::Range => "range",
+        Input::CoefficientTerm { .. } => "coefficientTerm",
         _ => "other",
     }
+}
+
+fn coefficient_name(kind: CoefficientKind) -> &'static str {
+    match kind {
+        CoefficientKind::SpinDamping => "spinDamping",
+        CoefficientKind::OverturningMoment => "overturningMoment",
+        CoefficientKind::LiftForce => "liftForce",
+        CoefficientKind::PitchDamping => "pitchDamping",
+        CoefficientKind::MagnusMoment => "magnusMoment",
+        CoefficientKind::MagnusForce => "magnusForce",
+        CoefficientKind::YawDrag => "yawDrag",
+        CoefficientKind::OverturningMomentYawTerm => "overturningMomentYawTerm",
+        CoefficientKind::PitchDampingForce => "pitchDampingForce",
+        _ => "other",
+    }
+}
+
+fn failure_kind(kind: SampleFailureKind) -> &'static str {
+    match kind {
+        SampleFailureKind::CoefficientPerturbation => "coefficientPerturbation",
+        SampleFailureKind::GyroscopicallyUnstable => "gyroscopicallyUnstable",
+        SampleFailureKind::YawOfRepose => "yawOfRepose",
+        SampleFailureKind::OutOfRange => "outOfRange",
+        SampleFailureKind::Integration => "integration",
+        SampleFailureKind::InvalidInput => "invalidInput",
+        _ => "other",
+    }
+}
+
+fn uncertainty_json(u: &CoefficientUncertainty) -> Value {
+    let profile = match u.profile().constant_value() {
+        Some(value) => json!(value),
+        None => json!(u.profile().points()),
+    };
+    json!({
+        "scale": match u.scale() {
+            CoefficientScale::Relative => "relative",
+            CoefficientScale::Absolute => "absolute",
+            _ => "other",
+        },
+        "profile": profile,
+        "acrossMach": match u.across_mach() {
+            MachCorrelation::Full => "full",
+            MachCorrelation::Independent => "independent",
+            _ => "other",
+        },
+        "deviate": match u.deviate() {
+            Deviate::Normal => json!({ "kind": "normal" }),
+            Deviate::Uniform { low, high } => json!({ "kind": "uniform", "low": low, "high": high }),
+            _ => json!({ "kind": "other" }),
+        },
+    })
+}
+
+/// The identification of a row of a coefficient term: its index, its
+/// coefficients and, for a deviate of one knot, the knot and its Mach
+/// number.
+fn term_json(row: &mut Map<String, Value>, input: Input, terms: &CoefficientUncertainties) {
+    let Input::CoefficientTerm { term, knot } = input else {
+        return;
+    };
+    row.insert("term".into(), json!(term));
+    if let Some(t) = terms.terms().get(term) {
+        row.insert(
+            "coefficients".into(),
+            json!(t.coefficients().map(coefficient_name).collect::<Vec<_>>()),
+        );
+        if let Some(knot) = knot {
+            row.insert("knot".into(), json!(knot));
+            if let Some(mach) = t.knot_mach_numbers().get(knot) {
+                row.insert("mach".into(), json!(mach));
+            }
+        }
+    }
+}
+
+fn monte_carlo_json(mc: &MonteCarloResult, quantiles: &[f64]) -> Result<Value, Error> {
+    let p = mc.hit_probability;
+    let percentiles: Vec<Value> = quantiles
+        .iter()
+        .map(|&q| {
+            let i = mc.percentile(q)?;
+            Ok(json!({ "quantile": q, "height": i.height.meters(), "windage": i.windage.meters() }))
+        })
+        .collect::<Result<_, Error>>()?;
+    let (fraction, interval) = mc.failure_fraction()?;
+    Ok(json!({
+        "impacts": mc.impacts.iter().map(impact_json).collect::<Vec<_>>(),
+        "mean": impact_json(&mc.mean),
+        "covariance": mc.covariance.map(|row| row.map(|c| c.square_meters())),
+        "hitProbability": {
+            "hits": p.hits,
+            "samples": p.samples,
+            "estimate": p.estimate,
+            "clopperPearson": [p.clopper_pearson.0, p.clopper_pearson.1],
+            "wilson": [p.wilson.0, p.wilson.1],
+            "confidenceLevel": p.confidence_level,
+            "failed": p.failed,
+        },
+        "percentiles": percentiles,
+        "samples": mc.samples,
+        "failures": mc.failures.iter().map(|f| json!({
+            "index": f.index,
+            "kind": failure_kind(f.kind),
+        })).collect::<Vec<_>>(),
+        "sampleIndices": mc.sample_indices,
+        "stabilityFlags": mc.stability_flags.iter().map(|f| json!({
+            "index": f.index,
+            "gyroscopicallyUnstable": f.gyroscopically_unstable,
+            "dynamicallyUnstable": f.dynamically_unstable,
+        })).collect::<Vec<_>>(),
+        "failureFraction": { "estimate": fraction, "clopperPearson": [interval.0, interval.1] },
+    }))
+}
+
+fn sensitivities_json(sensitivities: &[Sensitivity], terms: &CoefficientUncertainties) -> Value {
+    Value::Array(
+        sensitivities
+            .iter()
+            .map(|s| {
+                let mut row = Map::new();
+                row.insert("input".into(), json!(input_name(s.input)));
+                row.insert("mean".into(), json!(s.mean.si_value()));
+                row.insert(
+                    "standardDeviation".into(),
+                    json!(s.standard_deviation.si_value()),
+                );
+                row.insert(
+                    "heightPerStandardDeviation".into(),
+                    json!(s.height_per_standard_deviation.meters()),
+                );
+                row.insert(
+                    "windagePerStandardDeviation".into(),
+                    json!(s.windage_per_standard_deviation.meters()),
+                );
+                if let Some(e) = s.height_elasticity {
+                    row.insert("heightElasticity".into(), json!(e));
+                }
+                if let Some(e) = s.windage_elasticity {
+                    row.insert("windageElasticity".into(), json!(e));
+                }
+                row.insert(
+                    "heightDifferenceCheck".into(),
+                    json!(s.height_difference_check.meters()),
+                );
+                row.insert(
+                    "windageDifferenceCheck".into(),
+                    json!(s.windage_difference_check.meters()),
+                );
+                term_json(&mut row, s.input, terms);
+                Value::Object(row)
+            })
+            .collect(),
+    )
+}
+
+fn budget_json(budget: &ErrorBudget, terms: &CoefficientUncertainties) -> Value {
+    let contribution = |c: &Contribution| {
+        let mut row = Map::new();
+        row.insert("input".into(), json!(input_name(c.input)));
+        row.insert(
+            "heightVariance".into(),
+            json!(c.height_variance.square_meters()),
+        );
+        row.insert(
+            "windageVariance".into(),
+            json!(c.windage_variance.square_meters()),
+        );
+        row.insert("total".into(), json!(c.total.square_meters()));
+        row.insert("fraction".into(), json!(c.fraction));
+        term_json(&mut row, c.input, terms);
+        Value::Object(row)
+    };
+    json!({
+        "contributions": budget.contributions.iter().map(contribution).collect::<Vec<_>>(),
+        "heightVariance": budget.height_variance.square_meters(),
+        "windageVariance": budget.windage_variance.square_meters(),
+    })
+}
+
+/// Uncertain coefficient tables: shared, independent and uniform terms on
+/// the (arbitrary) tables of the modified point-mass scenario, with failed
+/// samples counted, and the uncertainties built from the SPIN-73 probable
+/// errors.
+fn coefficient_uncertainty_scenarios(out: &mut Map<String, Value>) -> Result<(), Error> {
+    let projectile = Projectile::from_mass_and_diameter(
+        table(Interpolation::MonotoneCubic)?,
+        Mass::from_grains(168.0),
+        Length::from_inches(0.308),
+        1.05,
+    )?
+    .with_spin(modified_point_mass_properties()?);
+    let shot = Shot::new(
+        projectile,
+        StandardAtmosphere::new(),
+        Velocity::from_feet_per_second(2650.0),
+    )
+    .with_elevation(Angle::from_milliradians(9.0))
+    .with_model(Model::ModifiedPointMass {
+        yaw_of_repose: YawOfRepose::LieskeReiter,
+    });
+    let terms = CoefficientUncertainties::new()
+        .with_shared(&[
+            (
+                CoefficientKind::LiftForce,
+                CoefficientUncertainty::relative(0.05),
+            ),
+            (
+                CoefficientKind::OverturningMoment,
+                CoefficientUncertainty::relative(0.05),
+            ),
+        ])
+        .with(
+            CoefficientKind::MagnusMoment,
+            CoefficientUncertainty::absolute_profile(
+                MachProfile::knots(&[(0.0, 0.2), (1.1, 0.15), (3.0, 0.1)]),
+                MachCorrelation::Independent,
+            ),
+        )
+        .with(
+            CoefficientKind::OverturningMoment,
+            CoefficientUncertainty::absolute(3.0).with_deviate(Deviate::Uniform {
+                low: 0.0,
+                high: 1.0,
+            }),
+        )
+        .with(
+            CoefficientKind::SpinDamping,
+            CoefficientUncertainty::relative_profile(
+                MachProfile::knots(&[(0.0, 0.1), (3.0, 0.2)]),
+                MachCorrelation::Full,
+            ),
+        );
+    let inputs = UncertainInputs::new().with_muzzle_velocity(Distribution::normal(
+        Velocity::from_feet_per_second(2650.0),
+        Velocity::from_meters_per_second(3.0),
+    ));
+    let target = Target::new(
+        Length::from_meters(400.0),
+        TargetShape::Circle {
+            radius: Length::from_meters(0.3),
+        },
+    )
+    .with_center(Length::from_meters(2.06), Length::from_meters(0.015));
+    let analysis = UncertaintyAnalysis::new(&shot, target, inputs)
+        .with_coefficient_uncertainties(terms.clone())
+        .with_failed_samples(FailedSamples::Count);
+    let mut rng = ChaCha20Rng::seed_from_u64(7);
+    let mc = analysis.monte_carlo(48, &mut || rng.next_u64())?;
+    out.insert(
+        "coefficientUncertainty".into(),
+        json!({
+            "monteCarlo": monte_carlo_json(&mc, &[0.05, 0.5, 0.95])?,
+            "sensitivities": sensitivities_json(&analysis.sensitivities()?, &terms),
+            "errorBudget": budget_json(&analysis.error_budget()?, &terms),
+            "nominalImpact": impact_json(&analysis.nominal_impact()?),
+        }),
+    );
+    out.insert(
+        "coefficientUncertaintySources".into(),
+        json!({
+            "pitchDampingFull": uncertainty_json(&pitch_damping_uncertainty(MachCorrelation::Full)?),
+            "pitchDampingIndependent":
+                uncertainty_json(&pitch_damping_uncertainty(MachCorrelation::Independent)?),
+            "magnusMomentFull": uncertainty_json(&magnus_moment_uncertainty(MachCorrelation::Full)?),
+            "magnusMomentIndependent":
+                uncertainty_json(&magnus_moment_uncertainty(MachCorrelation::Independent)?),
+            "standardDeviation": standard_deviation_from_probable_error(1.5)?,
+        }),
+    );
+    Ok(())
 }
 
 fn impact_json(i: &Impact) -> Value {
@@ -1182,74 +1461,18 @@ fn analysis_scenarios(out: &mut Map<String, Value>) -> Result<(), Error> {
         .with_confidence_level(0.9);
     let mut rng = ChaCha20Rng::seed_from_u64(42);
     let mc = analysis.monte_carlo(64, &mut || rng.next_u64())?;
-    let p = mc.hit_probability;
-    let percentiles: Vec<Value> = [0.05, 0.5, 0.95]
-        .iter()
-        .map(|&q| {
-            let i = mc.percentile(q)?;
-            Ok(json!({ "quantile": q, "height": i.height.meters(), "windage": i.windage.meters() }))
-        })
-        .collect::<Result<_, Error>>()?;
+    let no_terms = CoefficientUncertainties::new();
     out.insert(
         "monteCarlo".into(),
-        json!({
-            "impacts": mc.impacts.iter().map(impact_json).collect::<Vec<_>>(),
-            "mean": impact_json(&mc.mean),
-            "covariance": mc.covariance.map(|row| row.map(|c| c.square_meters())),
-            "hitProbability": {
-                "hits": p.hits,
-                "samples": p.samples,
-                "estimate": p.estimate,
-                "clopperPearson": [p.clopper_pearson.0, p.clopper_pearson.1],
-                "wilson": [p.wilson.0, p.wilson.1],
-                "confidenceLevel": p.confidence_level,
-            },
-            "percentiles": percentiles,
-        }),
+        monte_carlo_json(&mc, &[0.05, 0.5, 0.95])?,
     );
-    let sensitivities: Vec<Value> = analysis
-        .sensitivities()?
-        .iter()
-        .map(|s| {
-            let mut row = Map::new();
-            row.insert("input".into(), json!(input_name(s.input)));
-            row.insert("mean".into(), json!(s.mean.si_value()));
-            row.insert(
-                "standardDeviation".into(),
-                json!(s.standard_deviation.si_value()),
-            );
-            row.insert(
-                "heightPerStandardDeviation".into(),
-                json!(s.height_per_standard_deviation.meters()),
-            );
-            row.insert(
-                "windagePerStandardDeviation".into(),
-                json!(s.windage_per_standard_deviation.meters()),
-            );
-            if let Some(e) = s.height_elasticity {
-                row.insert("heightElasticity".into(), json!(e));
-            }
-            if let Some(e) = s.windage_elasticity {
-                row.insert("windageElasticity".into(), json!(e));
-            }
-            Value::Object(row)
-        })
-        .collect();
-    out.insert("sensitivities".into(), Value::Array(sensitivities));
-    let budget = analysis.error_budget()?;
+    out.insert(
+        "sensitivities".into(),
+        sensitivities_json(&analysis.sensitivities()?, &no_terms),
+    );
     out.insert(
         "errorBudget".into(),
-        json!({
-            "contributions": budget.contributions.iter().map(|c| json!({
-                "input": input_name(c.input),
-                "heightVariance": c.height_variance.square_meters(),
-                "windageVariance": c.windage_variance.square_meters(),
-                "total": c.total.square_meters(),
-                "fraction": c.fraction,
-            })).collect::<Vec<_>>(),
-            "heightVariance": budget.height_variance.square_meters(),
-            "windageVariance": budget.windage_variance.square_meters(),
-        }),
+        budget_json(&analysis.error_budget()?, &no_terms),
     );
     out.insert(
         "nominalImpact".into(),

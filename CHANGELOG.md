@@ -43,6 +43,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `openballistics-data`: `ReferenceProjectile::repeat_shot_scatter`
   (`RepeatShotScatter`: pooled standard deviation of the repeat shots and
   its degrees of freedom) and `node_scatter_uncertainty`.
+- JavaScript package: `coefficientUncertainties` and `failedSamples` on an
+  analysis; `failures`, `sampleIndices`, `stabilityFlags`, `samples` and
+  `failureFraction` on a Monte Carlo result; `standardDeviationFromProbableError`,
+  `spin73PitchDampingUncertainty`, `spin73MagnusMomentUncertainty`,
+  `referenceRepeatShotScatter` and `referenceNodeScatterUncertainty`; the
+  error kind `CoefficientPerturbationInvalid` (an `OutOfRangeError`).
 
 ### Changed
 
@@ -52,8 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fields `height_difference_check` and `windage_difference_check`,
   `MonteCarloResult` the new fields `samples`, `failures`,
   `sample_indices` and `stability_flags`, and `HitProbability` the new
-  field `failed`. Results for analyses
-  without coefficient terms are unchanged, bit for bit.
+  field `failed`. In the JavaScript package the corresponding objects gain the
+  same fields, and rows of `sensitivities` and of the error budget for a
+  coefficient term have the input name `"coefficientTerm"`. Results for
+  analyses without coefficient terms are unchanged, bit for bit.
 
 ## [0.10.0] - 2026-12-21
 

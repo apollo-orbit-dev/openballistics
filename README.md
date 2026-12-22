@@ -894,7 +894,12 @@ projectile, atmosphere, wind, sight geometry and integrator, and
 `convertBallisticCoefficient`, `muzzleVelocityAt`, `linearStability`,
 `linearStabilityFromParameters`, `aerodynamicJump`, `fitTruing`,
 `ballisticCoefficientFromVelocities`, `monteCarlo`, `sensitivities`,
-`errorBudget` and `nominalImpact` mirror the Rust functions. `monteCarlo`
+`errorBudget`, `nominalImpact`, `standardDeviationFromProbableError`,
+`spin73PitchDampingUncertainty`, `spin73MagnusMomentUncertainty`,
+`referenceRepeatShotScatter` and `referenceNodeScatterUncertainty` mirror
+the Rust functions. An analysis takes its uncertain coefficient tables as
+`coefficientUncertainties` and its treatment of failed samples as
+`failedSamples`. `monteCarlo`
 takes a numeric seed for its ChaCha20 generator. The reference projectile
 data are part of the package: `referenceProjectiles` lists the projectiles,
 `referenceData` returns everything held for one (report, physical
