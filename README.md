@@ -726,10 +726,16 @@ let terms = CoefficientUncertainties::new()
 figure is.** The same figure used as `Full` and as `Independent` gives
 results that differ by a factor of about √n for n knots that matter to the
 flight. Likewise, in the modified point-mass model with the classical yaw
-of repose the path depends on the lift force and overturning moment only
-through their ratio: a common error of both changes nothing, so errors of
-the two from one source belong in one shared term, and independent terms
-would show a spread that is not there.
+of repose and no yaw-dependent table (no yaw drag and no yaw term of the
+overturning moment), the path depends on the lift force and overturning
+moment coefficients only through their ratio: a common relative error of
+both then changes nothing, so errors of the two from one source belong in
+one shared term, and independent terms would show a spread that is not
+there. That holds for this form only. With the Lieske–Reiter or Bradley
+yaw of repose and a Magnus force or Magnus moment table (which enter
+those forms beside the overturning moment), with a yaw-dependent table,
+or in the six-degree-of-freedom model, the path does not depend on the
+ratio alone, and a common factor changes it.
 
 Sources of figures the library offers, each with its assumptions in its
 documentation:
@@ -740,8 +746,11 @@ documentation:
   the probable error divided by the upper quartile of the standard normal
   distribution, 0.6745). The report states the probable errors only; the
   normal distribution, and whether the error is `Full` or `Independent`
-  across Mach number (the caller chooses), are assumptions. They are
-  statistics of the report's own comparison projectiles of 20 mm and more.
+  across Mach number (the caller chooses), are assumptions. The probable
+  errors are statistics of the report's fits, with the number of data
+  points its Table 1 gives for each (63 or 78 for the damping moment, 59
+  or 72 for the Magnus moment); the report does not state the calibres of
+  those data. Its sample cases are projectiles of 20 mm to 175 mm.
 - `openballistics-data`: `ReferenceProjectile::repeat_shot_scatter` pools
   the scatter of the repeat shots of a measured coefficient about the
   means of their nodes and reports its degrees of freedom, which are few
@@ -763,20 +772,43 @@ left without an uncertainty.
 
 A sample is rejected only when the solver itself rejects it (for example a
 gyroscopically unstable sample in the modified point-mass model, or a
-perturbed table that is not finite). By default the first such sample ends
-the analysis with its error. With `FailedSamples::Count` the failures are
-recorded with their sample numbers and causes, counted as misses in the
-hit probability, and left out of the mean, covariance and percentiles,
-which then describe the successful samples only;
+perturbed table that is not finite). By default (`FailedSamples::Abort`)
+the first such sample ends the analysis with its error. With
+`FailedSamples::Count` the failures are recorded with their sample numbers
+and causes, counted as not hits, and left out of the mean, covariance and
+percentiles, which then describe the successful samples only;
 `MonteCarloResult::failure_fraction` gives their fraction with a
-confidence interval. With coefficient terms, the result also lists the
-samples in which the linear theory's gyroscopic or dynamic stability
-condition fails at the muzzle or at the target although the model ran.
+confidence interval. The reported hit probability is then the fraction of
+all samples that were computed and hit, an estimate of the probability
+that a shot is computed and hits.
 
-Sensitivities to a coefficient term are per unit of its deviate, one row
-per term (`Full`) or per knot (`Independent`); the error budget has one
-row per term. Every sensitivity carries an indication of the error of its
-central difference.
+The two settings differ in what they compute at the centre (every input
+at its mean). Under `Count` the impact at the centre is computed first and
+its failure ends the analysis. Under `Abort` a Monte Carlo analysis
+computes the samples only, so a configuration that fails at its centre
+but for none of the samples drawn returns a result. The nominal impact,
+the sensitivities and the error budget always evaluate the centre.
+
+With coefficient terms, the result also lists the samples that ran
+although a stability criterion of the linear theory fails
+(`stability_flags`). The criteria use the zero-yaw coefficients at the
+muzzle and at the target only: an instability that occurs only between
+the two is not flagged. A criterion that cannot be formed is reported as
+not evaluated, not as passed: `gyroscopically_unstable_samples` and
+`dynamically_unstable_samples` are `None` (absent in JavaScript) then, and
+the dynamic criterion needs pitch damping and Magnus moment tables, which
+measured data often lack. A flag reports the linear criterion, not a
+failed trajectory: for a bullet whose measured zero-yaw coefficients put
+the dynamic stability factor outside the stable band, and which flies
+with a small limit-cycle yaw (as McCoy describes for the .308 in, 168
+grain match bullet, *Modern Exterior Ballistics*, §9.5, Example 9.1),
+essentially every sample is flagged.
+
+Sensitivities to a coefficient term are the change of the impact per
+standard deviation of the term's random deviate (1 for a normal deviate,
+(high − low)/√12 for a uniform one), one row per term (`Full`) or per
+knot (`Independent`); the error budget has one row per term. Every
+sensitivity carries an indication of the error of its central difference.
 
 ### Atmosphere
 
@@ -1120,7 +1152,18 @@ serve `examples/typescript` and open `browser.html` to run it in a browser.
   substantially, and a perturbation of a table's nodes cannot represent an
   error in the shape of the curve between them. The uncertainty of the
   zero-yaw drag by Mach regime is not offered; only the
-  ballistic-coefficient scale is.
+  ballistic-coefficient scale is. The stability flags of an analysis look
+  at the muzzle and the target only, with zero-yaw coefficients.
+- A sensitivity is a derivative, and a table with the shape-preserving
+  cubic interpolation has points without one: where two neighbouring
+  nodes are equal and a term moves one against the other (an independent,
+  non-constant or absolute term), the slope of the curve responds
+  differently on the two sides. The central difference there is the mean
+  of the two one-sided derivatives, the sensitivity's difference check is
+  half their difference (as large as the asymmetry, where at a smooth
+  point it is about a millionth of the second-order variation), and the
+  error budget row built from it is unreliable. Tables with linear
+  interpolation have no such points.
 - The reference projectile data are spark-range measurements at the Mach
   numbers and yaw levels that were fired, with round-to-round scatter and
   mostly one round per node; tables are not extrapolated beyond the

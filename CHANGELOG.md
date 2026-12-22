@@ -31,7 +31,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MonteCarloResult::stability_flags` (`StabilityFlag`): with coefficient
   terms, the samples whose trajectory ran although the linear theory's
   gyroscopic or dynamic stability condition fails at the muzzle or at the
-  target.
+  target. `gyroscopically_unstable_samples` and
+  `dynamically_unstable_samples` give the counts, and are `None` where a
+  criterion could not be formed (for example without a pitch damping
+  table): not evaluated is reported apart from none flagged.
+- With the `serde` feature, `CoefficientUncertainties`, `CoefficientTerm`,
+  `CoefficientUncertainty`, `MachProfile`, `CoefficientScale`,
+  `MachCorrelation` and `Deviate` are serializable; deserialization
+  validates them by the rules of an analysis.
 - `stability::CoefficientKind`, `SpinProperties::coefficient_table` and
   `Error::CoefficientPerturbationInvalid` (a perturbed table that is not
   finite).
@@ -44,8 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`RepeatShotScatter`: pooled standard deviation of the repeat shots and
   its degrees of freedom) and `node_scatter_uncertainty`.
 - JavaScript package: `coefficientUncertainties` and `failedSamples` on an
-  analysis; `failures`, `sampleIndices`, `stabilityFlags`, `samples` and
-  `failureFraction` on a Monte Carlo result; `standardDeviationFromProbableError`,
+  analysis; `failures`, `sampleIndices`, `stabilityFlags`,
+  `gyroscopicallyUnstableSamples`, `dynamicallyUnstableSamples` (absent
+  where not evaluated), `samples` and `failureFraction` on a Monte Carlo
+  result; `standardDeviationFromProbableError`,
   `spin73PitchDampingUncertainty`, `spin73MagnusMomentUncertainty`,
   `referenceRepeatShotScatter` and `referenceNodeScatterUncertainty`; the
   error kind `CoefficientPerturbationInvalid` (an `OutOfRangeError`).

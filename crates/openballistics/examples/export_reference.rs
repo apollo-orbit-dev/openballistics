@@ -1161,7 +1161,7 @@ fn monte_carlo_json(mc: &MonteCarloResult, quantiles: &[f64]) -> Result<Value, E
         })
         .collect::<Result<_, Error>>()?;
     let (fraction, interval) = mc.failure_fraction()?;
-    Ok(json!({
+    let mut result = json!({
         "impacts": mc.impacts.iter().map(impact_json).collect::<Vec<_>>(),
         "mean": impact_json(&mc.mean),
         "covariance": mc.covariance.map(|row| row.map(|c| c.square_meters())),
@@ -1187,7 +1187,17 @@ fn monte_carlo_json(mc: &MonteCarloResult, quantiles: &[f64]) -> Result<Value, E
             "dynamicallyUnstable": f.dynamically_unstable,
         })).collect::<Vec<_>>(),
         "failureFraction": { "estimate": fraction, "clopperPearson": [interval.0, interval.1] },
-    }))
+    });
+    // A criterion that was not evaluated has no count: the key is absent.
+    if let Some(object) = result.as_object_mut() {
+        if let Some(count) = mc.gyroscopically_unstable_samples {
+            object.insert("gyroscopicallyUnstableSamples".into(), json!(count));
+        }
+        if let Some(count) = mc.dynamically_unstable_samples {
+            object.insert("dynamicallyUnstableSamples".into(), json!(count));
+        }
+    }
+    Ok(result)
 }
 
 fn sensitivities_json(sensitivities: &[Sensitivity], terms: &CoefficientUncertainties) -> Value {

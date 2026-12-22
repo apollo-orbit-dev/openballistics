@@ -82,6 +82,22 @@
 //! deviation) can have a difference of the size of the integration noise
 //! with the default integrator tolerances; the indication shows it.
 //!
+//! A sensitivity is a derivative, and the impact is not differentiable in
+//! every input everywhere. The case that arises here: a table with the
+//! shape-preserving cubic interpolation
+//! ([`crate::drag::Interpolation::MonotoneCubic`]) takes its slope at a
+//! node from the two secants beside it, and sets it to zero where they
+//! differ in sign. Where a term moves one node against its neighbour (an
+//! independent term, a profile that is not constant, an absolute term) and
+//! two neighbouring nodes are equal at the centre, so that a secant
+//! changes sign there, the interpolated curve has different slopes with
+//! respect to the node value on the two sides. The central difference
+//! then gives the mean of the two one-sided derivatives, and the
+//! indication above is half their difference: it is as large as the
+//! asymmetry, and says that no single derivative exists. The error budget
+//! built from such a row is correspondingly unreliable. A table with
+//! linear interpolation has no such points.
+//!
 //! # Uncertain coefficient tables
 //!
 //! [`UncertaintyAnalysis::with_coefficient_uncertainties`] makes the
@@ -156,10 +172,42 @@
 //! completes: failures are listed by sample number and kind, a failed
 //! sample counts as not a hit, and the mean, covariance and percentiles
 //! are those of the samples that succeeded, conditional on success (see
-//! [`MonteCarloResult`] and [`HitProbability`]). With uncertain
-//! coefficient tables, samples that succeed but that the linear theory
-//! calls unstable at the muzzle or at the target are listed as well
-//! ([`StabilityFlag`]).
+//! [`MonteCarloResult`] and [`HitProbability`]).
+//!
+//! What is computed at the centre (every input and deviate at its mean)
+//! differs between the two. Under `Count` the impact at the centre is
+//! computed before any sample, and its failure ends the analysis with
+//! that error: a configuration that fails at its centre is an input
+//! error, not a statistical event. Under `Abort` a Monte Carlo analysis
+//! computes the samples only, as it always has: the centre is not
+//! evaluated, so a configuration that fails at its centre but none of
+//! whose drawn samples fails returns a result.
+//! [`UncertaintyAnalysis::nominal_impact`],
+//! [`UncertaintyAnalysis::sensitivities`] and
+//! [`UncertaintyAnalysis::error_budget`] always evaluate the centre and
+//! return its error, under either setting.
+//!
+//! # Stability flags
+//!
+//! With uncertain coefficient tables, samples that succeed but that the
+//! linear theory of yawing motion calls unstable are listed
+//! ([`StabilityFlag`]). The criteria are formed from the **zero-yaw
+//! coefficients at the muzzle and at the target only**: a sample that is
+//! unstable only between the two is not flagged. A criterion that cannot
+//! be formed is reported as not evaluated, not as passed
+//! ([`MonteCarloResult::dynamically_unstable_samples`] is `None`): the
+//! dynamic criterion needs the pitch damping and Magnus moment tables as
+//! well as the lift force and overturning moment.
+//!
+//! A flag reports the linear criterion, not a failed trajectory. A
+//! projectile whose measured zero-yaw coefficients put its dynamic
+//! stability factor outside the stable band has every sample flagged, or
+//! nearly: such a bullet flies with a small limit-cycle yaw set by the
+//! growth of the Magnus moment with yaw, which the zero-yaw criterion
+//! does not contain. McCoy's .308 in, 168 grain match bullet is the
+//! example (*Modern Exterior Ballistics*, §9.5, Example 9.1: a slow-mode
+//! growth from the nonlinear Magnus moment, not a gyroscopic
+//! instability; §13.7 treats the limit cycle).
 
 use alloc::vec::Vec;
 
@@ -690,12 +738,23 @@ pub struct Impact {
 
 /// The hit probability estimated by Monte Carlo.
 ///
+/// `estimate` is k/N: the fraction of the N samples attempted whose
+/// trajectory succeeded and whose impact is inside the target. The
+/// intervals are those of a binomial proportion with k successes in N
+/// trials, and express the Monte Carlo sampling error of that proportion
+/// only.
+///
 /// With [`FailedSamples::Count`] a sample whose trajectory failed is
 /// counted as not a hit: the model cannot vouch for a hit it could not
-/// compute. The estimate k/N is then a lower bound of the hit probability
-/// under the stated input distributions, and (k + `failed`)/N the upper
-/// bound, reached if every failed sample would have hit. The intervals are
-/// those of k hits in N samples.
+/// compute. k/N then estimates the probability that a shot is computed
+/// **and** hits, which is no greater than the probability of a hit under
+/// the stated input distributions. Within the sample, k/N and
+/// (k + `failed`)/N are the smallest and the largest fraction of hits
+/// that the failed samples leave possible (none of them a hit, all of
+/// them hits); they bracket the estimate that would have been obtained
+/// had every trajectory been computable, and are not bounds of the
+/// probability itself, which the intervals address only for the
+/// proportion k/N.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
@@ -743,7 +802,10 @@ impl HitProbability {
 #[non_exhaustive]
 pub enum FailedSamples {
     /// The first failed sample ends the analysis with its error (the
-    /// default). Nothing is dropped.
+    /// default). Nothing is dropped. A Monte Carlo analysis computes the
+    /// samples only: the impact with every input at its mean is not
+    /// evaluated, so a configuration that fails there, but for none of
+    /// the samples drawn, returns a result.
     #[default]
     Abort,
     /// Failed samples are counted and the analysis completes. The impact
@@ -840,8 +902,23 @@ pub struct SampleFailure {
 /// the statistics: the modified point-mass model computes a quasi-steady
 /// yaw of repose whether or not the yawing motion is damped, and the
 /// six-degree-of-freedom model integrates an unstable motion as it does a
-/// stable one. The flag says that the model's result for the sample rests
-/// on a motion the linear theory does not expect to stay small.
+/// stable one. The flag reports the linear criterion, not a failed
+/// trajectory.
+///
+/// The criteria use the zero-yaw coefficients of the sample's (perturbed)
+/// tables at two points only, the muzzle and the target. A sample that is
+/// unstable only between them is not flagged. A projectile whose
+/// zero-yaw coefficients give a dynamic stability factor outside the
+/// stable band, and which in fact flies with a small limit-cycle yaw
+/// because its Magnus moment grows with yaw (McCoy §9.5, Example 9.1, for
+/// the .308 in, 168 grain match bullet; §13.7), is flagged in essentially
+/// every sample.
+///
+/// A field is `true` only where its criterion was formed and fails. Where
+/// a criterion cannot be formed (see
+/// [`MonteCarloResult::dynamically_unstable_samples`]) it is `false` here
+/// without having been evaluated; the counts of the result make the
+/// distinction.
 ///
 /// **Experimental.**
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -883,7 +960,10 @@ pub struct MonteCarloResult {
     pub covariance: [[Area; 2]; 2],
     /// The hit probability.
     pub hit_probability: HitProbability,
-    /// The number of samples attempted.
+    /// The number of samples attempted, failed ones included: the same
+    /// number as [`HitProbability::samples`] of `hit_probability`, repeated
+    /// here because the failure fraction and the sample numbers refer to
+    /// it.
     #[cfg_attr(feature = "serde", serde(default))]
     pub samples: u64,
     /// The samples whose trajectory failed, in sampling order (empty with
@@ -894,16 +974,35 @@ pub struct MonteCarloResult {
     /// failed; empty when none did (impact i is then sample i).
     #[cfg_attr(feature = "serde", serde(default))]
     pub sample_indices: Vec<usize>,
-    /// The successful samples that the linear theory calls unstable at the
-    /// muzzle or at the target, in sampling order. Evaluated only in an
-    /// analysis with uncertain coefficient tables, and only where the
-    /// projectile's tables define the quantities (see [`StabilityFlag`]):
-    /// an empty list does not show that every sample is stable when those
-    /// tables are missing or do not cover the Mach numbers, and a sample
-    /// that is unstable only between the muzzle and the target is not
-    /// flagged.
+    /// The successful samples in which a criterion of the linear theory
+    /// was formed and fails at the muzzle or at the target, in sampling
+    /// order (see [`StabilityFlag`] for what a flag does and does not
+    /// say). The criteria are evaluated only in an analysis with uncertain
+    /// coefficient tables. An empty list does not by itself show that
+    /// every sample is stable: see the two counts below.
     #[cfg_attr(feature = "serde", serde(default))]
     pub stability_flags: Vec<StabilityFlag>,
+    /// The number of successful samples whose gyroscopic stability factor
+    /// is positive and at most 1 at the muzzle or at the target, or `None`
+    /// if the criterion was **not evaluated**: the analysis has no
+    /// uncertain coefficient table, or in some successful sample the
+    /// factor could not be formed at both points (no spin rate, because
+    /// the projectile has no spin damping table and the model is not the
+    /// six-degree-of-freedom one; no overturning moment table, or one that
+    /// does not cover the Mach number or is zero there; no air density).
+    /// `Some(0)` says that the factor was formed at both points of every
+    /// successful sample and exceeded 1 (or was negative) each time.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub gyroscopically_unstable_samples: Option<usize>,
+    /// The number of successful samples in which the dynamic stability
+    /// criterion fails at the muzzle or at the target, or `None` if it was
+    /// **not evaluated**: the analysis has no uncertain coefficient table,
+    /// or in some successful sample the criterion could not be formed at
+    /// both points. Besides what the gyroscopic factor needs, it needs the
+    /// lift force, pitch damping and Magnus moment tables, covering the
+    /// Mach number; without any one of them it is never formed.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub dynamically_unstable_samples: Option<usize>,
 }
 
 impl MonteCarloResult {
@@ -1065,8 +1164,11 @@ pub struct Sensitivity {
     /// the value, plus 5 × 10⁻⁴ of the second-order variation |y″|σ² over
     /// one σ. A check that is not small beside the value means that the
     /// value is limited by integration noise (tighten the shot's
-    /// integrator tolerances) or that the impact is strongly non-linear in
-    /// the input.
+    /// integrator tolerances), that the impact is strongly non-linear in
+    /// the input, or that it has no derivative there: at a kink, with
+    /// one-sided derivatives s₊ and s₋, the value is σ(s₊ + s₋)/2 and this
+    /// check σ|s₊ − s₋|/2 (see the module documentation for where a table
+    /// with shape-preserving cubic interpolation has one).
     #[cfg_attr(feature = "serde", serde(default = "zero_length"))]
     pub height_difference_check: Length,
     /// The same indication for `windage_per_standard_deviation`.
@@ -1291,17 +1393,21 @@ impl<'s, D: DragModel, A: Atmosphere, W: WindModel> UncertaintyAnalysis<'s, D, A
             value: distance.meters(),
             expected: "a distance reached by the trajectory",
         };
-        if checks && distance.meters() > 0.0 {
-            let (points, flags) =
-                shot.trajectory_with_linear_checks(&[Length::from_meters(0.0), distance])?;
-            let point = points.get(1).ok_or(unreached)?;
-            let check = flags
-                .iter()
-                .fold(LinearCheck::default(), |all, c| LinearCheck {
-                    gyroscopically_unstable: all.gyroscopically_unstable
-                        || c.gyroscopically_unstable,
-                    dynamically_unstable: all.dynamically_unstable || c.dynamically_unstable,
-                });
+        if checks {
+            // The muzzle and the target; a target at the muzzle is one
+            // point.
+            let muzzle = [Length::from_meters(0.0), distance];
+            let ranges = if distance.meters() > 0.0 {
+                muzzle.get(..)
+            } else {
+                muzzle.get(1..)
+            }
+            .unwrap_or_default();
+            let (points, flags) = shot.trajectory_with_linear_checks(ranges)?;
+            let point = points.last().ok_or(unreached)?;
+            let mut each = flags.iter().copied();
+            let first = each.next().unwrap_or_default();
+            let check = each.fold(first, LinearCheck::with);
             return Ok(Outcome {
                 impact: Impact {
                     height: point.height_above_line_of_sight,
@@ -1403,7 +1509,8 @@ impl<'s, D: DragModel, A: Atmosphere, W: WindModel> UncertaintyAnalysis<'s, D, A
         let mut impacts = Vec::with_capacity(samples.min(1 << 16));
         let mut indices = Vec::new();
         let mut failures = Vec::new();
-        let mut stability_flags = Vec::new();
+        let mut stability_flags: Vec<StabilityFlag> = Vec::new();
+        let (mut gyroscopic_evaluated, mut dynamic_evaluated) = (0_usize, 0_usize);
         let mut hits = 0_u64;
         for index in 0..samples {
             let mut values = [None; 12];
@@ -1427,11 +1534,15 @@ impl<'s, D: DragModel, A: Atmosphere, W: WindModel> UncertaintyAnalysis<'s, D, A
             if self.target.contains(&outcome.impact) {
                 hits += 1;
             }
-            if outcome.check.gyroscopically_unstable || outcome.check.dynamically_unstable {
+            let gyroscopic = outcome.check.gyroscopically_unstable;
+            let dynamic = outcome.check.dynamically_unstable;
+            gyroscopic_evaluated += usize::from(gyroscopic.is_some());
+            dynamic_evaluated += usize::from(dynamic.is_some());
+            if gyroscopic == Some(true) || dynamic == Some(true) {
                 stability_flags.push(StabilityFlag {
                     index,
-                    gyroscopically_unstable: outcome.check.gyroscopically_unstable,
-                    dynamically_unstable: outcome.check.dynamically_unstable,
+                    gyroscopically_unstable: gyroscopic == Some(true),
+                    dynamically_unstable: dynamic == Some(true),
                 });
             }
             impacts.push(outcome.impact);
@@ -1448,6 +1559,7 @@ impl<'s, D: DragModel, A: Atmosphere, W: WindModel> UncertaintyAnalysis<'s, D, A
         if failures.is_empty() {
             indices = Vec::new();
         }
+        let successful = impacts.len();
         let n = impacts.len() as f64;
         let mean_h = impacts.iter().map(|i| i.height.meters()).sum::<f64>() / n;
         let mean_w = impacts.iter().map(|i| i.windage.meters()).sum::<f64>() / n;
@@ -1490,6 +1602,18 @@ impl<'s, D: DragModel, A: Atmosphere, W: WindModel> UncertaintyAnalysis<'s, D, A
             samples: trials,
             failures,
             sample_indices: indices,
+            gyroscopically_unstable_samples: (gyroscopic_evaluated == successful).then(|| {
+                stability_flags
+                    .iter()
+                    .filter(|f| f.gyroscopically_unstable)
+                    .count()
+            }),
+            dynamically_unstable_samples: (dynamic_evaluated == successful).then(|| {
+                stability_flags
+                    .iter()
+                    .filter(|f| f.dynamically_unstable)
+                    .count()
+            }),
             stability_flags,
         })
     }

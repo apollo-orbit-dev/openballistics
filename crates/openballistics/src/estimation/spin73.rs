@@ -1627,10 +1627,13 @@ fn probable_error_uncertainty(
 ///   deviation is the probable error divided by 0.6745
 ///   ([`standard_deviation_from_probable_error`]); the report states no
 ///   distribution;
-/// - that the figure, a statistic of the residuals of the report's own
-///   comparison projectiles (63 to 78 data points), applies to the
-///   projectile at hand. Nothing in the report makes it the error for a
-///   small-arms bullet;
+/// - that the figure, a statistic of the report's fit to its data (63 to
+///   78 data points at these Mach numbers, by its Table 1, p. 28),
+///   applies to the projectile at hand. The report does not state the
+///   calibres of the data behind the fit; its sample cases are thirteen
+///   projectiles of 20 mm to 175 mm (the titles of its Tables 2 to 15).
+///   Nothing in the report makes the figure the error for a small-arms
+///   bullet;
 /// - the **linear interpolation** between the report's Mach numbers;
 /// - the **correlation across Mach number**, which is a required argument
 ///   because the report says nothing about how the residuals of one
@@ -1672,8 +1675,8 @@ pub fn pitch_damping_uncertainty(
 ///
 /// As [`pitch_damping_uncertainty`], with the same assumptions of this
 /// library (the reading of "probable error", normality, the applicability
-/// of a statistic of the report's 59 to 72 data points to the projectile
-/// at hand, linear interpolation between the report's Mach numbers, and
+/// of a statistic of the report's fit to 59 to 72 data points to the
+/// projectile at hand, linear interpolation between the report's Mach numbers, and
 /// the correlation across Mach number as a required argument). The knots
 /// are at Mach 0.8, 0.95, 1.1, 1.2, 1.5, 2.0 and 2.5, with standard
 /// deviations from about 0.133 down to 0.089 in this library's

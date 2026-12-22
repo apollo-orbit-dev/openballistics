@@ -277,6 +277,17 @@ describe("uncertain coefficient tables", () => {
     expect(a.failures).toEqual([]);
     expect(a.sampleIndices).toEqual([]);
     expect(a.stabilityFlags).toEqual([]);
+    // The gyroscopic criterion was formed in every sample and never
+    // failed; the dynamic one cannot be formed without pitch damping and
+    // Magnus moment tables: not evaluated, which is not a count of zero.
+    expect(a.gyroscopicallyUnstableSamples).toBe(0);
+    expect(a.dynamicallyUnstableSamples).toBeUndefined();
+    expect("dynamicallyUnstableSamples" in a).toBe(false);
+    // Without coefficient terms neither is evaluated.
+    const plain = monteCarlo(analysis([]), 10, 99);
+    expect(plain.gyroscopicallyUnstableSamples).toBeUndefined();
+    expect(plain.dynamicallyUnstableSamples).toBeUndefined();
+    expect(plain.samples).toBe(plain.hitProbability.samples);
     expect(a.hitProbability.failed).toBe(0);
     expect(a.failureFraction.estimate).toBe(0);
     expect(a.failureFraction.clopperPearson[0]).toBe(0);

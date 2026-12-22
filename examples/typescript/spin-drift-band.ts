@@ -19,9 +19,10 @@
 //   estimates (R. H. Whyte, Picatinny Arsenal Technical Report 4588, 1973)
 //   for an ILLUSTRATIVE geometry, not the measured shape of this bullet.
 //   The uncertainty of the Magnus moment is the SPIN-73 report's probable
-//   error, a statistic of that report's own comparison projectiles, which
-//   are much larger than a rifle bullet; the normal distribution is this
-//   library's assumption.
+//   error, a statistic of that report's fit to its data (59 to 72 data
+//   points, by its Table 1); the report's sample cases are projectiles
+//   of 20 mm to 175 mm, much larger than a rifle bullet. The normal
+//   distribution is this library's assumption.
 // - the uncertainties of the spin damping and Magnus force coefficients
 //   are THIS EXAMPLE'S OWN ASSUMPTIONS: no source gives a figure.
 // - the drag is the G7 function with a form factor of 1, an illustrative
@@ -152,9 +153,14 @@ for (const [label, acrossMach] of cases) {
   const result = monteCarlo(analysis, 2000, 2024, [0.05, 0.5, 0.95]);
   const quantiles = result.percentiles.map((p) => cm(p.windage)).join(", ");
   console.log(`  5 %, 50 %, 95 % of ${result.samples} samples: ${quantiles} cm`);
+  // The linear criteria at the muzzle and at the target. No pitch damping
+  // table is given here, so the dynamic criterion cannot be formed: it is
+  // reported as not evaluated, which is not the same as none flagged.
+  const count = (flagged: number | undefined): string => (flagged === undefined ? "not evaluated" : String(flagged));
+  console.log(`  samples the model rejected: ${result.failures.length}`);
   console.log(
-    `  samples the model rejected: ${result.failures.length}; ` +
-      `flagged unstable by the linear theory: ${result.stabilityFlags.length}`,
+    `  linear theory, samples flagged: gyroscopic ${count(result.gyroscopicallyUnstableSamples)}; ` +
+      `dynamic ${count(result.dynamicallyUnstableSamples)}`,
   );
   const budget = errorBudget(analysis);
   console.log("  share of the linearised variance of the drift:");

@@ -1030,6 +1030,14 @@ pub struct MonteCarloOutput {
     pub sample_indices: Vec<usize>,
     /// Successful samples that the linear theory calls unstable.
     pub stability_flags: Vec<StabilityFlagOutput>,
+    /// How many successful samples fail the gyroscopic criterion; absent
+    /// when it was not evaluated.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gyroscopically_unstable_samples: Option<usize>,
+    /// How many successful samples fail the dynamic criterion; absent
+    /// when it was not evaluated.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dynamically_unstable_samples: Option<usize>,
     /// The fraction of failed samples with its interval.
     pub failure_fraction: FailureFractionOutput,
 }
@@ -1060,6 +1068,8 @@ fn monte_carlo_output(
                 dynamically_unstable: f.dynamically_unstable,
             })
             .collect(),
+        gyroscopically_unstable_samples: r.gyroscopically_unstable_samples,
+        dynamically_unstable_samples: r.dynamically_unstable_samples,
         failure_fraction: FailureFractionOutput {
             estimate: fraction,
             clopper_pearson: [interval.0, interval.1],

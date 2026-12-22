@@ -920,7 +920,9 @@ export function standardDeviationFromProbableError(probableError: number): numbe
  * This library assumes: that a probable error is the deviation exceeded
  * with probability one half and the error is normal (hence the division
  * by 0.6745, {@link standardDeviationFromProbableError}); that a statistic
- * of the report's own comparison projectiles applies to the projectile at
+ * of the report's fit to its data (63 to 78 data points, by its Table 1;
+ * the report does not state the calibres of those data, and its sample
+ * cases are projectiles of 20 mm to 175 mm) applies to the projectile at
  * hand; and linear interpolation between the report's Mach numbers. The
  * correlation across Mach number is a required argument because the
  * report says nothing about it.

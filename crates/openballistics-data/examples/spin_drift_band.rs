@@ -21,9 +21,10 @@
 //!   1973) for an ILLUSTRATIVE geometry, not the measured shape of this
 //!   bullet (the report's dimensions are not part of the data). The
 //!   uncertainty of the Magnus moment is the SPIN-73 report's probable
-//!   error, a statistic of that report's own comparison projectiles,
-//!   which are much larger than a rifle bullet; the normal distribution
-//!   is this library's assumption.
+//!   error, a statistic of that report's fit to its data (59 to 72 data
+//!   points, by its Table 1); the report's sample cases are projectiles
+//!   of 20 mm to 175 mm, much larger than a rifle bullet. The normal
+//!   distribution is this library's assumption.
 //! - the uncertainties of the spin damping and Magnus force coefficients
 //!   are THIS EXAMPLE'S OWN ASSUMPTIONS: no source gives a figure.
 //! - the drag is the G7 function with a form factor of 1, an illustrative
@@ -201,10 +202,18 @@ fn main() -> Result<(), openballistics_data::Error> {
             cm(0.5)?,
             cm(0.95)?
         );
+        // The linear criteria at the muzzle and at the target. No pitch
+        // damping table is given here, so the dynamic criterion cannot be
+        // formed: it is reported as not evaluated, which is not the same
+        // as none flagged.
+        let count = |flagged: Option<usize>| {
+            flagged.map_or_else(|| "not evaluated".to_string(), |n| n.to_string())
+        };
+        println!("  samples the model rejected: {}", result.failures.len());
         println!(
-            "  samples the model rejected: {}; flagged unstable by the linear theory: {}",
-            result.failures.len(),
-            result.stability_flags.len()
+            "  linear theory, samples flagged: gyroscopic {}; dynamic {}",
+            count(result.gyroscopically_unstable_samples),
+            count(result.dynamically_unstable_samples)
         );
         let budget = analysis.error_budget()?;
         println!("  share of the linearised variance of the drift:");

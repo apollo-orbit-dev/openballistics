@@ -1034,6 +1034,21 @@ export type CoefficientDeviate =
  * The perturbation w(M) acts on the node values of the table, which keeps
  * its Mach numbers and its interpolation: a node C at Mach M becomes
  * C (1 + w(M)) for `"relative"` and C + w(M) for `"absolute"`.
+ *
+ * The factor 1 + w of a relative term is not restricted. A normal deviate
+ * of this library is at most √(2 × 53 ln 2) = 8.57 in magnitude (the
+ * Box–Muller transform of a uniform deviate of 53 bits), so with a normal
+ * deviate and a relative profile of 1/8.57 = 0.117 or more the factor can
+ * reach zero or reverse the sign of the coefficient in a sample; both
+ * figures depend on that generator of deviates and on nothing else. What
+ * happens to such a sample is decided by the trajectory model alone,
+ * like any other sample.
+ *
+ * In a table with the shape-preserving cubic interpolation, a term that
+ * moves one node against a neighbour of equal value changes the slope of
+ * the curve differently on the two sides: the impact then has no single
+ * derivative with respect to that deviate (see the difference checks of
+ * {@link Sensitivity}).
  */
 export interface CoefficientUncertainty {
   /** A fraction of the coefficient (0.1 is ten percent), or coefficient units. */
@@ -1098,8 +1113,13 @@ export interface UncertaintyAnalysis {
    * default): the first one ends the run with its error. `"count"`: the
    * run completes and lists the failures; a failed sample counts as not a
    * hit, and the mean, covariance and percentiles are those of the
-   * samples that succeeded. The impact with every input at its mean is
-   * computed first, and its failure is an error under either setting.
+   * samples that succeeded; the impact with every input at its mean is
+   * then computed first, and its failure ends the run with that error.
+   * Under `"abort"` a Monte Carlo run computes the samples only: the
+   * impact at the means is not evaluated, so a configuration that fails
+   * there but for none of the samples drawn returns a result.
+   * {@link nominalImpact}, {@link sensitivities} and {@link errorBudget}
+   * always evaluate the impact at the means, under either setting.
    * Experimental.
    */
   readonly failedSamples?: "abort" | "count";
@@ -1113,9 +1133,15 @@ export interface Impact {
   readonly windage: number;
 }
 
-/** The hit probability of a Monte Carlo analysis. */
+/**
+ * The hit probability of a Monte Carlo analysis. The intervals are those
+ * of a binomial proportion with `hits` successes in `samples` trials:
+ * they express the Monte Carlo sampling error of `estimate` only.
+ */
 export interface HitProbability {
+  /** The number of samples whose trajectory succeeded and whose impact is inside the target. */
   readonly hits: number;
+  /** The number of samples attempted, failed ones included. */
   readonly samples: number;
   /** hits / samples. */
   readonly estimate: number;
@@ -1126,9 +1152,14 @@ export interface HitProbability {
   readonly confidenceLevel: number;
   /**
    * The number of samples whose trajectory failed (zero unless
-   * `failedSamples` is `"count"`). They are counted as not hits, so
-   * `estimate` is then a lower bound of the hit probability and
-   * (hits + failed)/samples the upper bound.
+   * `failedSamples` is `"count"`). They are counted as not hits:
+   * `estimate` then estimates the probability that a shot is computed
+   * and hits, which is no greater than the probability of a hit. Within
+   * the sample, hits/samples and (hits + failed)/samples are the
+   * smallest and largest fraction of hits the failed samples leave
+   * possible; they bracket the estimate that would have been obtained
+   * had every trajectory been computable, and are not bounds of the
+   * probability itself.
    */
   readonly failed: number;
 }
@@ -1158,25 +1189,54 @@ export interface MonteCarloResult {
   readonly hitProbability: HitProbability;
   /** The requested quantiles of height and of windage, each separately. */
   readonly percentiles: readonly { readonly quantile: number; readonly height: number; readonly windage: number }[];
-  /** The number of samples attempted. */
+  /** The number of samples attempted, failed ones included: the same number as `hitProbability.samples`. */
   readonly samples: number;
   /** The samples whose trajectory failed, by number (from 0), in sampling order. */
   readonly failures: readonly { readonly index: number; readonly kind: SampleFailureKind }[];
   /** The sample number of each impact when some samples failed; empty when none did (impact i is sample i). */
   readonly sampleIndices: readonly number[];
   /**
-   * The successful samples that the linear theory of yawing motion calls
-   * unstable at the muzzle or at the target: a gyroscopic stability
-   * factor from 0 to 1, or a failed dynamic stability criterion. They
-   * stay in the statistics. Evaluated only with
-   * `coefficientUncertainties`, and only where the spin description has
-   * the tables the criteria need.
+   * The successful samples in which a criterion of the linear theory of
+   * yawing motion was formed and fails at the muzzle or at the target: a
+   * gyroscopic stability factor from 0 to 1, or a failed dynamic
+   * stability criterion. They stay in the statistics: a flag reports the
+   * linear criterion, not a failed trajectory.
+   *
+   * The criteria are evaluated only with `coefficientUncertainties`,
+   * from the zero-yaw coefficients of the sample's tables, at the muzzle
+   * and at the target only: a sample that is unstable only between the
+   * two is not flagged. A criterion that cannot be formed is `false`
+   * here without having been evaluated; the two counts below make the
+   * distinction. A bullet whose zero-yaw coefficients give a dynamic
+   * stability factor outside the stable band, and which flies with a
+   * small limit-cycle yaw because its Magnus moment grows with yaw (R. L.
+   * McCoy, Modern Exterior Ballistics, §9.5, Example 9.1, for the .308 in
+   * 168 grain match bullet; §13.7), is flagged in essentially every
+   * sample.
    */
   readonly stabilityFlags: readonly {
     readonly index: number;
     readonly gyroscopicallyUnstable: boolean;
     readonly dynamicallyUnstable: boolean;
   }[];
+  /**
+   * The number of successful samples whose gyroscopic stability factor
+   * is from 0 to 1 at the muzzle or at the target; absent if the
+   * criterion was not evaluated: no `coefficientUncertainties`, or in
+   * some successful sample the factor could not be formed at both points
+   * (no spin rate because the spin description has no spin damping table
+   * and the model is not the six-degree-of-freedom one; no overturning
+   * moment table, or one that does not cover the Mach number). `0` says
+   * it was formed everywhere and never failed; an absent count says
+   * nothing about stability.
+   */
+  readonly gyroscopicallyUnstableSamples?: number;
+  /**
+   * The same for the dynamic stability criterion, which also needs the
+   * lift force, pitch damping and Magnus moment tables: without any one
+   * of them it is never formed, and this is absent.
+   */
+  readonly dynamicallyUnstableSamples?: number;
   /** failed/samples with its Clopper–Pearson interval at the confidence level. */
   readonly failureFraction: { readonly estimate: number; readonly clopperPearson: Pair };
 }
@@ -1207,8 +1267,12 @@ export interface Sensitivity {
    * `heightPerStandardDeviation`, m: σ |h₊ − 2h₀ + h₋| / (x₊ − x₋) from
    * the three impacts of the central difference. If it is not small
    * beside the value, the value is limited by integration noise (tighten
-   * the integrator tolerances) or the impact is strongly non-linear in
-   * the input.
+   * the integrator tolerances), the impact is strongly non-linear in
+   * the input, or it has no derivative there: at a kink with one-sided
+   * derivatives s₊ and s₋ the value is σ(s₊ + s₋)/2 and this check
+   * σ|s₊ − s₋|/2. A coefficient table with the shape-preserving cubic
+   * interpolation has such a kink where two neighbouring nodes are equal
+   * and a term moves one against the other.
    */
   readonly heightDifferenceCheck: number;
   /** The same for `windagePerStandardDeviation`, m. */

@@ -69,8 +69,15 @@ pub enum MachCorrelation {
 /// The distribution of the random deviate u of a term.
 ///
 /// **Experimental.**
+///
+/// With the `serde` feature, deserialization refuses a uniform deviate
+/// whose bounds are not finite with low < high.
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "DeviateData")
+)]
 #[non_exhaustive]
 pub enum Deviate {
     /// A standard normal deviate (mean 0, standard deviation 1): the
@@ -91,6 +98,29 @@ pub enum Deviate {
         /// The upper bound.
         high: f64,
     },
+}
+
+/// The serialized form of a [`Deviate`], before validation: the same
+/// names as the enum itself.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(rename = "Deviate")]
+enum DeviateData {
+    Normal,
+    Uniform { low: f64, high: f64 },
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<DeviateData> for Deviate {
+    type Error = Error;
+    fn try_from(data: DeviateData) -> Result<Self, Error> {
+        let deviate = match data {
+            DeviateData::Normal => Self::Normal,
+            DeviateData::Uniform { low, high } => Self::Uniform { low, high },
+        };
+        deviate.check()?;
+        Ok(deviate)
+    }
 }
 
 impl Deviate {
@@ -150,10 +180,58 @@ impl Deviate {
 /// with finite, non-negative, strictly increasing Mach numbers and finite
 /// values that are not all zero.
 ///
+/// With the `serde` feature a profile is serialized as `Constant` with its
+/// value or `Knots` with its `(Mach, value)` pairs. Deserialization
+/// applies the rules above and refuses a profile that breaks them;
+/// serializing a profile made invalid by [`MachProfile::with_knot`] on a
+/// constant is an error.
+///
 /// **Experimental.**
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Deserialize),
+    serde(try_from = "MachProfileData")
+)]
 pub struct MachProfile {
     shape: Shape,
+}
+
+/// The serialized form of a [`MachProfile`].
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename = "MachProfile")]
+enum MachProfileData {
+    Constant(f64),
+    Knots(Vec<(f64, f64)>),
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<MachProfileData> for MachProfile {
+    type Error = Error;
+    fn try_from(data: MachProfileData) -> Result<Self, Error> {
+        let profile = Self {
+            shape: match data {
+                MachProfileData::Constant(value) => Shape::Constant(value),
+                MachProfileData::Knots(points) => Shape::Knots(points),
+            },
+        };
+        profile.check()?;
+        Ok(profile)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for MachProfile {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match &self.shape {
+            Shape::Constant(value) => MachProfileData::Constant(*value).serialize(serializer),
+            Shape::Knots(points) => MachProfileData::Knots(points.clone()).serialize(serializer),
+            Shape::KnotOnConstant(_) => Err(serde::ser::Error::custom(
+                "a profile with a knot added to a constant is not valid and cannot be serialized",
+            )),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -338,17 +416,32 @@ impl MachProfile {
 /// for an absolute one. For a constant profile this changes the whole
 /// interpolated curve by the same factor or offset, not only the nodes.
 ///
-/// The factor 1 + w of a relative term is not restricted. With a normal
-/// deviate and a profile of about 0.117 or more it can reach zero or
-/// reverse the sign of the coefficient in a sample (the largest deviate is
-/// about 8.57); what happens to such a sample is then decided by the
+/// The factor 1 + w of a relative term is not restricted. A normal
+/// deviate of [`crate::statistics`] is at most √(2 × 53 ln 2) = 8.57 in
+/// magnitude (the Box–Muller transform of a uniform deviate of 53 bits),
+/// so with a normal deviate and a relative profile of 1/8.57 = 0.117 or
+/// more the factor can reach zero or reverse the sign of the coefficient
+/// in a sample; both figures depend on that generator of deviates and on
+/// nothing else (a caller's [`RandomSource`] supplies the integers, not
+/// the transform). What happens to such a sample is decided by the
 /// trajectory model alone, like any other sample.
 ///
 /// The builders do not fail; everything is validated when an analysis uses
 /// the term.
 ///
+/// With the `serde` feature the type is serializable. Deserialization
+/// validates the profile and the deviate, and refuses an uncertainty that
+/// is independent across Mach number without a profile given by knots;
+/// what depends on the projectile's tables (the table exists, the knots
+/// cover its nodes) is still checked by the analysis.
+///
 /// **Experimental.**
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "CoefficientUncertaintyData")
+)]
 pub struct CoefficientUncertainty {
     scale: CoefficientScale,
     profile: MachProfile,
@@ -356,7 +449,48 @@ pub struct CoefficientUncertainty {
     deviate: Deviate,
 }
 
+/// The serialized form of a [`CoefficientUncertainty`], before validation.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(rename = "CoefficientUncertainty")]
+struct CoefficientUncertaintyData {
+    scale: CoefficientScale,
+    profile: MachProfile,
+    across_mach: MachCorrelation,
+    deviate: Deviate,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<CoefficientUncertaintyData> for CoefficientUncertainty {
+    type Error = Error;
+    fn try_from(data: CoefficientUncertaintyData) -> Result<Self, Error> {
+        let uncertainty = Self {
+            scale: data.scale,
+            profile: data.profile,
+            across_mach: data.across_mach,
+            deviate: data.deviate,
+        };
+        uncertainty.check()?;
+        Ok(uncertainty)
+    }
+}
+
 impl CoefficientUncertainty {
+    /// What can be validated of one uncertainty by itself.
+    fn check(&self) -> Result<(), Error> {
+        self.profile.check()?;
+        self.deviate.check()?;
+        if self.across_mach == MachCorrelation::Independent && self.profile.points().is_empty() {
+            return Err(Error::InvalidParameter {
+                parameter: "coefficient uncertainty profile",
+                value: self.profile.constant_value().unwrap_or(f64::NAN),
+                expected: "a profile given by knots for an uncertainty that is \
+                           independent across Mach number (one deviate per knot)",
+            });
+        }
+        Ok(())
+    }
+
     /// A relative uncertainty with this standard deviation (a fraction:
     /// 0.10 is ten percent) at every Mach number, fully correlated across
     /// Mach number, with a normal deviate: the whole table is multiplied by
@@ -447,10 +581,40 @@ impl CoefficientUncertainty {
 /// One independent source of coefficient uncertainty: one coefficient, or
 /// several coefficients that share a single random deviate.
 ///
+/// With the `serde` feature the type is serializable. Deserialization
+/// refuses a term without members, and a shared term whose members are not
+/// all fully correlated across Mach number with the same deviate
+/// distribution.
+///
 /// **Experimental.**
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "CoefficientTermData")
+)]
 pub struct CoefficientTerm {
     members: Vec<(CoefficientKind, CoefficientUncertainty)>,
+}
+
+/// The serialized form of a [`CoefficientTerm`], before validation.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(rename = "CoefficientTerm")]
+struct CoefficientTermData {
+    members: Vec<(CoefficientKind, CoefficientUncertainty)>,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<CoefficientTermData> for CoefficientTerm {
+    type Error = Error;
+    fn try_from(data: CoefficientTermData) -> Result<Self, Error> {
+        let term = Self {
+            members: data.members,
+        };
+        term.check_form()?;
+        Ok(term)
+    }
 }
 
 impl CoefficientTerm {
@@ -504,7 +668,8 @@ impl CoefficientTerm {
             .map_or(Deviate::Normal, |(_, u)| u.deviate)
     }
 
-    fn check(&self, spin: Option<&SpinProperties>) -> Result<(), Error> {
+    /// What can be validated of the term without the projectile's tables.
+    fn check_form(&self) -> Result<(), Error> {
         const TERM: &str = "coefficient uncertainty term";
         let Some((_, first)) = self.members.first() else {
             return Err(Error::InvalidParameter {
@@ -528,14 +693,7 @@ impl CoefficientTerm {
                                    shared term (one deviate cannot also be independent per knot)",
                     });
                 }
-                if u.profile.points().is_empty() {
-                    return Err(Error::InvalidParameter {
-                        parameter: "coefficient uncertainty profile",
-                        value: u.profile.constant_value().unwrap_or(f64::NAN),
-                        expected: "a profile given by knots for an uncertainty that is \
-                                   independent across Mach number (one deviate per knot)",
-                    });
-                }
+                u.check()?;
             }
             if u.deviate != first.deviate {
                 return Err(Error::InvalidParameter {
@@ -545,6 +703,11 @@ impl CoefficientTerm {
                 });
             }
         }
+        Ok(())
+    }
+
+    fn check(&self, spin: Option<&SpinProperties>) -> Result<(), Error> {
+        self.check_form()?;
         let spin = spin.ok_or(Error::MissingProjectileData {
             data: "spin properties (for the uncertainty of an aerodynamic coefficient)",
         })?;
@@ -635,8 +798,12 @@ fn missing_table(kind: CoefficientKind) -> &'static str {
 /// √(1 − ρ) σ_b; a negative correlation uses opposite signs in the shared
 /// term.
 ///
+/// With the `serde` feature the type is serializable; each term is
+/// validated on deserialization as described for [`CoefficientTerm`].
+///
 /// **Experimental.**
 #[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct CoefficientUncertainties {
     terms: Vec<CoefficientTerm>,
 }

@@ -852,6 +852,9 @@ describe("agreement with the native build", () => {
     const result = monteCarlo(coefficientAnalysis, 48, 7);
     expect(result.failures.length).toBeGreaterThan(0);
     expect(result.stabilityFlags.length).toBeGreaterThan(0);
+    // Both criteria can be formed with this spin description.
+    expect(result.gyroscopicallyUnstableSamples).toBe(0);
+    expect(result.dynamicallyUnstableSamples).toBe(result.stabilityFlags.length);
     expect(result.hitProbability.hits).toBeGreaterThan(0);
     expect(result.impacts.length + result.failures.length).toBe(48);
   });

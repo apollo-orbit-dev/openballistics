@@ -776,18 +776,40 @@ fn independent_knots_average_along_mach_number() {
 fn a_spin_damping_scale_gives_the_closed_form() {
     // McCoy (9.60) without fin cant: dp/dt = (ρ S d² v/2I_x) p C_lp, so
     // along the path s (ds = v dt) dp/ds = K p with K = ρ S d² C_lp/(2 I_x)
-    // and p = p₀ e^{Ks}. To first order in h_L the lateral acceleration is
-    // h_L g with h_L ∝ p, so d²z/ds² = h₀ (g/V²) e^{Ks} and, integrating
-    // twice from z = z′ = 0,
+    // and p = p₀ e^{Ks}. The speed stays V (no drag), so the h_L of the
+    // file header, which is proportional to p d/v, is h(s) = h₀ e^{Ks}.
+    // The classical yaw of repose (9.57) is algebraic in p (it contains no
+    // dp/dt), so the lateral acceleration of the header holds at every
+    // point with the local h: g h/(1 + h²), and with d²z/ds² = z̈/V² and
+    // z = z′ = 0 at the muzzle (Cauchy's formula for a double integral)
     //
-    // z = h₀ (g/V²) (e^{KR} − 1 − KR)/K² = h₀ (g/V²) R² Σ_{n≥0} (KR)ⁿ/(n + 2)!.
+    // z(R) = (g/V²) ∫₀ᴿ (R − s) h/(1 + h²) ds,  h = h₀ e^{Ks}.
     //
-    // A factor f on C_lp is a factor on K, and ∂z/∂f at f = 1 is
-    // K ∂z/∂K = h₀ (g/V²) R² Σ_{n≥1} n (KR)ⁿ/(n + 2)!.
-    // Neglected: h₀² = 1.4e-4 (the factor 1/(1 + h_L²)) and (g R/V²)².
+    // A factor f on C_lp is a factor on K: ∂h/∂f = K s h at f = 1, and
+    // d/dh [h/(1 + h²)] = (1 − h²)/(1 + h²)², so
+    //
+    // ∂z/∂f = (g/V²) ∫₀ᴿ (R − s) K s h (1 − h²)/(1 + h²)² ds.
+    //
+    // No power of h is neglected. Neglected: (g R/V²)² = 2.3e-6 (file
+    // header), and the change of the air density over the drop (7e-6 of
+    // ρ, hence at most 7e-6 of K and of the derivative): 1e-5 together.
     //
     // ρ: the density of the shot's atmosphere at the muzzle, an input of
-    // the case (it changes by 7 × 10⁻⁶ over the drop).
+    // the case.
+    //
+    // Quadrature: composite Simpson's rule with 64 panels of Δ = R/64,
+    // whose error is at most R Δ⁴/180 times the largest fourth derivative
+    // of the integrand. With u = h/(1 + h²) = Σ (−1)ʲ h^{2j+1} and
+    // w = h (1 − h²)/(1 + h²)² = Σ (−1)ʲ (2j+1) h^{2j+1}, and dⁿ(hᵐ)/dsⁿ =
+    // (mK)ⁿ hᵐ, the n-th derivatives of u and w for n ≤ 4 are below
+    // 2 |K|ⁿ h₀ (h₀ = 0.012: the terms after the first add less than
+    // 3⁵ h₀² = 0.04). For F = (R − s) u: |F⁗| ≤ 2 h₀ (R K⁴ + 4 |K|³); for
+    // G = K (R s − s²) w: |G⁗| ≤ 2 h₀ |K| (R² K⁴/4 + 4 R |K|³ + 12 K²).
+    // With K = −2.5e-4 /m, R = 100 m, R Δ⁴/180 = 3.3 m⁵: the errors are
+    // below 5e-12 of an integral near h₀ R²/2 = 58 (1e-13 relative) and
+    // below 3.3 × 2 h₀ |K| × 12.3 K² = 1.5e-11 of an integral near
+    // |K| h₀ R³/6 = 0.48 (3e-11 relative). The test also checks 64 panels
+    // against 128, at 1e-10.
     let r = 100.0;
     let spin = test_spin().with_spin_damping(constant_table(-0.01));
     let shot = test_shot(spin, YawOfRepose::Classical);
@@ -804,40 +826,49 @@ fn a_spin_damping_scale_gives_the_closed_form() {
         .kilograms_per_cubic_meter();
     let area = PI * DIAMETER * DIAMETER / 4.0;
     let k = rho * area * DIAMETER * DIAMETER * (-0.01) / (2.0 * AXIAL);
-    let h = h0(LIFT, OVERTURNING);
-    let scale = h * G / (V * V) * r * r;
-    let (mut z, mut dz) = (0.0, 0.0);
-    let mut term = 0.5; // (KR)ⁿ/(n + 2)! at n = 0
-    for n in 0..30 {
-        z += term;
-        dz += f64::from(n) * term;
-        term *= k * r / f64::from(n + 3);
-    }
+    let h_muzzle = h0(LIFT, OVERTURNING);
+    let h = |s: f64| h_muzzle * (k * s).exp();
+    let path = |s: f64| (r - s) * h(s) / (1.0 + h(s) * h(s));
+    let slope = |s: f64| {
+        let h = h(s);
+        (r - s) * k * s * h * (1.0 - h * h) / ((1.0 + h * h) * (1.0 + h * h))
+    };
+    let z = G / (V * V) * simpson_fixed(&path, 0.0, r, 64);
+    let dz = G / (V * V) * simpson_fixed(&slope, 0.0, r, 64);
+    assert!((G / (V * V) * simpson_fixed(&path, 0.0, r, 128) / z - 1.0).abs() <= 1e-10);
+    assert!((G / (V * V) * simpson_fixed(&slope, 0.0, r, 128) / dz - 1.0).abs() <= 1e-10);
     let nominal = analysis.nominal_impact().unwrap();
     eprintln!(
-        "spin damping: K R = {:e}; windage {:e} vs {:e}",
+        "spin damping: K = {k:e}, K R = {:e}; windage {:e} vs {z:e} (rel {:.2e})",
         k * r,
         nominal.windage.meters(),
-        scale * z
+        nominal.windage.meters() / z - 1.0
     );
-    assert!((nominal.windage.meters() / (scale * z) - 1.0).abs() <= 2e-4);
+    // The closed form is good to 1e-5 (above); the trajectory to far less.
+    assert!((nominal.windage.meters() / z - 1.0).abs() <= 1e-5);
     let s = analysis.sensitivities().unwrap();
-    let expected = 0.10 * scale * dz;
+    let expected = 0.10 * dz;
     let got = s[0].windage_per_standard_deviation.meters();
     let check = s[0].windage_difference_check.meters();
     eprintln!(
         "spin damping: windage per σ {got:e} vs {expected:e} (rel {:.2e}); difference check \
-         {check:e}",
-        got / expected - 1.0
+         {check:e} (rel {:.2e})",
+        got / expected - 1.0,
+        check / got.abs()
     );
-    // A weak effect: the two impacts of the difference are 1.5e-9 m apart
-    // and each is good to the position tolerance of 1e-12 m, so the
-    // difference is good to about 1e-3; plus h₀² = 1.4e-4.
-    assert!((got / expected - 1.0).abs() <= 2e-3);
     assert!(expected < 0.0 && expected.abs() < 1e-6);
-    // The difference check reports that limit: it stays below the
-    // tolerance times the value.
-    assert!(check <= 2e-3 * got.abs());
+    // A weak effect: the two impacts of the central difference are
+    // 2 × 10⁻³ × 7.4e-7 m = 1.5e-9 m apart. An error ε in each impact is an
+    // error of up to 2ε/1.5e-9 in the derivative, and of up to 4ε/1.5e-9
+    // in the module's difference check, which is the second difference
+    // of the same three impacts over the same step (the true second
+    // difference is 10⁻⁶ of the curvature term and negligible). The
+    // check is therefore asserted first, at 1e-4 of the value (ε below
+    // 3.7e-14 m, a twenty-fifth of the position tolerance of 1e-12 m,
+    // which bounds each step and not the whole path), and the value is
+    // then held to the same 1e-4, ten times the closed form's own 1e-5.
+    assert!(check <= 1e-4 * got.abs());
+    assert!((got / expected - 1.0).abs() <= 1e-4);
 }
 
 #[test]
@@ -956,6 +987,10 @@ fn an_analysis_without_coefficient_terms_is_unchanged() {
     assert_eq!(a.hit_probability.failed, 0);
     assert!(a.failures.is_empty() && a.sample_indices.is_empty());
     assert!(a.stability_flags.is_empty());
+    // Without coefficient terms the linear criteria are not evaluated:
+    // absent counts, not counts of zero.
+    assert_eq!(a.gyroscopically_unstable_samples, None);
+    assert_eq!(a.dynamically_unstable_samples, None);
     assert_eq!(a.failure_fraction().unwrap().0, 0.0);
 }
 
@@ -1141,8 +1176,9 @@ fn monte_carlo_means_converge_at_the_expected_rate() {
             (mean - mu) / standard_error,
             mean - mu
         );
-        // The model's own departure from the closed form (3.5e-6 relative,
-        // see the first test) is added.
+        // The bound of the closed form at 300 m, (g R/V²)² = 2.11e-5
+        // relative (file header), is added; the departure observed in the
+        // first test is 3.5e-6.
         assert!((mean - mu).abs() <= 5.5 * standard_error + 2.11e-5 * mu);
     }
     for (batch, count) in [(16_usize, 1024_usize), (256, 64)] {
@@ -1399,34 +1435,98 @@ fn a_table_that_cannot_be_built_is_a_counted_failure() {
     ));
 }
 
-#[test]
-fn a_configuration_that_fails_at_its_centre_is_an_error_under_either_policy() {
-    // S_g = 0.9 with every input at its mean: not a statistical event.
-    let overturning = gyroscopic_stability(1.0) / 0.9;
+/// A configuration that fails at its centre and nowhere else that a
+/// scripted source reaches: S_g = 0.999 with every input at its mean, and
+/// C_Mα scaled by 1 + 0.10 u with u uniform on [−1, 1]. Returns the shot,
+/// the terms and the S_g of a sample with deviate u (McCoy (10.85): S_g is
+/// inversely proportional to C_Mα).
+fn failing_centre() -> (
+    Shot<ConstantDrag, StandardAtmosphere>,
+    CoefficientUncertainties,
+    impl Fn(f64) -> f64,
+) {
+    let overturning = gyroscopic_stability(1.0) / 0.999;
     let shot = test_shot(
         test_spin().with_overturning_moment(constant_table(overturning)),
         YawOfRepose::Classical,
     );
     let terms = CoefficientUncertainties::new().with(
         CoefficientKind::OverturningMoment,
-        CoefficientUncertainty::relative(0.10),
+        CoefficientUncertainty::relative(0.10).with_deviate(Deviate::Uniform {
+            low: -1.0,
+            high: 1.0,
+        }),
     );
-    for policy in [FailedSamples::Abort, FailedSamples::Count] {
-        let analysis = UncertaintyAnalysis::new(&shot, target(100.0), UncertainInputs::new())
-            .with_coefficient_uncertainties(terms.clone())
-            .with_failed_samples(policy);
-        match monte_carlo(&analysis, 50, 209) {
+    (shot, terms, |u: f64| 0.999 / (1.0 + 0.10 * u))
+}
+
+/// The integer whose uniform deviate (its top 53 bits times 2⁻⁵³) is `u`,
+/// for u a multiple of 2⁻⁵³ in [0, 1).
+fn integer_for(u: f64) -> u64 {
+    ((u * 9_007_199_254_740_992.0) as u64) << 11
+}
+
+#[test]
+fn under_abort_the_centre_is_not_evaluated() {
+    // The default policy computes the samples and nothing else. With a
+    // source that gives every sample the uniform deviate 0.1, u = −0.8
+    // and S_g = 0.999/0.92 = 1.086: every sample passes, and the analysis
+    // returns a result although the configuration fails at its centre.
+    let (shot, terms, sg) = failing_centre();
+    let analysis = UncertaintyAnalysis::new(&shot, target(100.0), UncertainInputs::new())
+        .with_coefficient_uncertainties(terms);
+    assert!(sg(-0.8) > 1.0 && sg(0.0) < 1.0);
+    let pass = integer_for(0.1);
+    let mc = analysis.monte_carlo(5, &mut || pass).unwrap();
+    assert_eq!(mc.impacts.len(), 5);
+    assert!(mc.failures.is_empty());
+    assert!(mc.impacts.iter().all(|i| *i == mc.impacts[0]));
+    // The centre itself fails wherever it is evaluated.
+    for result in [
+        analysis.nominal_impact().map(|_| ()),
+        analysis.sensitivities().map(|_| ()),
+        analysis.error_budget().map(|_| ()),
+    ] {
+        match result {
             Err(Error::GyroscopicallyUnstable { stability_factor }) => {
-                // Under `Count` it is the centre's own error: S_g = 0.9.
-                if policy == FailedSamples::Count {
-                    assert!((stability_factor / 0.9 - 1.0).abs() <= 1e-4);
-                }
+                assert!((stability_factor / 0.999 - 1.0).abs() <= 1e-4);
             }
-            other => panic!("expected an error, got {other:?}"),
+            other => panic!("expected the centre's error, got {other:?}"),
         }
-        assert!(analysis.nominal_impact().is_err());
-        assert!(analysis.sensitivities().is_err());
     }
+    // A sample that fails ends the analysis with its own error, not the
+    // centre's: the third sample has the uniform deviate 0.9, u = 0.8 and
+    // S_g = 0.999/1.08 = 0.925.
+    let fail = integer_for(0.9);
+    let mut script = [pass, pass, fail, pass, pass].into_iter().cycle();
+    match analysis.monte_carlo(5, &mut || script.next().unwrap()) {
+        Err(Error::GyroscopicallyUnstable { stability_factor }) => {
+            assert!((stability_factor / sg(0.8) - 1.0).abs() <= 1e-4);
+            assert!((stability_factor / 0.999 - 1.0).abs() > 0.05);
+        }
+        other => panic!("expected the sample's error, got {other:?}"),
+    }
+}
+
+#[test]
+fn under_count_a_failure_at_the_centre_ends_the_analysis() {
+    // The same configuration and the same source, whose samples all
+    // pass: with failed samples counted, the centre is computed first and
+    // its error (S_g = 0.999) ends the analysis.
+    let (shot, terms, sg) = failing_centre();
+    let analysis = UncertaintyAnalysis::new(&shot, target(100.0), UncertainInputs::new())
+        .with_coefficient_uncertainties(terms)
+        .with_failed_samples(FailedSamples::Count);
+    assert!(sg(-0.8) > 1.0);
+    let pass = integer_for(0.1);
+    match analysis.monte_carlo(5, &mut || pass) {
+        Err(Error::GyroscopicallyUnstable { stability_factor }) => {
+            assert!((stability_factor / 0.999 - 1.0).abs() <= 1e-4);
+        }
+        other => panic!("expected the centre's error, got {other:?}"),
+    }
+    assert!(analysis.nominal_impact().is_err());
+    assert!(analysis.sensitivities().is_err());
 }
 
 #[test]
@@ -1518,6 +1618,29 @@ fn dynamically_unstable_samples_are_flagged_and_kept() {
             .iter()
             .all(|f| f.dynamically_unstable && !f.gyroscopically_unstable)
     );
+    // Both criteria were formed in every sample: counts, the gyroscopic
+    // one a count of zero.
+    assert_eq!(
+        mc.dynamically_unstable_samples,
+        Some(mc.stability_flags.len())
+    );
+    assert_eq!(mc.gyroscopically_unstable_samples, Some(0));
+    // The same analysis without the pitch damping table: the dynamic
+    // criterion cannot be formed, and is reported as not evaluated, not
+    // as none flagged. The gyroscopic one still is.
+    let bare = test_shot(
+        test_spin().with_magnus_moment(constant_table(0.2)),
+        YawOfRepose::Classical,
+    );
+    let bare_analysis = UncertaintyAnalysis::new(&bare, target(r), UncertainInputs::new())
+        .with_coefficient_uncertainties(CoefficientUncertainties::new().with(
+            CoefficientKind::MagnusMoment,
+            CoefficientUncertainty::absolute(0.2),
+        ));
+    let bare_mc = monte_carlo(&bare_analysis, 20, 211).unwrap();
+    assert!(bare_mc.stability_flags.is_empty());
+    assert_eq!(bare_mc.dynamically_unstable_samples, None);
+    assert_eq!(bare_mc.gyroscopically_unstable_samples, Some(0));
     // Flagged samples are kept: every impact is the nominal one, bit for
     // bit, the Magnus moment not entering this model's path.
     let nominal = analysis.nominal_impact().unwrap();
@@ -1567,6 +1690,12 @@ fn a_point_mass_sample_below_the_gyroscopic_limit_is_flagged_not_failed() {
             .iter()
             .all(|f| f.gyroscopically_unstable && !f.dynamically_unstable)
     );
+    assert_eq!(
+        mc.gyroscopically_unstable_samples,
+        Some(mc.stability_flags.len())
+    );
+    // No pitch damping or Magnus moment table: not evaluated.
+    assert_eq!(mc.dynamically_unstable_samples, None);
 }
 
 #[test]
@@ -1677,8 +1806,11 @@ fn the_error_budget_has_one_row_per_term_and_matches_monte_carlo() {
     // Against Monte Carlo, N = 1000: budget/sample variance within
     // 5.5 √(2/(N − 1)) of 1. For a normal output the sample variance is a
     // scaled χ² with 999 degrees of freedom; by the Wilson–Hilferty
-    // approximation the bounds 1/(1 ± 0.246) on the ratio lie 5.1 and 6.3
-    // standard deviations out: false failure below 2 × 10⁻⁷ for each of
+    // approximation ((x/ν)^⅓ is normal with mean 1 − c and variance
+    // c = 2/(9ν) = 2.2245e-4) the bounds 1 ± 0.2461 on the sample variance
+    // over the budget lie (1.2461^⅓ − 0.99978)/0.014915 = 5.12 and
+    // (0.99978 − 0.7539^⅓)/0.014915 = 6.01 standard deviations out (tails
+    // 1.6 × 10⁻⁷ and 9 × 10⁻¹⁰): false failure below 2 × 10⁻⁷ for each of
     // height and windage.
     let n = 1000;
     let mc = monte_carlo(&analysis, n, 213).unwrap();
@@ -1776,4 +1908,554 @@ fn the_six_degree_of_freedom_model_takes_terms_on_all_nine_tables() {
             || row.height_per_standard_deviation.meters() != 0.0;
         assert_eq!(moved, !zero_table, "{kind:?}");
     }
+}
+
+// ---------------------------------------------------------------------
+// Tests designed for power.
+//
+// Each states its false-failure probability (below 10⁻⁶ over the choice
+// of seed) and the smallest defect it detects with probability at least
+// 0.999. The arithmetic of the second: an estimator with standard error
+// e, accepted within ±k e of its exact value, rejects a defect that
+// shifts its expectation by Δ with probability Φ((Δ − k e)/e′), e′ being
+// its standard error under the defect; that is at least 0.999 when
+// Δ ≥ k e + 3.09 e′ (Φ(3.09) = 0.999).
+// ---------------------------------------------------------------------
+
+/// E[y(U)ᵏ] for k = 1…4 and a standard normal U, by the quadrature of
+/// [`normal_moments`].
+fn normal_raw_moments(y: &dyn Fn(f64) -> f64) -> [f64; 4] {
+    let phi = |z: f64| (-0.5 * z * z).exp() / (2.0 * PI).sqrt();
+    let moment = |k: i32| {
+        let g = |z: f64| y(z).powi(k) * phi(z);
+        let rough = simpson_fixed(&g, -8.5, 8.5, 2000).abs();
+        simpson(&g, -8.5, 8.5, 1e-13 * rough)
+    };
+    [moment(1), moment(2), moment(3), moment(4)]
+}
+
+#[test]
+fn a_variance_dominated_by_a_coefficient_term_is_exact_to_fifteen_percent() {
+    // The lift-scale case with an uncertain muzzle velocity as well. With
+    // the lift scaled by 1 + 0.05 u and the muzzle velocity V + 4 w m/s
+    // (u, w independent standard normal), the closed form of the file
+    // header is a product,
+    //
+    // z = A(u) B(w),  A = x/(1 + x²) with x = (1 + 0.05 u) h₀,
+    //                 B = g R²/(2 (V + 4w)²),
+    //
+    // because h₀ contains the speed only through p d/v = 2π d/ℓ, which the
+    // muzzle velocity does not change. For independent factors
+    // E[zᵏ] = E[Aᵏ] E[Bᵏ], so the mean, the variance m₂ − m₁² and the
+    // fourth central moment m₄ − 4 m₃ m₁ + 6 m₂ m₁² − 3 m₁⁴ of z are exact
+    // from one-dimensional quadratures. (The raw moments are good to
+    // 10⁻¹²; the variance is 2.6 × 10⁻³ of m₁², so it keeps 10⁻⁹, and the
+    // fourth central moment, 2 × 10⁻⁵ of m₁⁴, keeps 10⁻⁷.) The share of
+    // the variance due to the coefficient, Var(E[z | u])/Var(z) =
+    // Var(A) E[B]²/Var(z), is asserted to be at least 95 %.
+    //
+    // Statistic: the sample variance s² of n = 8192 windages over the
+    // exact variance. Its standard error is e = √((κ − (n−3)/(n−1))/n) with
+    // κ = μ₄/σ⁴ the exact kurtosis of z (3.0 to within 0.05, asserted:
+    // z is nearly linear in two normal deviates), so e = 0.0156.
+    //
+    // False failure: accepted within 5.5 e = 0.0859. For a normal parent
+    // s² (n − 1)/σ² is χ² with 8191 degrees of freedom, and the
+    // probability outside the band is computed here by quadrature and
+    // asserted below 10⁻⁷ (Wilson–Hilferty: 5.35 and 5.66 standard
+    // deviations, 5 × 10⁻⁸). The parent's departure from normal changes
+    // the variance of s² by the factor (κ − 1)/2, which the band uses.
+    //
+    // Power: a defect that multiplies the variance by 1 + δ shifts s²/σ²
+    // by δ and its standard error to (1 + δ) e. Detected with probability
+    // 0.999 when |δ| ≥ 5.5 e + 3.09 (1 + δ) e, that is for
+    // δ ≥ 8.59 e/(1 − 3.09 e) = 0.142 or δ ≤ −8.59 e/(1 + 3.09 e) = −0.129.
+    // A 15 % error of the variance in either direction is detected.
+    //
+    // The closed form's own error (2.3 × 10⁻⁶ at 100 m) is negligible.
+    let r = 100.0;
+    let n = 8192;
+    let shot = classical();
+    let inputs = UncertainInputs::new().with_muzzle_velocity(Distribution::normal(
+        Velocity::from_meters_per_second(V),
+        Velocity::from_meters_per_second(4.0),
+    ));
+    let analysis = UncertaintyAnalysis::new(&shot, target(r), inputs)
+        .with_coefficient_uncertainties(lift_term(CoefficientUncertainty::relative(0.05)));
+    let h = h0(LIFT, OVERTURNING);
+    let a = normal_raw_moments(&|u| {
+        let x = (1.0 + 0.05 * u) * h;
+        x / (1.0 + x * x)
+    });
+    let b = normal_raw_moments(&|w| G * r * r / (2.0 * (V + 4.0 * w).powi(2)));
+    let m: Vec<f64> = a.iter().zip(&b).map(|(a, b)| a * b).collect();
+    let mean = m[0];
+    let variance = m[1] - mean * mean;
+    let fourth = m[3] - 4.0 * m[2] * mean + 6.0 * m[1] * mean * mean - 3.0 * mean.powi(4);
+    let kurtosis = fourth / (variance * variance);
+    let share = (a[1] - a[0] * a[0]) * b[0] * b[0] / variance;
+    eprintln!("power (i): coefficient share {share:.4}, kurtosis {kurtosis:.4}");
+    assert!(share >= 0.95);
+    assert!((kurtosis - 3.0).abs() <= 0.05);
+
+    let started = std::time::Instant::now();
+    let mc = monte_carlo(&analysis, n, 301).unwrap();
+    let (sample_mean, s2) = windage_statistics(&mc);
+    let nf = n as f64;
+    let e = ((kurtosis - (nf - 3.0) / (nf - 1.0)) / nf).sqrt();
+    let band = 5.5 * e;
+    let nu = nf - 1.0;
+    let excluded = chi_square_outside(n as u32 - 1, nu * (1.0 - band), nu * (1.0 + band));
+    eprintln!(
+        "power (i): n = {n}, s²/σ² = {:.4}, band ±{band:.4} (e = {e:.5}) excluding \
+         {excluded:.2e}; mean off by {:.2} SE; {:.1} s",
+        s2 / variance,
+        (sample_mean - mean) / (variance / nf).sqrt(),
+        started.elapsed().as_secs_f64()
+    );
+    assert!(excluded < 1e-7);
+    assert!((e - 0.0156).abs() <= 2e-4);
+    assert!((s2 / variance - 1.0).abs() <= band);
+    // The detectable defects stated above, from the same numbers.
+    assert!(0.142 >= band + 3.09 * 1.142 * e);
+    assert!(0.129 >= band + 3.09 * 0.871 * e);
+    // The mean, within 5.5 standard errors (3.8 × 10⁻⁸).
+    assert!((sample_mean - mean).abs() <= 5.5 * (variance / nf).sqrt());
+}
+
+#[test]
+fn full_and_independent_correlation_are_told_apart() {
+    // The two-knot lift profile of `independent_knots_average_along_mach_
+    // number`: knots at Mach 0 and 5 with 0.05 each, the flight at a
+    // fraction t = M*/5 of the way. Independent across Mach number the
+    // lift scale has the standard deviation 0.05 √((1 − t)² + t²); fully
+    // correlated, 0.05. The exact variances of the windage are from the
+    // quadrature of `normal_moments`, and their ratio ρ is 0.5018 (it
+    // equals (1 − t)² + t² to the order h₀², and is asserted).
+    //
+    // Statistic: ln(s²_I/s²_F) from two independent runs of n = 4000,
+    // against ln ρ. For near-normal parents (each windage is linear in
+    // normal deviates to the order h₀² = 10⁻⁴) the logarithm of a
+    // variance ratio with n − 1 degrees of freedom each is close to
+    // normal with standard deviation e = √(2/(n−1) + 2/(n−1)) = 0.03163.
+    //
+    // False failure: accepted within 5.5 e = 0.1740 (two-sided normal tail
+    // 3.8 × 10⁻⁸; the distribution of the logarithm of an F ratio with
+    // equal degrees of freedom is symmetric).
+    //
+    // Power: the test accepts ratios from ρ e^(−0.174) = 0.4217 to
+    // ρ e^(0.174) = 0.5972. A ratio wrong by a factor of
+    // e^(0.174 + 3.09 × 0.03163) = e^0.2717 = 1.31 either way is rejected
+    // with probability 0.999. The two confusions this is for are far
+    // outside: a ratio of 1 (independent treated as full, or the reverse)
+    // is ln(1/ρ) = 0.690 away, (0.690 − 0.174)/0.03163 = 16 standard
+    // deviations beyond the band; a ratio of 0.25 (the two deviates
+    // averaged with weights ½ and the variance halved twice) is 0.697
+    // away, also 16.
+    let r = 300.0;
+    let n = 4000;
+    let a0 = StandardAtmosphere::new()
+        .air_at(Length::from_meters(0.0))
+        .unwrap()
+        .speed_of_sound
+        .meters_per_second();
+    let t = V / a0 / 5.0;
+    let factor = (1.0 - t).powi(2) + t * t;
+    let shot = classical();
+    let profile = MachProfile::knots(&[(0.0, 0.05), (5.0, 0.05)]);
+    let analysis = |across_mach| {
+        UncertaintyAnalysis::new(&shot, target(r), UncertainInputs::new())
+            .with_coefficient_uncertainties(lift_term(CoefficientUncertainty::relative_profile(
+                profile.clone(),
+                across_mach,
+            )))
+    };
+    let h = h0(LIFT, OVERTURNING);
+    let exact_independent = normal_moments(&|u| windage((1.0 + 0.05 * factor.sqrt() * u) * h, r));
+    let exact_full = normal_moments(&|u| windage((1.0 + 0.05 * u) * h, r));
+    let rho = exact_independent.1 / exact_full.1;
+    assert!((rho - factor).abs() <= 1e-3 && (rho - 0.5018).abs() <= 1e-3);
+    let started = std::time::Instant::now();
+    let independent = monte_carlo(&analysis(MachCorrelation::Independent), n, 302).unwrap();
+    let full = monte_carlo(&analysis(MachCorrelation::Full), n, 303).unwrap();
+    let ratio = windage_statistics(&independent).1 / windage_statistics(&full).1;
+    let e = (4.0 / (n as f64 - 1.0)).sqrt();
+    eprintln!(
+        "power (ii): variance ratio {ratio:.4} vs {rho:.4}: {:.2} standard deviations of the \
+         logarithm (e = {e:.5}); {:.1} s",
+        (ratio / rho).ln() / e,
+        started.elapsed().as_secs_f64()
+    );
+    assert!((e - 0.03163).abs() <= 1e-5);
+    assert!((ratio / rho).ln().abs() <= 5.5 * e);
+    // The stated separations.
+    assert!(((1.0 / rho).ln() - 5.5 * e) / e > 16.0);
+    assert!(((rho / 0.25).ln() - 5.5 * e) / e > 16.0);
+    assert!(5.5 * e + 3.09 * e <= 1.31_f64.ln() + 2e-3);
+}
+
+/// Mean, variance and fourth central moment of y(U₁, U₂) for independent
+/// standard normal U₁, U₂: the composite Simpson rule with `panels`
+/// panels over [−8.5, 8.5] in each variable.
+fn normal_moments_2d(y: &dyn Fn(f64, f64) -> f64, panels: usize) -> (f64, f64, f64) {
+    let phi = |z: f64| (-0.5 * z * z).exp() / (2.0 * PI).sqrt();
+    let integrate = |g: &dyn Fn(f64, f64) -> f64| {
+        simpson_fixed(
+            &|v| phi(v) * simpson_fixed(&|u| g(u, v) * phi(u), -8.5, 8.5, panels),
+            -8.5,
+            8.5,
+            panels,
+        )
+    };
+    let mean = integrate(y);
+    let var = integrate(&|u, v| (y(u, v) - mean).powi(2));
+    let m4 = integrate(&|u, v| (y(u, v) - mean).powi(4));
+    (mean, var, m4)
+}
+
+#[test]
+fn a_shared_deviate_is_drawn_once_and_separate_terms_twice() {
+    // 5 % on the lift force and 5 % on the overturning moment.
+    //
+    // Shared (one deviate u): x = h₀ (1 + 0.05u)/(1 + 0.05u) = h₀ in every
+    // sample, so the windage has no spread at all: every impact is the
+    // nominal one to rounding. If the shared term drew a deviate for each
+    // member, the spread would be that of the separate terms below, a
+    // standard deviation of 7 % of the windage. This half of the test is
+    // deterministic: no false failure, and that defect is always
+    // detected.
+    //
+    // Separate (deviates u₁, u₂): x = h₀ (1 + 0.05u₁)/(1 + 0.05u₂) and
+    // z = windage(x). The exact mean, variance and fourth central moment
+    // are from a two-dimensional quadrature (composite Simpson, step 0.05;
+    // the integrand is analytic and Gaussian-damped, and the result is
+    // checked here against step 0.1 to 10⁻⁹; 1 + 0.05u₂ ≥ 0.57 over the
+    // range). The sample variance of n = 2000 windages is accepted within
+    // 5.5 standard errors e = √((μ₄ − σ⁴)/n)/σ² (`check_moments`: false
+    // failure below 2 × 10⁻⁷). With e = 0.032 the band is ±17.6 %, and a
+    // defect of the variance by the factor 1 + δ is detected with
+    // probability 0.999 for |δ| ≥ 5.5 e + 3.09 (1 + δ) e, that is for
+    // δ ≥ 8.59 e/(1 − 3.09 e) = 0.31 or δ ≤ −8.59 e/(1 + 3.09 e) = −0.25
+    // (asserted below as 0.32 and 0.26, e being known here to two
+    // figures). The defects this is for are far larger: the two terms
+    // sharing one deviate (variance 0, δ = −1), one of the two not applied
+    // (δ = −0.5), or a deviate applied twice (δ = +1 or more).
+    let r = 300.0;
+    let shot = classical();
+    let lift = (
+        CoefficientKind::LiftForce,
+        CoefficientUncertainty::relative(0.05),
+    );
+    let overturning = (
+        CoefficientKind::OverturningMoment,
+        CoefficientUncertainty::relative(0.05),
+    );
+    let shared = UncertaintyAnalysis::new(&shot, target(r), UncertainInputs::new())
+        .with_coefficient_uncertainties(
+            CoefficientUncertainties::new().with_shared(&[lift.clone(), overturning.clone()]),
+        );
+    let nominal = shared.nominal_impact().unwrap().windage.meters();
+    let mc = monte_carlo(&shared, 200, 304).unwrap();
+    let spread = mc
+        .impacts
+        .iter()
+        .map(|i| (i.windage.meters() / nominal - 1.0).abs())
+        .fold(0.0, f64::max);
+    eprintln!("power (iii): shared, largest relative departure {spread:e}");
+    assert!(spread <= 1e-12);
+    assert!(mc.windage_standard_deviation().meters() <= 1e-12 * nominal);
+
+    let separate = UncertaintyAnalysis::new(&shot, target(r), UncertainInputs::new())
+        .with_coefficient_uncertainties(
+            CoefficientUncertainties::new()
+                .with(lift.0, lift.1)
+                .with(overturning.0, overturning.1),
+        );
+    let h = h0(LIFT, OVERTURNING);
+    let z = |u1: f64, u2: f64| windage(h * (1.0 + 0.05 * u1) / (1.0 + 0.05 * u2), r);
+    let exact = normal_moments_2d(&z, 340);
+    let coarse = normal_moments_2d(&z, 170);
+    assert!((coarse.0 / exact.0 - 1.0).abs() <= 1e-9);
+    assert!((coarse.1 / exact.1 - 1.0).abs() <= 1e-9);
+    assert!((coarse.2 / exact.2 - 1.0).abs() <= 1e-9);
+    // The spread the shared term must not have: 7 % of the windage.
+    let relative = exact.1.sqrt() / exact.0;
+    assert!((relative - 0.0709).abs() <= 1e-3, "{relative}");
+    let n = 2000;
+    let e = ((exact.2 - exact.1 * exact.1) / n as f64).sqrt() / exact.1;
+    assert!((e - 0.032).abs() <= 1e-3, "{e}");
+    eprintln!("power (iii): e = {e:.5}");
+    assert!(0.32 >= 5.5 * e + 3.09 * 1.32 * e && 0.26 >= 5.5 * e + 3.09 * 0.74 * e);
+    let started = std::time::Instant::now();
+    let mc = monte_carlo(&separate, n, 305).unwrap();
+    let (mean, var) = windage_statistics(&mc);
+    check_moments("power (iii): separate terms", mean, var, exact, n);
+    eprintln!("power (iii): {:.1} s", started.elapsed().as_secs_f64());
+}
+
+// ---------------------------------------------------------------------
+// A point without a derivative.
+// ---------------------------------------------------------------------
+
+#[test]
+fn a_kink_of_the_cubic_interpolation_shows_in_the_difference_check() {
+    // The shape-preserving cubic interpolation takes its slope at a node
+    // from the secants on its two sides: their weighted harmonic mean when
+    // they agree in sign, zero when they do not (the library's documented
+    // rule, after Fritsch and Carlson). The lift table here has two equal
+    // neighbouring nodes, at Mach 1.8 and 2.0, so the secant between them
+    // is zero at the centre. Raising the node at Mach 2.0 makes that
+    // secant positive, like the next one: the slope at Mach 2.0 is then a
+    // harmonic mean, proportional to the small secant, hence to the
+    // change of the node. Lowering it makes the secant negative: the
+    // slope stays zero. Between Mach 2.0 and 2.7, where the flight is
+    // (Mach 2.35, constant without drag), the interpolated C_Lα therefore
+    // responds to the node with two different one-sided slopes: it is
+    // continuous in the node value and not differentiable there.
+    //
+    // The windage is a smooth function of C_Lα at the flight Mach number,
+    // so it inherits the kink. With one-sided derivatives s₊ and s₋, a
+    // central difference gives (s₊ + s₋)/2, and the second difference of
+    // the same three impacts gives |s₊ − s₋|/2: the module's difference
+    // check is then of the size of the value itself and not, as at a
+    // smooth point, 10⁻⁶ of it.
+    //
+    // Expected values: the three impacts are computed here directly, from
+    // tables built with the node at Mach 2.0 changed by hand by
+    // ±10⁻³ × 0.05 (the module's documented step of 10⁻³ standard
+    // deviations of the deviate, times the profile), and the documented
+    // formulas σ(y₊ − y₋)/(x₊ − x₋) and σ|y₊ − 2y₀ + y₋|/(x₊ − x₋) with
+    // σ = 1 and x₊ − x₋ = 2 × 10⁻³.
+    let r = 300.0;
+    let nodes = [(0.0, 1.6), (1.8, 2.0), (2.0, 2.0), (2.7, 2.6), (5.0, 3.0)];
+    let shot_with = |nodes: &[(f64, f64)], interpolation| {
+        let lift = CoefficientTable::with_interpolation(nodes, interpolation).unwrap();
+        test_shot(test_spin().with_lift_force(lift), YawOfRepose::Classical)
+    };
+    let direct = |change: f64, interpolation| {
+        let mut changed = nodes;
+        changed[2].1 += change;
+        shot_with(&changed, interpolation)
+            .trajectory(&[Length::from_meters(r)])
+            .unwrap()[0]
+            .windage
+            .meters()
+    };
+    let knots: Vec<(f64, f64)> = nodes.iter().map(|&(mach, _)| (mach, 0.05)).collect();
+    let row = |interpolation| {
+        let shot = shot_with(&nodes, interpolation);
+        let analysis = UncertaintyAnalysis::new(&shot, target(r), UncertainInputs::new())
+            .with_coefficient_uncertainties(CoefficientUncertainties::new().with(
+                CoefficientKind::LiftForce,
+                CoefficientUncertainty::absolute_profile(
+                    MachProfile::knots(&knots),
+                    MachCorrelation::Independent,
+                ),
+            ));
+        let s = analysis.sensitivities().unwrap();
+        assert_eq!(s.len(), 5);
+        assert_eq!(
+            s[2].input,
+            Input::CoefficientTerm {
+                term: 0,
+                knot: Some(2)
+            }
+        );
+        (
+            s[2].windage_per_standard_deviation.meters(),
+            s[2].windage_difference_check.meters(),
+        )
+    };
+    let step = 1e-3 * 0.05;
+    let expected = |interpolation| {
+        let (plus, centre, minus) = (
+            direct(step, interpolation),
+            direct(0.0, interpolation),
+            direct(-step, interpolation),
+        );
+        (
+            (plus - minus) / 2e-3,
+            (plus - 2.0 * centre + minus).abs() / 2e-3,
+            (plus - centre) / (centre - minus),
+        )
+    };
+
+    let (value, check) = row(Interpolation::MonotoneCubic);
+    let (expected_value, expected_check, one_sided_ratio) = expected(Interpolation::MonotoneCubic);
+    eprintln!(
+        "kink: value {value:e} vs {expected_value:e}, check {check:e} vs {expected_check:e}; \
+         check/value {:.3}; one-sided slopes in the ratio {one_sided_ratio:.3}",
+        check / value.abs()
+    );
+    assert!((value / expected_value - 1.0).abs() <= 1e-9);
+    assert!((check / expected_check - 1.0).abs() <= 1e-6);
+    // The two one-sided slopes differ by more than a factor of two, and
+    // the check reports it: at least a fifth of the value. (With the
+    // harmonic mean weighted by the two intervals, 0.2 and 0.7 wide, the
+    // slope at Mach 2.0 is near 3 (0.2 + 0.7)/(2 × 0.7 + 0.2) = 1.69 times
+    // the small secant, the Hermite basis function of that slope at the
+    // middle of the interval is 0.7/8, and the secant is the change over
+    // 0.2: an added response of 1.69 × 0.0875/0.2 = 0.74 beside the 0.5
+    // of the node itself, so s₊/s₋ is near 2.5 and the check near 0.4 of
+    // the value. Only the looser statements are asserted.)
+    assert!(one_sided_ratio > 2.0);
+    assert!(check >= 0.2 * value.abs());
+
+    // The same table with linear interpolation has no kink: the check is
+    // then the usual small number.
+    let (value, check) = row(Interpolation::Linear);
+    let (expected_value, _, one_sided_ratio) = expected(Interpolation::Linear);
+    eprintln!(
+        "no kink (linear): check/value {:.2e}, one-sided ratio {one_sided_ratio:.6}",
+        check / value.abs()
+    );
+    assert!((value / expected_value - 1.0).abs() <= 1e-9);
+    assert!((one_sided_ratio - 1.0).abs() <= 1e-3);
+    assert!(check <= 1e-3 * value.abs());
+}
+
+// ---------------------------------------------------------------------
+// Serialization.
+// ---------------------------------------------------------------------
+
+#[cfg(feature = "serde")]
+#[test]
+fn coefficient_uncertainties_serialize_and_validate_on_deserialization() {
+    let terms = CoefficientUncertainties::new()
+        .with_shared(&[
+            (
+                CoefficientKind::LiftForce,
+                CoefficientUncertainty::relative(0.05),
+            ),
+            (
+                CoefficientKind::OverturningMoment,
+                CoefficientUncertainty::relative(-0.05),
+            ),
+        ])
+        .with(
+            CoefficientKind::MagnusMoment,
+            CoefficientUncertainty::absolute_profile(
+                MachProfile::knots(&[(0.0, 0.2), (1.1, 0.15), (3.0, 0.1)]),
+                MachCorrelation::Independent,
+            ),
+        )
+        .with(
+            CoefficientKind::SpinDamping,
+            CoefficientUncertainty::relative(0.1).with_deviate(Deviate::Uniform {
+                low: 0.0,
+                high: 1.0,
+            }),
+        );
+    let json = serde_json::to_string(&terms).unwrap();
+    let back: CoefficientUncertainties = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, terms);
+    // The form, written out: one valid uncertainty of each kind.
+    let uncertainty = |profile: &str, across: &str, deviate: &str| {
+        format!(
+            r#"{{"scale":"Relative","profile":{profile},"across_mach":"{across}","deviate":{deviate}}}"#
+        )
+    };
+    let parse = |text: &str| serde_json::from_str::<CoefficientUncertainty>(text);
+    let constant = parse(&uncertainty(r#"{"Constant":0.05}"#, "Full", r#""Normal""#)).unwrap();
+    assert_eq!(constant, CoefficientUncertainty::relative(0.05));
+    let knots = r#"{"Knots":[[0.0,0.1],[3.0,0.2]]}"#;
+    assert!(parse(&uncertainty(knots, "Independent", r#""Normal""#)).is_ok());
+    assert!(
+        parse(&uncertainty(
+            knots,
+            "Full",
+            r#"{"Uniform":{"low":-1.0,"high":1.0}}"#
+        ))
+        .is_ok()
+    );
+
+    // Refused on deserialization, by the rule an analysis would apply.
+    let refused = |text: String, reason: &str| {
+        let error = parse(&text).unwrap_err().to_string();
+        assert!(error.contains(reason), "{text}: {error}");
+    };
+    let normal = r#""Normal""#;
+    refused(
+        uncertainty(r#"{"Constant":0.0}"#, "Full", normal),
+        "a finite constant that is not zero",
+    );
+    refused(
+        uncertainty(r#"{"Knots":[[0.0,0.1]]}"#, "Full", normal),
+        "at least two knots",
+    );
+    refused(
+        uncertainty(r#"{"Knots":[[1.0,0.1],[1.0,0.2]]}"#, "Full", normal),
+        "strictly increasing",
+    );
+    refused(
+        uncertainty(r#"{"Knots":[[-1.0,0.1],[1.0,0.2]]}"#, "Full", normal),
+        "non-negative Mach numbers",
+    );
+    refused(
+        uncertainty(r#"{"Knots":[[0.0,0.0],[1.0,0.0]]}"#, "Full", normal),
+        "not all zero",
+    );
+    refused(
+        uncertainty(r#"{"Constant":0.05}"#, "Independent", normal),
+        "a profile given by knots",
+    );
+    refused(
+        uncertainty(
+            r#"{"Constant":0.05}"#,
+            "Full",
+            r#"{"Uniform":{"low":1.0,"high":1.0}}"#,
+        ),
+        "low < high",
+    );
+    // Terms: no member; a shared member independent across Mach number;
+    // members with different deviates.
+    let term = |members: &str| {
+        serde_json::from_str::<CoefficientUncertainties>(&format!(
+            r#"{{"terms":[{{"members":[{members}]}}]}}"#
+        ))
+    };
+    let member = |kind: &str, u: &str| format!(r#"["{kind}",{u}]"#);
+    let plain = uncertainty(r#"{"Constant":0.05}"#, "Full", normal);
+    assert!(
+        term(&format!(
+            "{},{}",
+            member("LiftForce", &plain),
+            member("OverturningMoment", &plain)
+        ))
+        .is_ok()
+    );
+    let error = term("").unwrap_err().to_string();
+    assert!(error.contains("at least one coefficient"), "{error}");
+    let error = term(&format!(
+        "{},{}",
+        member("LiftForce", &plain),
+        member(
+            "OverturningMoment",
+            &uncertainty(knots, "Independent", normal)
+        )
+    ))
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("full correlation across Mach number"),
+        "{error}"
+    );
+    let error = term(&format!(
+        "{},{}",
+        member("LiftForce", &plain),
+        member(
+            "OverturningMoment",
+            &uncertainty(
+                r#"{"Constant":0.05}"#,
+                "Full",
+                r#"{"Uniform":{"low":0.0,"high":1.0}}"#
+            )
+        )
+    ))
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("the same deviate distribution"), "{error}");
+    // A profile made invalid by its builder is not serialized.
+    let invalid = MachProfile::constant(0.05).with_knot(1.0, 0.1);
+    assert!(serde_json::to_string(&invalid).is_err());
 }

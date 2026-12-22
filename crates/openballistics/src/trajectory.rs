@@ -1715,18 +1715,42 @@ fn next_below(x: f64) -> f64 {
 
 /// What the linear theory of yawing motion (McCoy Ch. 10) says at one
 /// point of a trajectory, from the zero-yaw coefficients there. Each flag
-/// is `false` where its quantity is not defined (a table missing or not
+/// is `None` where its criterion cannot be formed (a table missing or not
 /// covering the Mach number, no spin rate, zero air density, a zero
-/// overturning or damping term).
+/// overturning or damping term): not evaluated, which is not the same as
+/// evaluated and stable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct LinearCheck {
     /// 0 < S_g ≤ 1: a destabilizing overturning moment without the spin to
-    /// overcome it (McCoy (10.85), (10.88)).
-    pub(crate) gyroscopically_unstable: bool,
+    /// overcome it (McCoy (10.85), (10.88)). Formed from the spin rate
+    /// and the overturning moment coefficient.
+    pub(crate) gyroscopically_unstable: Option<bool>,
     /// McCoy's dynamic stability criterion fails: not both H > 0 (10.108)
     /// and 4M/P² < S_d (2 − S_d) (10.110)
-    /// ([`LinearStability::is_dynamically_stable`]).
-    pub(crate) dynamically_unstable: bool,
+    /// ([`LinearStability::is_dynamically_stable`]). Formed from the spin
+    /// rate and the overturning moment, lift force, pitch damping and
+    /// Magnus moment coefficients.
+    pub(crate) dynamically_unstable: Option<bool>,
+}
+
+impl LinearCheck {
+    /// The checks of two points of one trajectory taken together: a
+    /// criterion fails if it fails at either point, holds if it was formed
+    /// and holds at both, and is not evaluated otherwise.
+    pub(crate) fn with(self, other: Self) -> Self {
+        let both = |a: Option<bool>, b: Option<bool>| match (a, b) {
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (Some(false), Some(false)) => Some(false),
+            _ => None,
+        };
+        Self {
+            gyroscopically_unstable: both(
+                self.gyroscopically_unstable,
+                other.gyroscopically_unstable,
+            ),
+            dynamically_unstable: both(self.dynamically_unstable, other.dynamically_unstable),
+        }
+    }
 }
 
 struct Solver<'s, D, A, W> {
@@ -2280,7 +2304,7 @@ impl<'s, D: DragModel, A: Atmosphere, W: WindModel> Solver<'s, D, A, W> {
         let airspeed = self.airspeed(s, regime)?;
         let mach = airspeed / air.speed_of_sound.meters_per_second();
         let (spin_rate, gyroscopic, _) = self.stability_at(s, &air, airspeed, mach, regime)?;
-        let gyroscopically_unstable = gyroscopic.is_some_and(|sg| sg > 0.0 && sg <= 1.0);
+        let gyroscopically_unstable = gyroscopic.map(|sg| sg > 0.0 && sg <= 1.0);
         let dynamically_unstable = match (
             spin_rate,
             properties.overturning_moment(),
@@ -2328,14 +2352,15 @@ impl<'s, D: DragModel, A: Atmosphere, W: WindModel> Solver<'s, D, A, W> {
                             );
                         // An overturning or damping term of zero (or a
                         // state that is not finite) leaves the criterion
-                        // undefined: no flag.
+                        // undefined: not evaluated.
                         LinearStability::from_parameters(&parameters)
-                            .is_ok_and(|linear| !linear.is_dynamically_stable())
+                            .ok()
+                            .map(|linear| !linear.is_dynamically_stable())
                     }
-                    _ => false,
+                    _ => None,
                 }
             }
-            _ => false,
+            _ => None,
         };
         Ok(LinearCheck {
             gyroscopically_unstable,
