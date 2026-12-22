@@ -164,3 +164,60 @@ fn external_shapes_serialize_in_calibers_and_radians() {
     assert_eq!(shape["boattail_angle"], Value::Null);
     assert_eq!(shape["ogive_radius_calibers"], 8.4);
 }
+
+/// Borrowed coefficients serialize with what a reader needs to see where
+/// they came from: the reference, the shift, the differences, the
+/// warnings, and tables marked with the reference's printed name.
+#[test]
+fn borrowed_coefficients_serialize_with_their_origin() {
+    use openballistics::estimation::{BoundaryLayer, ProjectileGeometry};
+    use openballistics::units::Length;
+    use openballistics_data::OwnProjectile;
+
+    // Illustrative body: the dimensions of Figure 5 of BRL-MR-3733 with a
+    // tangent ogive and a centre of gravity 1.5 calibres from the base
+    // (the reference's is 1.54), so the shift is 0.04 calibre toward the
+    // tail.
+    let geometry = ProjectileGeometry::new(
+        Length::from_millimeters(7.82),
+        3.98,
+        2.26,
+        1.0,
+        BoundaryLayer::LaminarTurbulent,
+    )
+    .unwrap()
+    .with_meplat_diameter(0.25)
+    .unwrap()
+    .with_boattail(0.51, 0.76)
+    .unwrap();
+    let own = OwnProjectile::new(geometry, Length::from_millimeters(1.5 * 7.82)).unwrap();
+    let borrowed = ReferenceProjectile::Sierra168International
+        .borrow_for(&own)
+        .unwrap();
+    let value = serde_json::to_value(&borrowed).unwrap();
+    assert_eq!(value["reference"], "Sierra168International");
+    assert!((value["shift"]["calibers"].as_f64().unwrap() - 0.04).abs() < 1e-12);
+    let name = json!({"Borrowed": {"reference": "168 Grain Sierra International"}});
+    assert_eq!(value["lift_force"]["origin"], name);
+    assert_eq!(value["overturning_moment"]["origin"], name);
+    // The normal force is the reference's own: not borrowed.
+    assert_eq!(value["normal_force"]["origin"], "Given");
+    let differences = &value["differences"];
+    assert_eq!(differences["total_length"], 0.0);
+    assert!(
+        (differences["center_of_gravity_shift"]["calibers"]
+            .as_f64()
+            .unwrap()
+            - 0.04)
+            .abs()
+            < 1e-12
+    );
+    assert!(value["warnings"].as_array().unwrap().len() >= 2);
+    assert!(value.get("lift_force_knots").is_none());
+    assert_eq!(
+        value["lift_force_nodes"].as_array().unwrap().len(),
+        borrowed
+            .nodes(openballistics_data::Coefficient::LiftForce)
+            .len()
+    );
+}

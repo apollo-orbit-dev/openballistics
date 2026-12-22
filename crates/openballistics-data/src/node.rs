@@ -687,6 +687,62 @@ pub(crate) fn table(
     )?)
 }
 
+/// The normal force coefficient at each lift force node of a projectile:
+/// `(Mach number, C_Nα)`, with
+///
+/// C_Nα = C_Lα + C_D
+///
+/// (R. L. McCoy, *Modern Exterior Ballistics*, (13.72); (13.66) at a yaw,
+/// without its factor cos α_t on the lift), where C_Lα is the value of the
+/// node and C_D the arithmetic mean of the drag coefficients that the
+/// report prints for the rounds of that node: their range values, at the
+/// yaw of each round.
+///
+/// The mean of the printed drag coefficients is exact (one correctly
+/// rounded division); the sum of the two means adds one rounding.
+pub(crate) fn normal_force_points(
+    projectile: ReferenceProjectile,
+) -> Result<Vec<(f64, f64)>, Error> {
+    nodes(projectile, Coefficient::LiftForce)?
+        .iter()
+        .map(|node| {
+            let drags: Option<Vec<Number>> = node
+                .rounds
+                .iter()
+                .map(|round| round.drag().printed().map(Printed::number))
+                .collect();
+            let drag = drags
+                .as_deref()
+                .and_then(mean_of_printed)
+                .ok_or(Error::NotAvailable {
+                    projectile,
+                    quantity: "a normal force coefficient table",
+                    reason: "the report prints no legible drag coefficient for a round of a \
+                             lift force node, and the normal force is the lift force plus the \
+                             drag of the same rounds",
+                })?;
+            Ok((node.mach, node.value + drag))
+        })
+        .collect()
+}
+
+pub(crate) fn normal_force_table(
+    projectile: ReferenceProjectile,
+) -> Result<CoefficientTable, Error> {
+    let points = normal_force_points(projectile)?;
+    if points.len() < 2 {
+        return Err(Error::NotAvailable {
+            projectile,
+            quantity: "a normal force coefficient table",
+            reason: "a table needs at least two nodes",
+        });
+    }
+    Ok(CoefficientTable::with_interpolation(
+        &points,
+        Interpolation::Linear,
+    )?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

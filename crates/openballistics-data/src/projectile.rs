@@ -11,6 +11,7 @@ use openballistics::stability::{CoefficientTable, SpinProperties, Twist};
 use openballistics::uncertainty::CoefficientUncertainty;
 use openballistics::units::{Angle, Length, Mass, MomentOfInertia};
 
+use crate::borrow::{self, BorrowedCoefficients, OwnProjectile};
 use crate::error::Error;
 use crate::node::{self, Coefficient, CoefficientNode, RepeatShotScatter, YawReduction};
 use crate::round::{Note, Printed, Round, TracerDragRound, power_of_ten};
@@ -591,6 +592,73 @@ impl ReferenceProjectile {
         node::node_scatter_uncertainty(*self, coefficient, round_standard_deviation)
     }
 
+    /// The normal force coefficient C_Nα against Mach number, as a table
+    /// with one node at each lift force node ([`nodes`](Self::nodes)):
+    ///
+    /// C_Nα = C_Lα + C_D
+    ///
+    /// (R. L. McCoy, *Modern Exterior Ballistics*, (13.72)), with C_Lα the
+    /// value of the node and C_D the mean of the drag coefficients the
+    /// report prints for the rounds of that node. The table interpolates
+    /// linearly and is not extrapolated, like
+    /// [`coefficient_table`](Self::coefficient_table).
+    ///
+    /// The drag coefficient used is the range value of each round, at the
+    /// yaw of that round, not a zero-yaw value: the reports do not print
+    /// what is needed to reduce it (see
+    /// [`yaw_drag_coefficient`](Self::yaw_drag_coefficient)). The relation
+    /// holds at a yaw with a factor cos α_t on the lift (McCoy (13.66)),
+    /// which is left out: 1 − cos α_t is 0.5 % at 6 degrees. The reports
+    /// themselves relate their printed centre of pressure of the normal
+    /// force to the other printed columns in this way: for every round
+    /// with the four cells, CG + C_Mα/(C_Lα + C_D) reproduces the printed
+    /// CP_N within the resolution of the printed numbers.
+    ///
+    /// This is the force that moves the overturning moment when the
+    /// centre of gravity moves
+    /// ([`openballistics::stability::transfer_moment_coefficient`]).
+    ///
+    /// **Experimental.**
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NotAvailable`] for
+    /// [`ApitM20LiveTracer`](Self::ApitM20LiveTracer), where there are
+    /// fewer than two lift force nodes, and where a round of a node has no
+    /// printed drag coefficient (no such round is in the data shipped).
+    pub fn normal_force_table(&self) -> Result<CoefficientTable, Error> {
+        node::normal_force_table(*self)
+    }
+
+    /// The measured overturning moment and lift force coefficients of this
+    /// projectile, taken over for the caller's own projectile `own`, with
+    /// the overturning moment moved to the centre of gravity of `own`.
+    /// See [`BorrowedCoefficients`] for the model, for what is exact and
+    /// what is not, and for how far the method was compared with
+    /// measurements.
+    ///
+    /// That `own` has the external shape of this projectile is the
+    /// caller's statement. Nothing here verifies it, and nothing is
+    /// refused because the two bodies differ: the differences are
+    /// returned as data ([`BorrowedCoefficients::differences`],
+    /// [`BorrowedCoefficients::warnings`]). The choice of the reference is
+    /// the caller's as well: no closest projectile is searched for.
+    ///
+    /// **Experimental.**
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NotAvailable`] where this projectile has no
+    /// overturning moment, lift force or normal force table (the
+    /// [`ApitM20LiveTracer`](Self::ApitM20LiveTracer)), and
+    /// [`Error::Core`] with
+    /// [`openballistics::Error::CoefficientTablesDoNotOverlap`] if its
+    /// tables had no common interval of Mach number (they have one for
+    /// every projectile shipped).
+    pub fn borrow_for(&self, own: &OwnProjectile) -> Result<BorrowedCoefficients, Error> {
+        borrow::borrow(*self, own)
+    }
+
     /// The measured mass properties with the two coefficient tables this
     /// crate supports, the overturning moment C_Mα and the lift force
     /// C_Lα ([`coefficient_table`](Self::coefficient_table)), and nothing
@@ -664,6 +732,13 @@ impl PhysicalCharacteristics {
     #[must_use]
     pub fn reference_diameter(&self) -> Length {
         Length::from_meters(self.diameter.scaled(3))
+    }
+
+    /// Half a unit of the last printed place of the reference diameter
+    /// (0.005 mm).
+    pub(crate) fn reference_diameter_resolution(&self) -> Length {
+        // 5 / 10^(decimals + 1) mm, in metres: one exact division.
+        Length::from_meters(5.0 / power_of_ten(u32::from(self.diameter.decimals()) + 4))
     }
 
     /// The mass (printed in grams to 0.01 g).

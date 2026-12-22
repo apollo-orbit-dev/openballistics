@@ -118,6 +118,12 @@ impl ExternalShape {
             .map(|(degrees, minutes)| Angle::from_degrees(Self::degrees(degrees, minutes)))
     }
 
+    /// The boattail angle in degrees, exactly as printed.
+    pub(crate) fn boattail_angle_degrees(&self) -> Option<f64> {
+        self.boattail_angle
+            .map(|(degrees, minutes)| Self::degrees(degrees, minutes))
+    }
+
     /// Whole degrees plus sixtieths. The printed minutes are 0, 30 and 45,
     /// so the value is exact.
     fn degrees(degrees: u8, minutes: u8) -> f64 {

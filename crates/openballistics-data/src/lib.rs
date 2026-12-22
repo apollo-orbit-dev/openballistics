@@ -63,6 +63,19 @@
 //! [`ReferenceProjectile::spin_properties`] for what the caller must
 //! supply.
 //!
+//! # Borrowing for another projectile
+//!
+//! [`ReferenceProjectile::borrow_for`] takes the two measured tables of a
+//! reference over for a projectile of the caller's that has none, with the
+//! overturning moment transferred to the caller's centre of gravity
+//! ([`BorrowedCoefficients`], experimental). It is a named approximation:
+//! the coefficients are another projectile's, the similarity of the two
+//! is the caller's claim, and nothing in this library uses it unless
+//! asked. [`ReferenceProjectile::external_shape`] and
+//! [`BorrowedCoefficients::differences`] give the numbers for judging the
+//! claim; the documentation of [`BorrowedCoefficients`] says how far the
+//! approach was compared with measurements and what that does not show.
+//!
 //! # Example
 //!
 //! ```
@@ -98,6 +111,7 @@
 
 extern crate alloc;
 
+mod borrow;
 mod error;
 mod node;
 mod projectile;
@@ -106,6 +120,12 @@ mod shape;
 mod source;
 mod tables;
 
+pub use borrow::{
+    BorrowWarning, BorrowedCoefficients, OwnProjectile, STUDY_SPAN_BOATTAIL_ANGLE_DEGREES,
+    STUDY_SPAN_BOATTAIL_LENGTH_CALIBERS, STUDY_SPAN_CENTER_OF_GRAVITY_SHIFT_CALIBERS,
+    STUDY_SPAN_MEPLAT_DIAMETER_CALIBERS, STUDY_SPAN_NOSE_LENGTH_CALIBERS,
+    STUDY_SPAN_OGIVE_RADIUS_CALIBERS, STUDY_SPAN_TOTAL_LENGTH_CALIBERS, ShapeDifferences,
+};
 pub use error::Error;
 pub use node::{
     Coefficient, CoefficientNode, RANGE_VALUE_TOTAL_YAW_LIMIT_DEGREES, REPEAT_SHOT_MACH_WIDTH,

@@ -127,6 +127,13 @@ source and every numerical step under error control.
   Laboratory, round by round as printed, with the measured mass
   properties and tables of the overturning moment and lift force
   coefficients at the tested Mach numbers.
+- Borrowed coefficients (`openballistics-data`, experimental): the
+  measured lift force and overturning moment coefficients of a reference
+  projectile taken over for a similar bullet, the overturning moment
+  transferred to the bullet's own centre of gravity, with the differences
+  between the two bodies reported and every result marked as resting on
+  borrowed coefficients. A named approximation that nothing uses by
+  default.
 - Atmospheres (`openballistics::atmosphere`): the U.S. Standard Atmosphere,
   1976 (identical to the ICAO standard atmosphere to 32 km); a site
   atmosphere from measured station pressure, temperature and humidity (or
@@ -982,6 +989,164 @@ coefficients that BRL-MR-3476 states (`yaw_drag_coefficient`) and C_2
 The data add about 37 kB (gzipped) to the WebAssembly module of the
 JavaScript package.
 
+### Borrowing coefficients from a similar reference projectile
+
+`ReferenceProjectile::borrow_for` (crate `openballistics-data`,
+experimental) takes the measured lift force and overturning moment
+coefficients of a reference projectile for a bullet that has no
+measurements of its own. **It is a named approximation, never a default:
+the coefficients are another projectile's.** That the two projectiles are
+similar enough is the caller's claim. The library does not verify it, does
+not choose the reference and refuses nothing; it reports the differences
+between the two bodies and says what it does not know.
+
+What is done, and only this:
+
+| Quantity | Source |
+|---|---|
+| Lift force coefficient C_Lα | the reference's measured nodes, unchanged |
+| Normal force coefficient C_Nα | C_Lα plus the reference's own drag coefficient at the same rounds (McCoy, *Modern Exterior Ballistics*, (13.72)); the drag is the printed range value, measured at the yaw of the rounds |
+| Overturning moment coefficient C_Mα | the reference's measured nodes, transferred to the caller's centre of gravity: C_Mα + Δ C_Nα (McCoy, Table 2.1) |
+| Shift Δ | the caller's centre of gravity minus the reference's, both in calibres from the nose tip, positive toward the tail |
+| Everything else (mass, moments of inertia, drag, spin damping, Magnus and pitch damping coefficients) | the caller's own; nothing is taken from the reference |
+
+The transfer is exact for two bodies of one external shape that differ
+only in the place of the centre of gravity. For a different shape nothing
+is exact: no correction for length, nose, boattail, diameter or Reynolds
+number is made, and laying the nose tips on one another to form Δ is a
+choice. The caller describes the bullet as an `OwnProjectile` (the
+`ProjectileGeometry` of the drag estimator and the centre of gravity from
+the base); `BorrowedCoefficients::differences` returns the differences in
+total length, nose length, ogive radius, meplat diameter, boattail length
+and angle, the ratio of the diameters and the shift, and
+`BorrowedCoefficients::apply_to` sets the two tables on the caller's
+`SpinProperties`.
+
+**How far it was compared with measurements.** The only test available is
+to predict one projectile of the crate from another. The table gives, for
+each ordered pair, the error (predicted − measured)/measured of the
+overturning moment at the target's nodes inside the reference's Mach
+range, as mean / root mean square / worst node in percent (number of
+nodes), without and with the transfer, and that of the unchanged lift
+force. ΔL, Δnose and Δbt are the differences in total, nose and boattail
+length and Δ the shift of the centre of gravity, target minus reference,
+in calibres. The split at Mach 1.2 is a choice made for reporting.
+
+| Reference → target | ΔL | Δnose | Δbt | Δ | C_Mα unchanged, M ≥ 1.2 | C_Mα transferred, M ≥ 1.2 | C_Mα transferred, M < 1.2 | C_Lα, M ≥ 1.2 | C_Lα, M < 1.2 |
+|---|---|---|---|---|---|---|---|---|---|
+| **One exterior contour (caliber .50)** | | | | | | | | | |
+| Ball M33 → API M8 | 0 | 0 | 0 | −0.01 | +3.3/3.5/+5.2 (3) | +2.5/2.8/+4.3 (3) | +0.7/6.7/−12.1 (5) | −5.6/7.2/−10.4 (3) | +1.9/4.7/+7.2 (4) |
+| Ball M33 → APIT M20 | 0 | 0 | 0 | −0.10 | +12.7/12.7/+13.9 (5) | +4.5/4.6/+5.4 (5) | +5.1/5.9/+10.2 (5) | +0.9/11.9/+21.1 (5) | +7.2/8.5/+13.4 (3) |
+| API M8 → Ball M33 | 0 | 0 | 0 | +0.01 | −2.8/2.9/−4.4 (4) | −2.0/2.2/−3.5 (4) | +2.2/6.2/+10.4 (3) | +2.0/5.4/+7.3 (4) | +0.1/3.6/−4.8 (3) |
+| API M8 → APIT M20 | 0 | 0 | 0 | −0.09 | +9.8/9.9/+11.1 (5) | +2.3/2.9/+3.8 (5) | +7.0/9.5/+15.9 (4) | +2.9/13.8/+26.1 (5) | +3.9/6.2/+9.0 (3) |
+| APIT M20 → Ball M33 | 0 | 0 | 0 | +0.10 | −11.1/11.2/−11.9 (3) | −4.6/4.7/−5.1 (3) | −4.8/4.8/−5.1 (3) | −6.3/8.4/−12.7 (3) | −2.6/6.3/−10.7 (3) |
+| APIT M20 → API M8 | 0 | 0 | 0 | +0.09 | −9.5/9.5/−9.7 (2) | −3.0/3.1/−3.9 (2) | −6.3/8.4/−14.1 (3) | −5.1/12.8/−16.8 (2) | −2.7/4.2/−6.8 (3) |
+| **5.56 mm ball** | | | | | | | | | |
+| SS-109 → M855 | −0.02 | −0.05 | −0.05 | −0.04 | +4.5/4.5/+4.5 (1) | −0.1/0.1/−0.1 (1) | +1.7/1.7/+2.0 (2) | +3.2/3.2/+3.2 (1) | −3.5/3.6/−4.6 (2) |
+| M855 → SS-109 | +0.02 | +0.05 | +0.05 | +0.04 | −4.8/4.8/−5.2 (3) | −0.4/0.6/−0.8 (3) | −5.2/6.2/−8.6 (2) | −5.4/5.8/−7.5 (2) | +6.3/7.9/+11.0 (2) |
+| **7.62 mm match** | | | | | | | | | |
+| M118 → 190 Sierra | +0.12 | −0.07 | −0.05 | +0.11 | −7.5/7.5/−9.2 (4) | +2.5/2.5/+3.0 (4) | +1.7/1.7/+1.7 (1) | −2.7/7.4/−14.6 (4) | −8.4/8.4/−8.4 (1) |
+| M118 → 168 Sierra | −0.21 | +0.10 | −0.23 | +0.05 | −3.7/3.7/−4.3 (2) | +0.9/1.0/+1.3 (2) | +6.3/6.5/+7.8 (2) | +5.3/8.1/+11.4 (2) | −4.0/4.2/−5.0 (2) |
+| 190 Sierra → M118 | −0.12 | +0.07 | +0.05 | −0.11 | +7.7/7.7/+8.0 (2) | −2.7/2.8/−3.2 (2) | −1.4/1.7/−2.3 (2) | −2.9/2.9/−2.9 (1) | +15.1/15.2/+17.3 (2) |
+| 190 Sierra → 168 Sierra | −0.33 | +0.17 | −0.18 | −0.06 | +3.7/3.8/+4.2 (2) | −1.7/1.9/−2.5 (2) | +4.5/4.6/+5.6 (3) | +3.6/6.2/+8.6 (2) | +11.8/13.6/+19.1 (3) |
+| 168 Sierra → M118 | +0.21 | −0.10 | +0.23 | −0.05 | +4.1/4.2/+5.2 (3) | −1.0/1.1/−1.5 (3) | −5.9/6.1/−7.5 (2) | −3.7/7.6/−10.3 (2) | +5.1/5.8/+8.0 (2) |
+| 168 Sierra → 190 Sierra | +0.33 | −0.17 | +0.18 | +0.06 | −4.4/4.5/−5.2 (5) | +1.2/1.7/+2.7 (5) | −5.1/5.1/−5.1 (1) | −6.2/8.0/−12.3 (4) | −3.2/3.2/−3.2 (1) |
+| **5.56 mm tracers** | | | | | | | | | |
+| L110 → M856 | +0.05 | +0.28 | +0.11 | 0.00 | −10.3/10.3/−10.3 (1) | −10.3/10.3/−10.3 (1) | none | +1.1/1.1/+1.1 (1) | none |
+| M856 → L110 | −0.05 | −0.28 | −0.11 | 0.00 | +3.4/6.0/+8.4 (2) | +3.4/6.0/+8.4 (2) | none | −5.1/5.2/−6.2 (2) | none |
+| **Different calibre, similar proportions** | | | | | | | | | |
+| M118 → Ball M33 | +0.27 | +0.40 | +0.04 | +0.29 | −20.0/20.1/−21.0 (3) | +1.2/2.0/+3.3 (3) | −7.1/8.6/−12.8 (3) | +6.0/7.1/+10.6 (3) | +3.9/4.6/+6.1 (3) |
+| Ball M33 → M118 | −0.27 | −0.40 | −0.04 | −0.29 | +26.4/26.4/+27.5 (3) | −0.5/2.0/−2.6 (3) | +7.6/7.8/+9.4 (2) | −10.2/10.2/−10.5 (2) | +1.7/3.0/+4.1 (2) |
+| **Not similar** | | | | | | | | | |
+| SS-109 → 168 Sierra | −0.09 | −0.50 | +0.06 | −0.11 | −3.1/3.8/−5.5 (3) | −14.4/14.4/−15.4 (3) | −13.1/13.2/−14.6 (2) | +8.1/9.8/+15.2 (3) | +18.6/19.1/+23.9 (3) |
+| 168 Sierra → SS-109 | +0.09 | +0.50 | −0.06 | +0.11 | +2.5/2.6/+3.3 (2) | +14.2/14.2/+14.8 (2) | +11.8/11.8/+11.8 (1) | −7.0/7.0/−7.0 (1) | −11.8/11.8/−11.8 (1) |
+| SS-109 → L110 | +1.06 | −0.02 | −0.19 | +0.06 | +10.0/10.0/+10.7 (2) | +17.6/17.6/+18.0 (2) | none | −6.4/6.4/−7.4 (2) | none |
+| L110 → SS-109 | −1.06 | +0.02 | +0.19 | −0.06 | −10.0/10.0/−10.0 (1) | −17.2/17.2/−17.2 (1) | none | none | none |
+
+**These are measured disagreements between ten projectiles, not an
+accuracy of the method.** In plain terms:
+
+- For one contour with different centres of gravity (the three caliber .50
+  projectiles, the only test of the exact part), the transfer removes most
+  of the difference above Mach 1.2 (root mean square 9.5 to 12.7 % without
+  it, 2.9 to 4.7 % with it) and leaves 2 to 5 % of one sign for each pair,
+  which these data cannot explain.
+- For similar shapes of one calibre (the 5.56 mm ball pair and the three
+  7.62 mm match bullets), the transferred C_Mα is within 0.1 to 2.8 % (root
+  mean square, worst node 3.2 %) above Mach 1.2, against 3.7 to 7.7 %
+  unchanged; below Mach 1.2 it is 1.7 to 6.5 % with a worst node of 8.6 %,
+  and the transfer does not always help.
+- A nose longer or shorter by half a calibre makes the transferred C_Mα
+  wrong by 12 to 15 %, worse than unchanged.
+- The lift force differs by 3 to 15 % (root mean square) between similar
+  projectiles, with a worst node of 26 %, which is the size of the scatter
+  of the measured C_Lα itself.
+
+It is eight pairs of one calibre with one to five nodes in each cell, from
+three reports of one author and one range: an indication of size, not a
+bound, and not a validation for any other bullet. It supports no threshold
+of similarity and no default uncertainty, and the library has neither.
+`BorrowedCoefficients::warnings` says when a difference is larger than any
+within the three groups of similar projectiles above (the `STUDY_SPAN_…`
+constants: 0.33 calibre in total length, 0.17 in nose length, 0.23 in
+boattail length, 3.5° in boattail angle, 0.07 calibre in meplat diameter,
+1.80 in ogive radius and 0.11 in the shift), when the diameters differ,
+when the reference's nodes are not reduced to zero yaw, how many nodes are
+single rounds, and the widest gap between nodes. A warning that a
+difference is outside those spans says how far the comparison looked; its
+absence says nothing about accuracy.
+
+**Nothing is extrapolated.** The borrowed tables exist only where the
+reference has both coefficients, and a trajectory that leaves that range
+stops with an error. The ranges, and the speeds they correspond to at the
+sea-level speed of sound of the library's standard atmosphere (340.294 m/s,
+at 15 °C and 101 325 Pa in dry air; the speed for a given Mach number
+changes with temperature), rounded inward:
+
+| Reference | Mach range of the borrowed tables | Speed at sea level, 15 °C |
+|---|---|---|
+| M118 Match | 0.801 to 2.185 | 273 to 743 m/s |
+| 190 Grain Sierra Matchking | 0.656 to 2.138 | 224 to 727 m/s |
+| 168 Grain Sierra International | 0.753 to 2.210 | 257 to 752 m/s |
+| Ball, M33 | 0.551 to 2.653 | 188 to 902 m/s |
+| API, M8 | 0.799 to 2.639 | 272 to 898 m/s |
+| APIT, M20 (Burnt Tracer) | 0.819 to 2.309 | 279 to 785 m/s |
+| Ball, SS-109 | 0.741 to 2.622 | 253 to 892 m/s |
+| Ball, M855 | 0.674 to 2.722 | 230 to 926 m/s |
+| Tracer, L110 | 1.890 to 2.533 | 644 to 861 m/s |
+| Tracer, M856 | 0.758 to 2.570 | 258 to 874 m/s |
+
+A .308 Winchester load at 2600 ft/s (792 m/s, Mach 2.33) is above every
+7.62 mm range in this table: the modified point-mass and
+six-degree-of-freedom models cannot run it on borrowed tables until the
+bullet has slowed into the range, and the library does not extend the
+tables.
+
+**Uncertainty.** Four sources can be told apart, and the caller gives the
+number for each:
+
+1. the scatter of the reference's nodes
+   (`BorrowedCoefficients::node_scatter_uncertainties`, which ties the
+   scatter of each lift force node to the part of the transferred moment
+   that it changes);
+2. the uncertainty of the shift, which contains the error of the caller's
+   own centre of gravity (`BorrowedCoefficients::shift_uncertainty`; exact,
+   because the transfer is linear in the shift);
+3. the difference of the two shapes: no constructor and no default. A
+   caller who wants a term for it supplies one, with the table above in
+   view;
+4. what the reference's data lack (single-round nodes, straight lines
+   across wide gaps, the yaw bias of the caliber .50 nodes, the drag at
+   yaw in C_Nα), for which the library has no number.
+
+**How results are marked.** The borrowed tables carry
+`CoefficientOrigin::Borrowed` with the reference's printed name, and every
+`TrajectoryPoint`, `MonteCarloResult` and `ErrorBudget` computed with them
+lists the overturning moment and the lift force as borrowed
+(`coefficient_origins`), also after an uncertainty analysis has perturbed
+the tables and after serialization. The record says where the tables came
+from; it is not a measure of quality.
+
 ### Uncertain aerodynamic coefficients
 
 Spin drift from the modified point-mass or six-degree-of-freedom model is
@@ -1287,6 +1452,7 @@ cargo run --example spin73_coefficients
 cargo run --example moore72_coefficients
 cargo run -p openballistics-data --example reference_data
 cargo run -p openballistics-data --example spin_drift_band
+cargo run -p openballistics-data --example borrowed_coefficients
 ```
 
 TypeScript examples are in [`examples/typescript`](examples/typescript),
@@ -1299,6 +1465,9 @@ node examples/typescript/moore72-coefficients.ts
 npm run check-bundle --workspace openballistics-examples
 ```
 
+`borrowed_coefficients` borrows the coefficients of the closest 7.62 mm
+reference for an illustrative .308 bullet and prints the differences, the
+warnings, the record on the results and a spin drift band.
 `spin-drift-band` (in Rust and in TypeScript) gives the spin drift of a
 measured bullet as a band, with the share of each coefficient's
 uncertainty, and says where each figure comes from. The last command bundles `browser.ts` for the browser with esbuild,
@@ -1530,6 +1699,15 @@ serve `examples/typescript` and open `browser.html` to run it in a browser.
   reports are given as illegible, and the caliber .50 nodes are not
   reduced to zero yaw. They do not include a drag model, spin damping,
   Magnus force or pitch damping tables.
+- Borrowed coefficients (`ReferenceProjectile::borrow_for`) are another
+  projectile's measurements. The transfer to another centre of gravity is
+  exact only for an identical external shape; similarity is the caller's
+  claim and is not verified; no correction is made for length, nose,
+  boattail, diameter or Reynolds number; the pitch damping and Magnus
+  coefficients are not borrowed; and the tables exist only at the
+  reference's tested Mach numbers (at most Mach 2.21 for the 7.62 mm
+  references). The comparison between the crate's projectiles is small and
+  is not a bound on the error for any other bullet.
 - The Moore 1972 estimates (`estimation::moore72`) are an empirical fit of
   1972 to a few artillery shells, with no error statistics in the report.
   They exist only from Mach 0 to 1.18, at zero yaw, and only for a body

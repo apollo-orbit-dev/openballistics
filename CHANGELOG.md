@@ -45,6 +45,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   absent), and
   `PhysicalCharacteristics::center_of_gravity_from_nose_calibers` the
   centre of gravity measured from the nose tip.
+- `openballistics-data`: borrowing the measured coefficients of a
+  reference projectile for a similar bullet (experimental, a named
+  approximation that nothing uses by default).
+  `ReferenceProjectile::borrow_for` takes an `OwnProjectile` (the
+  caller's `ProjectileGeometry` and centre of gravity) and returns
+  `BorrowedCoefficients`: the reference's lift force table unchanged and
+  its overturning moment table transferred to the caller's centre of
+  gravity with the normal force C_Nα = C_Lα + C_D of the reference's own
+  rounds (`ReferenceProjectile::normal_force_table`), both marked
+  `CoefficientOrigin::Borrowed` and both limited to the Mach numbers the
+  reference has. `differences` reports the differences between the two
+  bodies (`ShapeDifferences`), `warnings` what the caller should know
+  (`BorrowWarning`: differences larger than any within the groups of
+  similar projectiles of the crate, with the `STUDY_SPAN_…` constants; a
+  different diameter; nodes not reduced to zero yaw; single-round nodes;
+  the widest gap between nodes), `apply_to` sets the tables on the
+  caller's `SpinProperties`, and `node_scatter_uncertainties` and
+  `shift_uncertainty` give the terms of an uncertainty analysis. There is
+  no automatic choice of reference, no threshold of similarity and no
+  default uncertainty for the difference of the shapes. New example
+  `borrowed_coefficients`.
 - `estimation::ProjectileGeometry::boattail_angle`: the angle between
   the cylinder and the surface of the conical boattail (negative for a
   flare, absent without either).
