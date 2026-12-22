@@ -82,6 +82,7 @@ name = "openballistics-data"
 version = "0.10.0"
 dependencies = [
  "openballistics",
+ "rand_chacha",
  "serde",
  "serde_json",
 ]

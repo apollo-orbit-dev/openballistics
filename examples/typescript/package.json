@@ -8,6 +8,7 @@
   },
   "scripts": {
     "quick-start": "node quick-start.ts",
+    "spin-drift-band": "node spin-drift-band.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "bundle": "esbuild browser.ts --bundle --format=esm --platform=browser --loader:.wasm=file --outdir=dist",
     "check-bundle": "npm run bundle && node check-bundle.mjs"

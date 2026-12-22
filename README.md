@@ -924,6 +924,7 @@ cargo run --example drag_estimate
 cargo run --example mass_properties
 cargo run --example spin73_coefficients
 cargo run -p openballistics-data --example reference_data
+cargo run -p openballistics-data --example spin_drift_band
 ```
 
 TypeScript examples are in [`examples/typescript`](examples/typescript),
@@ -931,10 +932,13 @@ after building the package:
 
 ```sh
 node examples/typescript/quick-start.ts
+node examples/typescript/spin-drift-band.ts
 npm run check-bundle --workspace openballistics-examples
 ```
 
-The second command bundles `browser.ts` for the browser with esbuild,
+`spin-drift-band` (in Rust and in TypeScript) gives the spin drift of a
+measured bullet as a band, with the share of each coefficient's
+uncertainty, and says where each figure comes from. The last command bundles `browser.ts` for the browser with esbuild,
 emitting the WebAssembly file as an asset, and checks that the bundle runs;
 serve `examples/typescript` and open `browser.html` to run it in a browser.
 

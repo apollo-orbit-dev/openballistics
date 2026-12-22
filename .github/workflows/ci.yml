@@ -41,6 +41,7 @@ jobs:
       - run: cargo run --example mass_properties
       - run: cargo run --example spin73_coefficients
       - run: cargo run -p openballistics-data --example reference_data
+      - run: cargo run -p openballistics-data --example spin_drift_band
 
   msrv:
     runs-on: ubuntu-latest
@@ -85,6 +86,7 @@ jobs:
       - run: npm test --workspace openballistics
       - run: npm run typecheck --workspace openballistics-examples
       - run: node examples/typescript/quick-start.ts
+      - run: node examples/typescript/spin-drift-band.ts
       - run: npm run check-bundle --workspace openballistics-examples
 
   deny:

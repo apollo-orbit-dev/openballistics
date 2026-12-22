@@ -49,6 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `spin73PitchDampingUncertainty`, `spin73MagnusMomentUncertainty`,
   `referenceRepeatShotScatter` and `referenceNodeScatterUncertainty`; the
   error kind `CoefficientPerturbationInvalid` (an `OutOfRangeError`).
+- Examples `spin_drift_band` (Rust, in `openballistics-data`) and
+  `spin-drift-band.ts`: spin drift as a band, with each coefficient's
+  share.
 
 ### Changed
 

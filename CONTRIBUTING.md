@@ -50,6 +50,7 @@ npm run typecheck --workspace openballistics
 npm test --workspace openballistics
 npm run typecheck --workspace openballistics-examples
 node examples/typescript/quick-start.ts
+node examples/typescript/spin-drift-band.ts
 npm run check-bundle --workspace openballistics-examples
 ```
 
