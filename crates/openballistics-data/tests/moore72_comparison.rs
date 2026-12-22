@@ -43,10 +43,18 @@
 //! tracer-on firings of the APIT M20, which have no lift or moment
 //! data). The comparison therefore uses the mean of `Round::drag` over
 //! the rounds of each node. That is higher than the zero-yaw drag and
-//! lowers the estimated lift. The size of this is bounded here by a
-//! second computation with the lowest drag among the rounds of each
-//! node: the rms difference below Mach 1.05 moves from 14.4 % to 13.9 %
-//! and the mean above it from −19.0 % to −18.6 %.
+//! lowers the estimated lift. How much of the lift disagreement this
+//! accounts for is not established by these data. A second computation
+//! with the lowest drag among the rounds of each node gives an
+//! indication only: the rms difference below Mach 1.05 moves from
+//! 14.4 % to 13.9 % and the mean above it from −19.0 % to −18.6 %. It is
+//! a lower limit on the effect and not a bound, for two reasons. Only 6
+//! of the 19 nodes have more than one round (for the other 13 the lowest
+//! is the mean). And the lowest round is still at yaw: at the node with
+//! the largest disagreement below Mach 1.05, the 190 grain Sierra at
+//! Mach 0.656 (−32.5 %), the two rounds read 0.3848 and 0.2844 at 18.3
+//! and 14.1 degrees of yaw, while the same bullet's single round at Mach
+//! 0.732 and 3.2 degrees reads 0.1452.
 //!
 //! Projectiles of this crate that are not compared, and why. The
 //! estimator is offered only for a nose that starts at a flat meplat, one
@@ -210,8 +218,9 @@ impl Compared {
 enum NodeDrag {
     /// The mean over the rounds: the comparison.
     Mean,
-    /// The lowest among the rounds: the round of least yaw drag, as a
-    /// bound on the effect of using drag at yaw.
+    /// The lowest among the rounds: the round of least yaw drag, which
+    /// is still at yaw. An indication of the effect of using drag at
+    /// yaw, from the nodes that have more than one round; not a bound.
     Lowest,
 }
 
@@ -494,12 +503,48 @@ fn lift_force_disagreement_with_measurement() {
 }
 
 #[test]
-fn lift_force_disagreement_depends_little_on_the_yaw_drag() {
+fn lift_force_disagreement_with_the_lowest_drag_of_each_node() {
     // The drag of the comparison is the drag at each round's yaw. With
     // the lowest drag among the rounds of each node instead (computed by
     // the same separate implementation): Mach 1.05 and below, mean
     // +0.0106 and rms 0.1387 (against +0.0040 and 0.1437); above, mean
     // −0.1855 and rms 0.2069 (against −0.1898 and 0.2108).
+    //
+    // This is an indication, not a bound. Only 6 of the 19 nodes have
+    // more than one round, and the lowest round is still at yaw.
+    let mut several = 0;
+    for body in &BODIES {
+        for node in body
+            .projectile
+            .nodes(Coefficient::LiftForce)
+            .unwrap()
+            .iter()
+            .filter(|node| node.mach() < MACH_LIMIT)
+        {
+            let drags: Vec<f64> = node
+                .rounds()
+                .iter()
+                .filter_map(|round| round.drag().value())
+                .collect();
+            if drags.len() > 1 {
+                several += 1;
+            }
+            // The node furthest off below Mach 1.05: two rounds at high
+            // yaw, both far above the 0.1452 of the same bullet's round
+            // at Mach 0.732.
+            if body.projectile == ReferenceProjectile::Sierra190Matchking
+                && (node.mach() - 0.656).abs() < 1e-9
+            {
+                assert_eq!(drags, [0.3848, 0.2844]);
+            }
+            if body.projectile == ReferenceProjectile::Sierra190Matchking
+                && (node.mach() - 0.732).abs() < 1e-9
+            {
+                assert_eq!(drags, [0.1452]);
+            }
+        }
+    }
+    assert_eq!(several, 6);
     let nodes: Vec<Compared> = BODIES
         .iter()
         .flat_map(|body| lift_nodes_with(body, NodeDrag::Lowest))
