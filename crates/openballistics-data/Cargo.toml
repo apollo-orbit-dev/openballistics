@@ -18,7 +18,7 @@ std = ["openballistics/std"]
 serde = ["dep:serde", "openballistics/serde"]
 
 [dependencies]
-openballistics = { path = "../openballistics", version = "0.13.0", default-features = false }
+openballistics = { path = "../openballistics", version = "0.14.0", default-features = false }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"], optional = true }
 
 [dev-dependencies]
