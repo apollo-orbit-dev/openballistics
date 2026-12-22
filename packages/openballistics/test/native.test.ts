@@ -38,6 +38,7 @@ import {
   estimateMoore72,
   estimateSpin73,
   moore72CoefficientTable,
+  ownDragCoefficient,
   moore72CoefficientsAt,
   estimatedDragTable,
   REPORT_MACH_NUMBERS,
@@ -646,6 +647,16 @@ const scenarios: Record<string, () => unknown> = {
       transverseMomentOfInertia: 7.4e-7,
       twist: { length: 0.3048, direction: "right" },
     } as const;
+    const g1Banded = {
+      drag: { kind: "g1" },
+      ballisticCoefficient: {
+        bands: [
+          [0, 300],
+          [300, 320],
+        ],
+      },
+      spin: mooreSpin,
+    } as const;
     return {
       ogival: estimateMoore72(ogival),
       tabulated: estimateMoore72(tabulated),
@@ -656,18 +667,19 @@ const scenarios: Record<string, () => unknown> = {
         interpolation: "linear",
       }).points,
       liftForceTableBandedG1: moore72CoefficientTable(ogival, "liftForce", {
-        projectile: {
-          drag: { kind: "g1" },
-          ballisticCoefficient: {
-            bands: [
-              [0, 300],
-              [300, 320],
-            ],
-          },
-          spin: mooreSpin,
-        },
+        projectile: g1Banded,
         speedOfSound: 340,
+        interpolation: "linear",
       }).points,
+      ownDragCoefficient: [
+        ownDragCoefficient(
+          { drag: { kind: "g7" }, ballisticCoefficient: { value: 150 }, spin: mooreSpin },
+          0.9,
+          306,
+        ),
+        ownDragCoefficient(g1Banded, 0.85, 289),
+        ownDragCoefficient(g1Banded, 0.9, 306),
+      ],
       // The package's own copies of the library's constants.
       machRange: MOORE72_MACH_RANGE,
       sampleMachSpan: MOORE72_SAMPLE_MACH_SPAN,

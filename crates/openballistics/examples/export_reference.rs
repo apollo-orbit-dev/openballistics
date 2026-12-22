@@ -873,7 +873,15 @@ fn main() -> Result<(), Error> {
                 "liftForceTableBandedG1": points(estimate.lift_force_table(
                     &g1_banded,
                     Some(Velocity::from_meters_per_second(340.0)),
-                    Interpolation::MonotoneCubic)?),
+                    Interpolation::Linear)?),
+                "ownDragCoefficient": [
+                    g7_projectile.own_drag_coefficient(
+                        0.9, Velocity::from_meters_per_second(306.0))?,
+                    g1_banded.own_drag_coefficient(
+                        0.85, Velocity::from_meters_per_second(289.0))?,
+                    g1_banded.own_drag_coefficient(
+                        0.9, Velocity::from_meters_per_second(306.0))?,
+                ],
                 "machRange": [moore72::MACH_RANGE.0, moore72::MACH_RANGE.1],
                 "sampleMachSpan": [moore72::SAMPLE_MACH_SPAN.0, moore72::SAMPLE_MACH_SPAN.1],
             }),

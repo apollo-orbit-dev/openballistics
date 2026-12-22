@@ -618,11 +618,11 @@ reference projectile, and the projectile's own coefficient is that times
 its form factor. `lift_force_table` therefore takes the `Projectile` the
 trajectory is computed with and uses `Projectile::own_drag_coefficient`,
 C_D,ref(M) m/(C d²) with the ballistic coefficient C and the mass and
-diameter of the spin properties: the same drag the trajectory applies, so
-the lift table agrees with it by construction. With a velocity-banded
-ballistic coefficient the drag at a Mach number depends on the speed of
-sound, which the call then requires, and the table is exact for that
-speed of sound only. The drag coefficient is 10 to 30 % of the
+diameter of the spin properties: the same drag the trajectory applies
+(`ownDragCoefficient` in JavaScript). With a velocity-banded ballistic
+coefficient the drag at a Mach number depends on the speed of sound,
+which the call then requires, and the table is exact for that speed of
+sound only. The drag coefficient is 10 to 30 % of the
 normal-force slope, so a lift table depends on the drag description to
 that extent and belongs to the projectile it was made with.
 
@@ -632,6 +632,28 @@ above 0 (the G1 function starts near Mach 0.03), and the table's
 `mach_range` says so. Nothing is extrapolated, and nothing is lost: a
 trajectory fails with an out-of-range error where its Mach number leaves
 the drag model's range in any case.
+
+At each Mach number of the lift table its value is exactly the estimated
+normal-force slope less the projectile's own drag coefficient there. The
+table holds the Mach numbers of the estimate and, in addition, the Mach
+numbers at which the drag model changes piece (the points of a drag
+table, the zone limits of the Ingalls and small-sphere laws; a drag model
+states them through `DragModel::mach_nodes`). Between its Mach numbers
+the table interpolates, and the equality holds to these measured figures
+for a 7.62 mm bullet body: with a linearly interpolated drag table in a
+linear lift table the drag is reproduced exactly, leaving the resampling
+of the normal force described below; with the G7 function at a form
+factor of 1.195 the largest difference is 0.00006 (linear) and 0.000015
+(monotone cubic), with G1 0.000015 and 0.00001; a linearly interpolated
+drag table in a monotone cubic lift table has its corners rounded, by
+0.0002 for a curve with a sharp transonic rise, so use linear
+interpolation for the lift table of a linearly interpolated drag curve.
+
+Where the projectile's drag steps inside the table, at a velocity band
+bound or at a zone limit of the Ingalls or small-sphere law, the lift
+steps with it. The table then holds both sides of the step and is given
+with linear interpolation only; the monotone cubic rule, which would bend
+the table beside the step, is refused with an error that says so.
 
 Two deliberate departures from the printed listing, both documented with
 their size in the module:
@@ -647,9 +669,9 @@ their size in the module:
   0.005 for an afterbody of 1 to 1.5 calibres (0.0010 for the report's
   sample body, at Mach 0.8). Below 1 calibre it grows quickly: 0.054 at
   0.75 calibre, 0.115 at 0.5 calibre and at most 0.133 at 0.34 calibre,
-  all at Mach 0.8. At 0.5 calibre that is 5 % of a normal-force slope of
-  2.3, about 8 % for typical bodies, and far more for a body whose
-  normal-force slope is small. The program as it ran did not simply omit
+  all at Mach 0.8. The 0.115 at 0.5 calibre is 5 % of a normal-force slope
+  of 2.3, 7 % of a slope of 1.6 and 11.5 % of a slope of 1.0: the smaller
+  the body's normal-force slope, the larger the share. The program as it ran did not simply omit
   the term there: with the entry at zero its afterbody term at Mach 0.8
   is negative for an afterbody shorter than 0.5 calibre (−0.055 at 0.25
   calibre).
@@ -686,9 +708,15 @@ measurement is:
 
 The drag in the lift rows is each round's drag at its own yaw, because
 those reports give the yaw drag as plotted curves only and the rounds
-cannot be reduced to zero yaw with printed numbers; with the lowest drag
-among the rounds of each point instead, the rms below Mach 1.05 is 13.9 %
-instead of 14.4 %. The other projectiles of `openballistics-data` are
+cannot be reduced to zero yaw with printed numbers. That drag is higher
+than the zero-yaw drag and lowers the estimated lift; how much of the lift
+disagreement it accounts for is not established by the data. Only 6 of
+the 19 points have more than one round; with the lowest drag among the
+rounds of each point instead of their mean, the rms below Mach 1.05 is
+13.9 % instead of 14.4 %. That is a lower limit on the effect, not a
+bound, because the lowest round is still at yaw: the point furthest off
+(−33 %) rests on two rounds at 14 and 18 degrees of yaw. The other
+projectiles of `openballistics-data` are
 outside the class the estimator is offered for, or have no measurement to
 compare.
 
@@ -1178,7 +1206,7 @@ Call `init()` once and await it; it loads the WebAssembly module (from the
 package's own files in Node, by `fetch` elsewhere, or from a URL or bytes
 you pass). Inputs and results are plain objects: a shot describes the
 projectile, atmosphere, wind, sight geometry and integrator, and
-`trajectory`, `zero`, `zeroRanges`, `lead`, `airAt`, `dragCoefficient`, `estimateDrag`,
+`trajectory`, `zero`, `zeroRanges`, `lead`, `airAt`, `dragCoefficient`, `ownDragCoefficient`, `estimateDrag`,
 `estimatedDragTable`, `unverifiedMachBand`,
 `massProperties`, `profileFromGeometry`, `radiusAt`, `radiusAheadOf`,
 `estimateSpin73`, `spin73CoefficientTable`,

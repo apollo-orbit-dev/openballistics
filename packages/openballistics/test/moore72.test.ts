@@ -26,6 +26,7 @@ import {
   init,
   moore72CoefficientTable,
   moore72CoefficientsAt,
+  ownDragCoefficient,
   trajectory,
 } from "../src/index.js";
 
@@ -278,6 +279,53 @@ describe("Moore 1972 estimate", () => {
     ).toBeInstanceOf(InvalidInputError);
   });
 
+  it("gives the projectile's own drag coefficient", () => {
+    // m/d² = 31.75/0.127² = 31.75/0.016129 = 1968.504 kg/m². With a
+    // ballistic coefficient of half that, the form factor is 2: the
+    // projectile's drag coefficient is twice the drag model's.
+    const half = 31.75 / (2 * 0.016129);
+    const constant: Projectile = {
+      drag: { kind: "constant", dragCoefficient: 0.3 },
+      ballisticCoefficient: { value: half },
+      spin: SPIN,
+    };
+    expect(Math.abs(ownDragCoefficient(constant, 0.9, 306) - 0.6)).toBeLessThan(1e-15);
+    const g7: Projectile = { drag: { kind: "g7" }, ballisticCoefficient: { value: half }, spin: SPIN };
+    expect(Math.abs(ownDragCoefficient(g7, 0.9, 306) - 2 * dragCoefficient({ kind: "g7" }, 0.9))).toBeLessThan(1e-15);
+    // By mass, diameter and form factor: the form factor is the ratio.
+    const formed: Projectile = { drag: { kind: "g7" }, mass: 31.75, diameter: 0.127, formFactor: 1.25, spin: SPIN };
+    expect(
+      Math.abs(ownDragCoefficient(formed, 0.9, 306) - 1.25 * dragCoefficient({ kind: "g7" }, 0.9)),
+    ).toBeLessThan(1e-15);
+    // Velocity bands: the airspeed selects the band, and a bound belongs
+    // to the band above it. Form factor 2 below 300 m/s, 1 from 300 m/s.
+    const banded: Projectile = {
+      drag: { kind: "constant", dragCoefficient: 0.3 },
+      ballisticCoefficient: {
+        bands: [
+          [0, half],
+          [300, 2 * half],
+        ],
+      },
+      spin: SPIN,
+    };
+    expect(Math.abs(ownDragCoefficient(banded, 0.9, 299.9) - 0.6)).toBeLessThan(1e-15);
+    expect(Math.abs(ownDragCoefficient(banded, 0.9, 300) - 0.3)).toBeLessThan(1e-15);
+    // It is the drag the lift force table takes off the normal force.
+    const table = moore72CoefficientTable(SAMPLE, "liftForce", { projectile: g7, interpolation: "linear" });
+    const [mach, lift] = table.points.find(([m]) => m === 0.9)!;
+    expect(
+      Math.abs(lift - (moore72CoefficientsAt(SAMPLE, mach).normalForceSlope - ownDragCoefficient(g7, mach, 306))),
+    ).toBeLessThan(1e-14);
+    // Errors: no spin properties, an airspeed that is not a speed, a Mach
+    // number outside the drag model.
+    const noSpin = thrown(() => ownDragCoefficient({ drag: { kind: "g7" }, ballisticCoefficient: { value: half } }, 0.9, 306));
+    expect(noSpin).toBeInstanceOf(InvalidInputError);
+    expect((noSpin as InvalidInputError).details).toMatchObject({ kind: "MissingProjectileData" });
+    expect(thrown(() => ownDragCoefficient(g7, 0.9, -1))).toBeInstanceOf(InvalidInputError);
+    expect(thrown(() => ownDragCoefficient(g7, 5.5, 1870))).toBeInstanceOf(OutOfRangeError);
+  });
+
   it("places velocity bands with the speed of sound", () => {
     const estimate = estimateMoore72(SAMPLE);
     // Form factor 2 below 300 m/s and 1 from 300 m/s, with a constant
@@ -293,7 +341,11 @@ describe("Moore 1972 estimate", () => {
       },
       spin: SPIN,
     } as const;
-    const table = moore72CoefficientTable(SAMPLE, "liftForce", { projectile, speedOfSound: 340 });
+    const table = moore72CoefficientTable(SAMPLE, "liftForce", {
+      projectile,
+      speedOfSound: 340,
+      interpolation: "linear",
+    });
     // The grid and the two sides of the bound.
     expect(table.points).toHaveLength(estimate.nodes.length + 2);
     const bound = 300 / 340;
@@ -305,8 +357,23 @@ describe("Moore 1972 estimate", () => {
     const sides = table.points.filter(([mach]) => Math.abs(mach - bound) < 1e-12);
     expect(sides).toHaveLength(2);
     expect(Math.abs(sides[1]![1] - sides[0]![1] - 0.3)).toBeLessThan(1e-12);
+    // The drag steps at the bound, so the monotone cubic rule (the
+    // default) is refused: only the linear rule keeps the two sides apart.
+    const cubic = thrown(() => moore72CoefficientTable(SAMPLE, "liftForce", { projectile, speedOfSound: 340 }));
+    expect(cubic).toBeInstanceOf(InvalidInputError);
+    expect((cubic as InvalidInputError).details).toMatchObject({ kind: "InvalidParameter", parameter: "interpolation" });
+    // The same holds for a drag model that steps at its zone limits.
+    const ingalls = { drag: { kind: "ingalls" }, ballisticCoefficient: { value: 2000 }, spin: SPIN } as const;
+    expect(thrown(() => moore72CoefficientTable(SAMPLE, "liftForce", { projectile: ingalls }))).toBeInstanceOf(
+      InvalidInputError,
+    );
+    // Three zone limits lie in the table (790, 970 and 1230 ft/s), each
+    // with both sides.
+    expect(
+      moore72CoefficientTable(SAMPLE, "liftForce", { projectile: ingalls, interpolation: "linear" }).points,
+    ).toHaveLength(estimate.nodes.length + 6);
     // Without a speed of sound the bands cannot be placed.
-    const error = thrown(() => moore72CoefficientTable(SAMPLE, "liftForce", { projectile }));
+    const error = thrown(() => moore72CoefficientTable(SAMPLE, "liftForce", { projectile, interpolation: "linear" }));
     expect(error).toBeInstanceOf(InvalidInputError);
     expect((error as InvalidInputError).details).toMatchObject({ kind: "InvalidParameter" });
   });

@@ -594,6 +594,34 @@ impl<D: DragModel> Projectile<D> {
     /// - [`Error::InvalidParameter`] unless the airspeed is finite and at
     ///   least 0.
     /// - The error of the drag model outside its Mach range.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use openballistics::drag::{DragModel, G7Drag};
+    /// use openballistics::stability::{SpinProperties, Twist};
+    /// use openballistics::trajectory::{BallisticCoefficient, Projectile};
+    /// use openballistics::units::{ArealDensity, Length, Mass, MomentOfInertia, Velocity};
+    ///
+    /// // 10 kg and 0.1 m: m/d² = 1000 kg/m². With a G7 ballistic
+    /// // coefficient of 800 kg/m² the form factor is 1000/800 = 1.25.
+    /// let spin = SpinProperties::new(
+    ///     Mass::from_kilograms(10.0),
+    ///     Length::from_meters(0.1),
+    ///     MomentOfInertia::from_kilogram_square_meters(0.012),
+    ///     MomentOfInertia::from_kilogram_square_meters(0.11),
+    ///     Twist::right_hand(Length::from_meters(2.5))?,
+    /// )?;
+    /// let projectile = Projectile::new(
+    ///     G7Drag::new(),
+    ///     BallisticCoefficient::new(ArealDensity::from_kilograms_per_square_meter(800.0))?,
+    /// )
+    /// .with_spin(spin);
+    /// let own = projectile.own_drag_coefficient(0.9, Velocity::from_meters_per_second(306.0))?;
+    /// let g7 = G7Drag::new().drag_coefficient(0.9)?;
+    /// assert!((own - 1.25 * g7).abs() < 1e-15);
+    /// # Ok::<(), openballistics::Error>(())
+    /// ```
     pub fn own_drag_coefficient(&self, mach: f64, airspeed: Velocity) -> Result<f64, Error> {
         let Some(properties) = self.spin.as_ref() else {
             return Err(Error::MissingProjectileData {

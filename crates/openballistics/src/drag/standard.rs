@@ -44,6 +44,8 @@
 //!
 //! The tables are not thinned, smoothed or refitted.
 
+use alloc::vec::Vec;
+
 use crate::error::Error;
 
 use super::standard_tables::{G2_TABLE, G5_TABLE, G6_TABLE, G7_TABLE, G8_TABLE};
@@ -202,6 +204,10 @@ macro_rules! standard_drag_function {
 
             fn mach_range(&self) -> (f64, f64) {
                 range(&$table)
+            }
+
+            fn mach_nodes(&self) -> Vec<f64> {
+                $table.iter().map(|&(mach, _)| mach).collect()
             }
         }
     };

@@ -28,9 +28,9 @@ use crate::error::BindingError;
 use crate::input::{
     AtmosphereInput, BodyInput, CoefficientsInput, DragInput, EstimatedDragTableOptions,
     InterpolationInput, Moore72CoefficientInput, Moore72GeometryInput, Moore72TableOptions,
-    MuzzleConditionsInput, MuzzleVelocityInput, ProfileInput, ProjectileGeometryInput, ShotInput,
-    Spin73CoefficientInput, Spin73GeometryInput, Spin73TableOptions, SpinInput,
-    StabilityParametersInput, ZeroOffsetInput,
+    MuzzleConditionsInput, MuzzleVelocityInput, ProfileInput, ProjectileGeometryInput,
+    ProjectileInput, ShotInput, Spin73CoefficientInput, Spin73GeometryInput, Spin73TableOptions,
+    SpinInput, StabilityParametersInput, ZeroOffsetInput,
 };
 use crate::output::{
     AerodynamicJumpOutput, AirOutput, DragEstimateOutput, DragTableOutput, LeadOutput,
@@ -133,6 +133,23 @@ pub fn convert_ballistic_coefficient(
 /// Any error building the drag model or evaluating it.
 pub fn drag_coefficient(drag: &DragInput, mach: f64) -> Result<f64, BindingError> {
     Ok(drag.build()?.drag_coefficient(mach)?)
+}
+
+/// The zero-yaw drag coefficient of the projectile itself at a Mach
+/// number and an airspeed (m/s). See
+/// `openballistics::trajectory::Projectile::own_drag_coefficient`.
+///
+/// # Errors
+///
+/// Any error building the projectile or evaluating its drag.
+pub fn own_drag_coefficient(
+    projectile: &ProjectileInput,
+    mach: f64,
+    airspeed: f64,
+) -> Result<f64, BindingError> {
+    Ok(projectile
+        .build()?
+        .own_drag_coefficient(mach, Velocity::from_meters_per_second(airspeed))?)
 }
 
 /// The air at `altitude` (m) above mean sea level.

@@ -1322,13 +1322,24 @@ fn moore72_estimate_is_the_core_estimate() {
         - G7Drag::new().drag_coefficient(0.0).unwrap() * 10.0 / (1500.0 * 0.1 * 0.1);
     assert!((first.1 - expected).abs() < 1e-14);
     // Velocity bands need the speed of sound.
-    let banded = r#""projectile": { "drag": { "kind": "g7" },
+    let banded_projectile = r#"{ "drag": { "kind": "g7" },
                "ballisticCoefficient": { "bands": [[0, 1400], [300, 1500]] },
                "spin": { "mass": 10, "diameter": 0.1, "axialMomentOfInertia": 0.01,
                          "transverseMomentOfInertia": 0.1,
                          "twist": { "length": 2.5, "direction": "right" } } }"#;
+    let banded = format!(r#""projectile": {banded_projectile}"#);
+    // The drag steps at the bound, which the default monotone cubic rule
+    // cannot represent: it is refused.
     let options: Moore72TableOptions =
         read(&format!(r#"{{ {banded}, "speedOfSound": 340 }}"#)).unwrap();
+    let error =
+        api::moore72_coefficient_table(&input, Moore72CoefficientInput::LiftForce, &options)
+            .unwrap_err();
+    assert_eq!(ErrorObject::from(&error).kind, "InvalidParameter");
+    let options: Moore72TableOptions = read(&format!(
+        r#"{{ {banded}, "speedOfSound": 340, "interpolation": "linear" }}"#
+    ))
+    .unwrap();
     let lift = api::moore72_coefficient_table(&input, Moore72CoefficientInput::LiftForce, &options)
         .unwrap();
     let bands = BallisticCoefficient::banded(&[
@@ -1348,14 +1359,29 @@ fn moore72_estimate_is_the_core_estimate() {
         core.lift_force_table(
             &projectile,
             Some(Velocity::from_meters_per_second(340.0)),
-            Interpolation::MonotoneCubic
+            Interpolation::Linear
         )
         .unwrap()
         .points()
         .collect::<Vec<_>>()
     );
-    assert_eq!(lift.points.len(), MACH_NUMBERS.len() + 2);
-    let options: Moore72TableOptions = read(&format!("{{ {banded} }}")).unwrap();
+    // The grid, the two sides of the bound, and the two points of the G7
+    // table that are not on the grid (Mach 0.975 and 1.025).
+    assert_eq!(lift.points.len(), MACH_NUMBERS.len() + 4);
+    // The projectile's own drag coefficient, through the binding: the
+    // band of the airspeed, 10/(1400 × 0.01) and 10/(1500 × 0.01) of G7.
+    let own: openballistics_wasm::input::ProjectileInput = read(banded_projectile).unwrap();
+    let g7 = G7Drag::new().drag_coefficient(0.9).unwrap();
+    assert_eq!(
+        api::own_drag_coefficient(&own, 0.9, 299.0).unwrap(),
+        projectile
+            .own_drag_coefficient(0.9, Velocity::from_meters_per_second(299.0))
+            .unwrap()
+    );
+    assert!((api::own_drag_coefficient(&own, 0.9, 299.0).unwrap() - g7 / 1.4).abs() < 1e-15);
+    assert!((api::own_drag_coefficient(&own, 0.9, 300.0).unwrap() - g7 / 1.5).abs() < 1e-15);
+    let options: Moore72TableOptions =
+        read(&format!(r#"{{ {banded}, "interpolation": "linear" }}"#)).unwrap();
     let error =
         api::moore72_coefficient_table(&input, Moore72CoefficientInput::LiftForce, &options)
             .unwrap_err();

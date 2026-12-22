@@ -398,3 +398,63 @@ fn serde_round_trip() {
         G2Drag::new()
     );
 }
+
+#[test]
+fn mach_nodes_are_the_mach_numbers_of_the_tables() {
+    use openballistics::drag::{
+        ConstantDrag, CorrectedDrag, DragTable, G1Drag, Interpolation, SmallSphereDrag,
+    };
+
+    fn check<D: DragModel>(drag: &D, count: usize) {
+        let nodes = drag.mach_nodes();
+        assert_eq!(nodes.len(), count);
+        assert!(nodes.windows(2).all(|pair| pair[0] < pair[1]));
+        let (min, max) = drag.mach_range();
+        assert_eq!(nodes.first().copied(), Some(min));
+        assert_eq!(nodes.last().copied(), Some(max));
+    }
+    // The numbers of points the tables hold (their documentation).
+    check(&G2Drag::new(), 85);
+    check(&G5Drag::new(), 76);
+    check(&G6Drag::new(), 79);
+    check(&G7Drag::new(), 84);
+    check(&G8Drag::new(), 78);
+    // The 2947 arguments of the 1924 table.
+    check(&G1Drag::new(), 2947);
+    // G7 is tabulated every 0.05 to Mach 0.5 and at 0.975 and 1.025.
+    let g7 = G7Drag::new().mach_nodes();
+    for mach in [0.05, 0.5, 0.975, 1.0, 1.025] {
+        assert!(g7.contains(&mach), "{mach}");
+    }
+    assert!(!g7.contains(&0.025));
+
+    // A table of the caller: its points, whatever the interpolation.
+    let points = [(0.0, 0.2), (0.7, 0.21), (1.1, 0.4), (3.0, 0.3)];
+    for interpolation in [Interpolation::Linear, Interpolation::MonotoneCubic] {
+        let table = DragTable::with_interpolation(&points, interpolation).unwrap();
+        assert_eq!(table.mach_nodes(), [0.0, 0.7, 1.1, 3.0]);
+        // A reference to a model is a model with the same Mach numbers.
+        fn of<D: DragModel>(drag: D) -> Vec<f64> {
+            drag.mach_nodes()
+        }
+        assert_eq!(of(&table), [0.0, 0.7, 1.1, 3.0]);
+    }
+    // A corrected model changes piece at its base's points and at the
+    // knots of the correction.
+    let table = DragTable::new(&points).unwrap();
+    let corrected = CorrectedDrag::new(table, &[(0.5, 0.0), (1.1, 0.02), (2.0, 0.0)]).unwrap();
+    assert_eq!(corrected.mach_nodes(), [0.0, 0.5, 0.7, 1.1, 2.0, 3.0]);
+    // A constant has none.
+    assert!(ConstantDrag::new(0.3).unwrap().mach_nodes().is_empty());
+    // The small-sphere law: both sides of its nine zone limits, the
+    // lower side in the slower zone as the evaluation places it.
+    let sphere = SmallSphereDrag::new();
+    let nodes = sphere.mach_nodes();
+    assert_eq!(nodes.len(), 18);
+    for (pair, limit) in nodes.chunks(2).zip([
+        44.8, 112.0, 739.4, 829.0, 1120.3, 1232.3, 1400.3, 1568.4, 1848.4,
+    ]) {
+        assert!(pair[1] > pair[0] && pair[1] - pair[0] < 5e-16);
+        assert!(pair[0] * 1120.27 <= limit && pair[1] * 1120.27 > limit);
+    }
+}

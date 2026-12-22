@@ -29,7 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   coefficients of six bullets (rms 11 to 14 % below Mach 1.05; lift about
   19 % low and overturning moment about 23 % high from Mach 1.05 to
   1.16).
-- `Projectile::own_drag_coefficient`: the zero-yaw drag coefficient of
+- `DragModel::mach_nodes`, a provided method: the Mach numbers at which
+  a drag model changes piece (the points of a table, both sides of the
+  zone limits of the Ingalls and small-sphere laws); empty by default.
+  The Moore 1972 lift force table samples the drag there.
+- `Projectile::own_drag_coefficient` (JavaScript: `ownDragCoefficient`):
+  the zero-yaw drag coefficient of
   the projectile itself, C_D,ref(M) m/(C d²), the one the trajectory
   already used for its stability factors.
 - JavaScript: `estimateMoore72`, `moore72CoefficientsAt`,

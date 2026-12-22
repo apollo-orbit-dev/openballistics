@@ -38,6 +38,7 @@
 //! The density ρ cancels, so C_D depends on the velocity alone; it is then
 //! applied as a function of Mach number through v = M · a₀.
 
+use alloc::vec::Vec;
 use core::f64::consts::PI;
 
 use crate::error::Error;
@@ -256,6 +257,17 @@ impl DragModel for G1Drag {
             libm::sqrt(FIRST_ARGUMENT * ARGUMENT_SCALE) / REFERENCE_SPEED_OF_SOUND_MPS,
             libm::sqrt(LAST_ARGUMENT * ARGUMENT_SCALE) / REFERENCE_SPEED_OF_SOUND_MPS,
         )
+    }
+
+    /// The Mach numbers of the tabulated arguments A = v²/100:
+    /// M = √(100 A)/a₀.
+    fn mach_nodes(&self) -> Vec<f64> {
+        G1_TABLE
+            .iter()
+            .map(|&(argument, _)| {
+                libm::sqrt(f64::from(argument) * ARGUMENT_SCALE) / REFERENCE_SPEED_OF_SOUND_MPS
+            })
+            .collect()
     }
 }
 

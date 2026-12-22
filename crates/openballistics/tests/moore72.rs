@@ -29,7 +29,9 @@
 //! the unit tests of the module, which hold a replica of that grid.
 
 use openballistics::Error;
-use openballistics::drag::{ConstantDrag, DragModel, DragTable, G1Drag, G7Drag, Interpolation};
+use openballistics::drag::{
+    ConstantDrag, DragModel, DragTable, G1Drag, G7Drag, IngallsDrag, Interpolation,
+};
 use openballistics::estimation::moore72::{
     MACH_NUMBERS, MACH_RANGE, Moore72Coefficient, Moore72Geometry, Moore72Warning,
     SAMPLE_MACH_SPAN, coefficients_at, estimate_coefficients,
@@ -1195,8 +1197,12 @@ fn lift_with_a_standard_drag_function_uses_the_form_factor() {
     assert_eq!(table.mach_range(), (0.0, 1.18));
     let g7 = G7Drag::new();
     let mut largest_shortfall = 0.0_f64;
-    for ((mach, value), node) in table.points().zip(estimate.nodes()) {
-        assert_eq!(mach, node.mach);
+    // The table holds every Mach number of the grid (and the points of
+    // the G7 table that are not on it).
+    let machs: Vec<f64> = table.points().map(|(mach, _)| mach).collect();
+    assert!(MACH_NUMBERS.iter().all(|mach| machs.contains(mach)));
+    for (mach, value) in table.points() {
+        let node = coefficients_at(&g, mach).unwrap();
         let reference = g7.drag_coefficient(mach).unwrap();
         assert!(
             (value + form_factor * reference - node.normal_force_slope).abs() < 1e-13,
@@ -1248,8 +1254,9 @@ fn lift_with_velocity_bands_changes_drag_at_the_band_bound() {
     let g7 = G7Drag::new();
     let bound = 300.0 / 340.0;
     let points: Vec<(f64, f64)> = table.points().collect();
-    // The grid and the two sides of the bound.
-    assert_eq!(points.len(), MACH_NUMBERS.len() + 2);
+    // The grid, the two points of the G7 table that are not on it (Mach
+    // 0.975 and 1.025) and the two sides of the bound.
+    assert_eq!(points.len(), MACH_NUMBERS.len() + 4);
     let mut sides = Vec::new();
     for &(mach, value) in &points {
         let node = coefficients_at(&g, mach).unwrap();
@@ -1281,8 +1288,9 @@ fn lift_with_velocity_bands_changes_drag_at_the_band_bound() {
             Interpolation::Linear,
         )
         .unwrap();
-    // Mach 1 is on the grid, so only its lower side is added.
-    assert_eq!(other.points().count(), MACH_NUMBERS.len() + 1);
+    // Mach 1 is on the grid, so only its lower side is added (with the
+    // two points of the G7 table that are not on the grid).
+    assert_eq!(other.points().count(), MACH_NUMBERS.len() + 3);
     let at_095 = coefficients_at(&g, 0.95).unwrap().normal_force_slope
         - low * g7.drag_coefficient(0.95).unwrap();
     assert!((other.coefficient(0.95).unwrap() - at_095).abs() < 1e-13);
@@ -1328,8 +1336,15 @@ fn lift_table_covers_the_mach_numbers_the_drag_model_covers() {
         .unwrap();
     assert_eq!(table.mach_range(), (first, 1.18));
     let points: Vec<(f64, f64)> = table.points().collect();
-    let inside = MACH_NUMBERS.iter().filter(|&&mach| mach > first).count();
-    assert_eq!(points.len(), inside + 1);
+    // Every Mach number of the grid above the lower end is in the table,
+    // and so are the points of the G1 table, which are closer together.
+    assert!(
+        MACH_NUMBERS
+            .iter()
+            .filter(|&&mach| mach > first)
+            .all(|mach| points.iter().any(|(m, _)| m == mach))
+    );
+    assert!(points.len() > 2 * MACH_NUMBERS.len());
     for &(mach, value) in &points {
         let node = coefficients_at(&g, mach).unwrap();
         let drag = form_factor * g1.drag_coefficient(mach).unwrap();
@@ -1518,6 +1533,310 @@ fn tables_follow_the_routine_between_their_mach_numbers() {
     // The bounds are not slack by orders of magnitude: the sample holds
     // bodies near the worst found.
     assert!(worst_lift > 1e-5 && worst_moment > 1e-4);
+}
+
+/// The largest distance of a lift force table from the direct evaluation
+/// C_Nα(M) − C_D(M), with the routine (`coefficients_at`) and the
+/// projectile's own drag (`Projectile::own_drag_coefficient`), at seven
+/// points inside every interval of the table. The reference uses nothing
+/// of the table code.
+fn worst_lift_residual<D: DragModel>(
+    g: &Moore72Geometry,
+    projectile: &Projectile<D>,
+    table: &CoefficientTable,
+    sound: f64,
+) -> f64 {
+    let points: Vec<(f64, f64)> = table.points().collect();
+    let mut worst = 0.0_f64;
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0].0, pair[1].0);
+        for step in 1..8 {
+            let mach = a + (b - a) * f64::from(step) / 8.0;
+            if !(mach > a && mach < b) {
+                // An interval of one unit in the last place (the two
+                // sides of a band bound) has no interior.
+                continue;
+            }
+            let direct = coefficients_at(g, mach).unwrap().normal_force_slope
+                - projectile
+                    .own_drag_coefficient(mach, Velocity::from_meters_per_second(mach * sound))
+                    .unwrap();
+            worst = worst.max((table.coefficient(mach).unwrap() - direct).abs());
+        }
+    }
+    worst
+}
+
+/// A drag curve whose Mach numbers are 0.0003 to 0.0006 away from the
+/// Mach numbers of the estimator's grid. The numbers are arbitrary
+/// inputs of the test.
+fn off_grid_drag_points() -> [(f64, f64); 9] {
+    [
+        (0.0, 0.14),
+        (0.5004, 0.14),
+        (0.8003, 0.142),
+        (0.9006, 0.16),
+        (0.9504, 0.24),
+        (1.0003, 0.43),
+        (1.0506, 0.449),
+        (1.2004, 0.434),
+        (2.5, 0.32),
+    ]
+}
+
+#[test]
+fn lift_table_holds_the_drag_models_own_mach_numbers() {
+    let g = bullet();
+    let estimate = estimate_coefficients(&g);
+    let drag =
+        DragTable::with_interpolation(&off_grid_drag_points(), Interpolation::Linear).unwrap();
+    assert_eq!(drag.mach_nodes().len(), 9);
+    let projectile = own_curve_projectile(drag, bullet_spin());
+    let table = estimate
+        .lift_force_table(&projectile, None, Interpolation::Linear)
+        .unwrap();
+    let machs: Vec<f64> = table.points().map(|(mach, _)| mach).collect();
+    // The six points of the drag curve strictly inside Mach 0 to 1.18
+    // are in the table, with the whole grid.
+    for &(mach, _) in &off_grid_drag_points()[1..7] {
+        assert!(machs.contains(&mach), "{mach}");
+    }
+    for mach in MACH_NUMBERS {
+        assert!(machs.contains(&mach), "{mach}");
+    }
+    assert_eq!(machs.len(), MACH_NUMBERS.len() + 6);
+    // A point of the drag curve on the grid is not doubled. The G7 table
+    // has its points at multiples of 0.025 and 0.05 up to Mach 1.2; all
+    // are on the grid except Mach 0.975 and 1.025, where the grid is
+    // spaced unevenly about Mach 1.
+    let g7 = Projectile::new(
+        G7Drag::new(),
+        BallisticCoefficient::new(ArealDensity::from_pounds_per_square_inch(0.22)).unwrap(),
+    )
+    .with_spin(bullet_spin());
+    assert!(G7Drag::new().mach_nodes().len() > 40);
+    let table = estimate
+        .lift_force_table(&g7, None, Interpolation::Linear)
+        .unwrap();
+    assert_eq!(table.points().count(), MACH_NUMBERS.len() + 2);
+    let machs: Vec<f64> = table.points().map(|(mach, _)| mach).collect();
+    assert!(machs.contains(&0.975) && machs.contains(&1.025));
+    // A model without points adds none.
+    assert!(ConstantDrag::new(0.3).unwrap().mach_nodes().is_empty());
+}
+
+#[test]
+fn lift_table_follows_the_normal_force_less_the_drag_between_its_mach_numbers() {
+    let g = bullet();
+    let estimate = estimate_coefficients(&g);
+    let linear = Interpolation::Linear;
+    let cubic = Interpolation::MonotoneCubic;
+    let coefficient =
+        BallisticCoefficient::new(ArealDensity::from_pounds_per_square_inch(0.22)).unwrap();
+
+    // A linearly interpolated drag curve off the grid, in a linear lift
+    // table: the drag is reproduced exactly between the table's Mach
+    // numbers, so what is left is the resampling of the normal force,
+    // bounded as in `tables_follow_the_routine_between_their_mach_numbers`.
+    let off_grid = own_curve_projectile(
+        DragTable::with_interpolation(&off_grid_drag_points(), linear).unwrap(),
+        bullet_spin(),
+    );
+    let table = estimate.lift_force_table(&off_grid, None, linear).unwrap();
+    let residual = worst_lift_residual(&g, &off_grid, &table, 340.0);
+    assert!(residual < 5e-5, "{residual:e}");
+
+    // Every other pairing leaves, besides that, the difference between
+    // two interpolation rules over one interval of the table. The bounds
+    // are those the documentation states as measured, with a margin; the
+    // comment on each gives the value found for this body.
+    //
+    // The same curve in a cubic table: the cubic rounds each corner of
+    // the linearly interpolated drag. 2.0e-4.
+    let table = estimate.lift_force_table(&off_grid, None, cubic).unwrap();
+    let residual = worst_lift_residual(&g, &off_grid, &table, 340.0);
+    assert!(residual < 5e-4, "{residual:e}");
+    assert!(residual > 5e-5, "{residual:e}");
+    // The curve interpolated by the cubic rule: 4.3e-5 in a linear table,
+    // 1.0e-5 in a cubic one.
+    let off_grid_cubic = own_curve_projectile(
+        DragTable::with_interpolation(&off_grid_drag_points(), cubic).unwrap(),
+        bullet_spin(),
+    );
+    for (interpolation, bound) in [(linear, 1e-4), (cubic, 5e-5)] {
+        let table = estimate
+            .lift_force_table(&off_grid_cubic, None, interpolation)
+            .unwrap();
+        let residual = worst_lift_residual(&g, &off_grid_cubic, &table, 340.0);
+        assert!(residual < bound, "{interpolation:?} {residual:e}");
+    }
+    // G7 with a form factor of 1.195: 5.7e-5 linear, 1.5e-5 cubic. G1 at
+    // the same ballistic coefficient: 1.5e-5 linear, 1.0e-5 cubic.
+    let g7 = Projectile::new(G7Drag::new(), coefficient.clone()).with_spin(bullet_spin());
+    let g1 = Projectile::new(G1Drag::new(), coefficient).with_spin(bullet_spin());
+    for (interpolation, bound) in [(linear, 1e-4), (cubic, 5e-5)] {
+        let table = estimate.lift_force_table(&g7, None, interpolation).unwrap();
+        let residual = worst_lift_residual(&g, &g7, &table, 340.0);
+        assert!(residual < bound, "G7 {interpolation:?} {residual:e}");
+        let table = estimate.lift_force_table(&g1, None, interpolation).unwrap();
+        let residual = worst_lift_residual(&g, &g1, &table, 340.0);
+        assert!(residual < 5e-5, "G1 {interpolation:?} {residual:e}");
+    }
+}
+
+#[test]
+fn lift_table_with_a_band_bound_inside_it_is_linear_on_each_side() {
+    // Two bands: 0.20 lb/in² below 300 m/s and 0.22 lb/in² from 300 m/s;
+    // with a speed of sound of 340 m/s the bound is at Mach 0.882.
+    let g = bullet();
+    let estimate = estimate_coefficients(&g);
+    let bands = BallisticCoefficient::banded(&[
+        (
+            Velocity::from_meters_per_second(0.0),
+            ArealDensity::from_pounds_per_square_inch(0.20),
+        ),
+        (
+            Velocity::from_meters_per_second(300.0),
+            ArealDensity::from_pounds_per_square_inch(0.22),
+        ),
+    ])
+    .unwrap();
+    let sound = Some(Velocity::from_meters_per_second(340.0));
+    for (name, bound) in [("G7", 1e-4), ("G1", 5e-5)] {
+        // Each side of the bound follows the direct evaluation with its
+        // own band, within the figure of the same drag function without
+        // bands: the jump does not spread into the intervals beside it.
+        let (residual, beside) = if name == "G7" {
+            let projectile = Projectile::new(G7Drag::new(), bands.clone()).with_spin(bullet_spin());
+            let table = estimate
+                .lift_force_table(&projectile, sound, Interpolation::Linear)
+                .unwrap();
+            (
+                worst_lift_residual(&g, &projectile, &table, 340.0),
+                residual_beside(&g, &projectile, &table, 300.0 / 340.0),
+            )
+        } else {
+            let projectile = Projectile::new(G1Drag::new(), bands.clone()).with_spin(bullet_spin());
+            let table = estimate
+                .lift_force_table(&projectile, sound, Interpolation::Linear)
+                .unwrap();
+            (
+                worst_lift_residual(&g, &projectile, &table, 340.0),
+                residual_beside(&g, &projectile, &table, 300.0 / 340.0),
+            )
+        };
+        assert!(residual < bound, "{name} {residual:e}");
+        // In the two intervals that touch the bound: 6.3e-6 (G7) and
+        // 5.7e-6 (G1).
+        assert!(beside < 3e-5, "{name} beside the bound {beside:e}");
+    }
+
+    // The monotone cubic rule would take the slopes at the two sides of
+    // the jump from the jump itself; it is refused, and the error names
+    // the rule to use.
+    let projectile = Projectile::new(G7Drag::new(), bands.clone()).with_spin(bullet_spin());
+    match estimate.lift_force_table(&projectile, sound, Interpolation::MonotoneCubic) {
+        Err(Error::InvalidParameter {
+            parameter,
+            expected,
+            ..
+        }) => {
+            assert_eq!(parameter, "interpolation");
+            assert!(expected.starts_with("Interpolation::Linear"));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        estimate.apply_to(
+            projectile.clone(),
+            &[Moore72Coefficient::LiftForce],
+            sound,
+            Interpolation::MonotoneCubic,
+        ),
+        Err(Error::InvalidParameter { .. })
+    ));
+    // With the bound outside the table (a speed of sound of 250 m/s puts
+    // it at Mach 1.2) there is no jump in it, and either rule is given.
+    let slow = Some(Velocity::from_meters_per_second(250.0));
+    let table = estimate
+        .lift_force_table(&projectile, slow, Interpolation::MonotoneCubic)
+        .unwrap();
+    let residual = worst_lift_residual(&g, &projectile, &table, 250.0);
+    assert!(residual < 5e-5, "{residual:e}");
+}
+
+#[test]
+fn lift_table_keeps_the_two_sides_of_a_zone_limit_of_the_drag_model() {
+    // The Ingalls law is given by velocity zones and steps at their
+    // limits: 790, 970 and 1230 ft/s are inside the table, at Mach
+    // 790/1120.27 = 0.7052, 0.8659 and 1.0979. The drag model states both
+    // sides of each, and the table holds them.
+    let ingalls = IngallsDrag::new();
+    let nodes = ingalls.mach_nodes();
+    assert_eq!(nodes.len(), 12);
+    for (pair, limit) in nodes
+        .chunks(2)
+        .zip([790.0, 970.0, 1230.0, 1370.0, 1800.0, 2600.0])
+    {
+        assert!(pair[1] > pair[0] && pair[1] - pair[0] < 5e-16);
+        assert!((pair[0] - limit / 1120.27).abs() < 1e-15);
+        // The two sides are in different zones: the law steps by more
+        // than its rounding.
+        let step =
+            ingalls.drag_coefficient(pair[1]).unwrap() - ingalls.drag_coefficient(pair[0]).unwrap();
+        assert!(step.abs() > 1e-4, "{limit} {step:e}");
+    }
+    let g = bullet();
+    let estimate = estimate_coefficients(&g);
+    let projectile = Projectile::new(
+        ingalls,
+        BallisticCoefficient::new(ArealDensity::from_pounds_per_square_inch(0.22)).unwrap(),
+    )
+    .with_spin(bullet_spin());
+    let table = estimate
+        .lift_force_table(&projectile, None, Interpolation::Linear)
+        .unwrap();
+    assert_eq!(table.points().count(), MACH_NUMBERS.len() + 6);
+    // Without the two sides, the table would be off by half a step of
+    // the drag (6e-4) in the interval that holds a limit. 7.8e-6.
+    let residual = worst_lift_residual(&g, &projectile, &table, 340.0);
+    assert!(residual < 5e-5, "{residual:e}");
+    // A step cannot be given to the monotone cubic rule.
+    assert!(matches!(
+        estimate.lift_force_table(&projectile, None, Interpolation::MonotoneCubic),
+        Err(Error::InvalidParameter {
+            parameter: "interpolation",
+            ..
+        })
+    ));
+}
+
+/// The largest distance of a lift table from the direct evaluation in
+/// the two intervals of the table that touch the band bound at Mach
+/// `bound`, at seven points inside each.
+fn residual_beside<D: DragModel>(
+    g: &Moore72Geometry,
+    projectile: &Projectile<D>,
+    table: &CoefficientTable,
+    bound: f64,
+) -> f64 {
+    let machs: Vec<f64> = table.points().map(|(mach, _)| mach).collect();
+    let at = machs.iter().position(|&mach| mach >= bound).unwrap();
+    // machs[at − 1] is the lower side of the bound, one unit in the last
+    // place below machs[at].
+    assert!(machs[at] - machs[at - 1] < 2.5e-16);
+    let mut worst = 0.0_f64;
+    for (a, b) in [(machs[at - 2], machs[at - 1]), (machs[at], machs[at + 1])] {
+        for step in 1..8 {
+            let mach = a + (b - a) * f64::from(step) / 8.0;
+            let direct = coefficients_at(g, mach).unwrap().normal_force_slope
+                - projectile
+                    .own_drag_coefficient(mach, Velocity::from_meters_per_second(mach * 340.0))
+                    .unwrap();
+            worst = worst.max((table.coefficient(mach).unwrap() - direct).abs());
+        }
+    }
+    worst
 }
 
 // ---------------------------------------------------------------------

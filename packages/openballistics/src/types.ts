@@ -2314,6 +2314,12 @@ export interface Moore72TableOptions {
    * no effect.
    */
   readonly speedOfSound?: number;
-  /** Interpolation between the estimated points (default `"monotoneCubic"`). */
+  /**
+   * Interpolation between the estimated points (default
+   * `"monotoneCubic"`). A `"liftForce"` table must be `"linear"` when
+   * the projectile's drag steps inside it: with a velocity band bound of
+   * the ballistic coefficient there, or with the `"ingalls"` or
+   * `"smallSphere"` drag model.
+   */
   readonly interpolation?: Interpolation;
 }

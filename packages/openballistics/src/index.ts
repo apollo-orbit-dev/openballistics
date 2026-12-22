@@ -42,6 +42,7 @@ import type {
   MuzzleConditions,
   MuzzleVelocityRelation,
   Profile,
+  Projectile,
   ProjectileGeometry,
   ReferenceData,
   ReferenceProjectile,
@@ -284,6 +285,35 @@ export function convertBallisticCoefficient(value: number, from: DragModel, to: 
  */
 export function dragCoefficient(drag: DragModel, mach: number): number {
   return call(() => wasm.dragCoefficient(drag, mach));
+}
+
+/**
+ * The zero-yaw drag coefficient of the projectile itself at a Mach number
+ * and an airspeed, referred to the area π d²/4 of the diameter d of its
+ * `spin`: C_D = C_D,ref(M) m/(C d²), with C_D,ref the drag model's
+ * coefficient, m and d the mass and diameter of `spin` and C the
+ * ballistic coefficient.
+ *
+ * This is the drag coefficient that gives the deceleration the trajectory
+ * applies. For a standard drag function (G1, G7) it is the function times
+ * the projectile's form factor m/(C d²), not the function itself
+ * ({@link dragCoefficient}), which is the drag of the function's reference
+ * projectile.
+ *
+ * The airspeed only selects the band of a velocity-banded ballistic
+ * coefficient (a lower bound belongs to the band above it); with a single
+ * ballistic coefficient it has no effect.
+ *
+ * @param projectile - The projectile, with `spin` (its mass and diameter).
+ * @param mach - Mach number.
+ * @param airspeed - Airspeed, m/s; finite and at least 0.
+ * @returns The drag coefficient (dimensionless).
+ * @throws {@link InvalidInputError} without `spin` or for an invalid
+ *   airspeed or projectile; {@link OutOfRangeError} outside the drag
+ *   model's Mach range.
+ */
+export function ownDragCoefficient(projectile: Projectile, mach: number, airspeed: number): number {
+  return call(() => wasm.ownDragCoefficient(projectile, mach, airspeed));
 }
 
 /**
@@ -597,9 +627,8 @@ export const MOORE72_SAMPLE_MACH_SPAN: Pair = Object.freeze([0.5, 1.05] as const
  *   an afterbody shorter than 1.5 calibres this changes the normal-force
  *   slope between Mach 0.6 and 1.18: by at most 0.005 for an afterbody
  *   of 1 to 1.5 calibres, and by up to 0.133 for a shorter one (at 0.34
- *   calibre and Mach 0.8; 0.115 at 0.5 calibre, which is 5 to 8 % of the
- *   normal-force slope of usual bodies and more where that slope is
- *   small). And the nose volume and nose-end slope are exact instead of
+ *   calibre and Mach 0.8; 0.115 at 0.5 calibre, which is 5 % of a
+ *   normal-force slope of 2.3 and 11.5 % of a slope of 1.0). And the nose volume and nose-end slope are exact instead of
  *   coming from the program's grid of body points (at most 0.0011 in the
  *   moment slope for the report's sample case).
  * - A boattail steeper than about six degrees is computed as one of five
@@ -650,9 +679,10 @@ export function moore72CoefficientsAt(geometry: Moore72Geometry, mach: number): 
  *   factor, not the function itself, which is why a drag model alone is
  *   not accepted. The drag coefficient is 10 to 30 % of the normal-force
  *   slope, so the table depends on the drag description to that extent,
- *   and belongs to the projectile it was made with. A velocity-banded
- *   ballistic coefficient needs `options.speedOfSound` and gives a table
- *   that is exact for that speed of sound only.
+ *   and belongs to the projectile it was made with
+ *   ({@link ownDragCoefficient} gives that drag coefficient). A
+ *   velocity-banded ballistic coefficient needs `options.speedOfSound`
+ *   and gives a table that is exact for that speed of sound only.
  *
  * The overturning moment table covers Mach 0 to 1.18. The lift force
  * table covers the part of Mach 0 to 1.18 that the drag model covers: it
@@ -662,11 +692,34 @@ export function moore72CoefficientsAt(geometry: Moore72Geometry, mach: number): 
  * model's range, so nothing is lost. No table is extrapolated: using one
  * above Mach 1.18 is an {@link OutOfRangeError}. A trajectory that starts
  * faster needs a table from another source above Mach 1.18; join the
- * points of both into one table. Between its Mach numbers a table gives
- * this library's interpolation, which for the bodies measured stays
- * within 0.00003 of the method in the normal-force slope and within
- * 0.0003 in the overturning moment slope (more for a body longer than
- * 15 calibres with its centre of gravity at one end).
+ * points of both into one table.
+ *
+ * Between its Mach numbers a table gives this library's interpolation.
+ * For the overturning moment, and for the normal-force part of the lift,
+ * that stays within 0.00003 of the method in the normal-force slope and
+ * within 0.0003 in the overturning moment slope for the bodies measured
+ * (more for a body longer than 15 calibres with its centre of gravity at
+ * one end).
+ *
+ * The lift force table also holds the Mach numbers at which the drag
+ * model changes piece (the points of a `"table"` drag model and of the
+ * standard drag functions, the zone limits of `"ingalls"` and
+ * `"smallSphere"`). At every Mach number of the table its value is
+ * exactly the normal-force slope less {@link ownDragCoefficient}; between
+ * them the equality holds to these measured figures for a 7.62 mm bullet
+ * body: a linearly interpolated drag table in a `"linear"` lift table is
+ * reproduced exactly (the 0.00003 above remains); G7 at a form factor of
+ * 1.195 differs by at most 0.00006 with `"linear"` and 0.000015 with
+ * `"monotoneCubic"`, G1 by 0.000015 and 0.00001; a linearly interpolated
+ * drag table in a `"monotoneCubic"` lift table has its corners rounded,
+ * by 0.0002 for a curve with a sharp transonic rise, so use `"linear"`
+ * for the lift table of a linearly interpolated drag curve.
+ *
+ * Where the projectile's drag steps inside the table (at a velocity band
+ * bound, or at a zone limit of `"ingalls"` or `"smallSphere"`) the lift
+ * steps with it, the table holds both sides, and only
+ * `interpolation: "linear"` is accepted: the default `"monotoneCubic"`
+ * would bend the table beside the step and is refused.
  *
  * @param geometry - The body.
  * @param coefficient - The coefficient to tabulate.
@@ -674,8 +727,9 @@ export function moore72CoefficientsAt(geometry: Moore72Geometry, mach: number): 
  *   force) and the interpolation.
  * @throws {@link InvalidInputError} for `"liftForce"` without
  *   `options.projectile`, without `spin` in it, with a `spin` of another
- *   diameter than the geometry, or with velocity bands and no
- *   `options.speedOfSound`; {@link OutOfRangeError} if the drag model
+ *   diameter than the geometry, with velocity bands and no
+ *   `options.speedOfSound`, or with a step of the drag inside the table
+ *   and an interpolation other than `"linear"`; {@link OutOfRangeError} if the drag model
  *   covers no part of Mach 0 to 1.18; otherwise as
  *   {@link estimateMoore72}.
  */

@@ -20,7 +20,7 @@
 //! section E, eqs. (33) to (37), Figures 6 to 9; Appendix B, listing
 //! printed pp. B-41 and B-42), the interpolation routines `INTERP`,
 //! `INTER5`, `FD5` and `FDP5` it uses, and the effective-boattail rule of
-//! `GEOM` (statements 301 to 303).
+//! `GEOM` (lines 301 to 303 of its listing).
 //!
 //! The method is an **empirical fit to artillery shells published in
 //! 1972, not a physical model**: a nose term that is a fitted function of
@@ -128,11 +128,14 @@
 //!   coefficient is that times its form factor. The tables therefore
 //!   take the whole [`Projectile`] and use
 //!   [`Projectile::own_drag_coefficient`], C_D,ref(M) m/(C d²), which is
-//!   the drag coefficient the trajectory itself applies, so the lift
-//!   table agrees by construction with the drag of the trajectory it is
-//!   used in. The drag coefficient is 10 to 30 % of the normal-force
-//!   slope for usual projectiles, so a lift table depends on the drag
-//!   description to that extent and is a result of both.
+//!   the drag coefficient the trajectory itself applies. At each Mach
+//!   number of the table the lift is exactly the estimated normal-force
+//!   slope less that drag coefficient; between them the table
+//!   interpolates, within the measured figures given at
+//!   [`Moore72Estimate::lift_force_table`]. The drag coefficient is 10
+//!   to 30 % of the normal-force slope for usual projectiles, so a lift
+//!   table depends on the drag description to that extent and is a
+//!   result of both.
 //!
 //! The centre of pressure can lie ahead of the nose (negative) near Mach
 //! 0.9 to 1.0, because the boattail term is a negative force far aft.
@@ -200,11 +203,10 @@
 //!      afterbody length with a polynomial through five entries, whose
 //!      weight for this entry exceeds 1 below 0.5 calibre); half of that
 //!      at Mach 0.9, a fifth at Mach 0.95;
-//!    - relative to the normal-force slope, at 0.5 calibre and Mach 0.8
-//!      that is 5 % for a body with a slope of 2.3, about 8 % for the
-//!      middle of the bodies listed at [`MACH_NUMBERS`], and far more
-//!      for a body whose normal-force slope is small (a long, steep
-//!      boattail);
+//!    - relative to the body's normal-force slope, the 0.115 at 0.5
+//!      calibre and Mach 0.8 is 5 % of a slope of 2.3, 7 % of a slope of
+//!      1.6 and 11.5 % of a slope of 1.0: the smaller the slope (a long,
+//!      steep boattail lowers it), the larger the share;
 //!    - the program as it ran did not leave the term out: with the entry
 //!      at zero its afterbody term at Mach 0.8 is zero at 0.5 calibre,
 //!      and negative for a shorter afterbody (−0.055 at 0.25 calibre,
@@ -243,7 +245,7 @@
 //! steeper than about six degrees is therefore computed as one of five,
 //! whatever its angle ([`Moore72Warning::BoattailAngleLimited`]). That is
 //! the case of every usual small-arms boattail. The two numbers are the
-//! listing's (`GEOM`, statements 301 and 302). The report's text (p. 25)
+//! listing's (`GEOM`, lines 301 and 302 of its listing). The report's text (p. 25)
 //! gives the reason and slightly different figures: a boattail angle of
 //! at most six degrees before the boundary layer separates, and a
 //! further quarter to half a degree for its displacement thickness.
@@ -294,11 +296,19 @@
 //! yaw, not the zero-yaw drag the conversion calls for: those reports
 //! give the yaw drag of these bullets as plotted curves only, so the
 //! rounds cannot be reduced to zero yaw with printed numbers. It is
-//! higher than the zero-yaw drag, which lowers the estimated lift. With
-//! the lowest drag among the rounds of each point in its place, as a
-//! bound on the size of this, the rms below Mach 1.05 is 13.9 % instead
-//! of 14.4 %, and above it the mean is −18.6 % instead of −19.0 %: small
-//! beside the differences themselves. The caliber .50 measurements are
+//! higher than the zero-yaw drag, which lowers the estimated lift. How
+//! much of the lift disagreement this accounts for is not established
+//! by the data. Only 6 of the 19 points have more than one round; with
+//! the lowest drag among the rounds of each point in place of their
+//! mean, the rms below Mach 1.05 is 13.9 % instead of 14.4 %, and above
+//! it the mean is −18.6 % instead of −19.0 %. That is an indication
+//! from those 6 points and a lower limit on the effect, not a bound: the
+//! lowest round is still at yaw. At the point with the largest
+//! disagreement below Mach 1.05 (the 190 grain bullet at Mach 0.656,
+//! −33 %) the two rounds flew at 18 and 14 degrees of yaw and read a
+//! drag coefficient of 0.385 and 0.284, where the same bullet's round at
+//! Mach 0.732 and 3 degrees reads 0.145; with 0.145 that point would be
+//! at −22 %. The caliber .50 measurements are
 //! moreover range values not reduced to zero yaw, and those bullets
 //! have a cannelure, a rounded base corner and a rounded tip that the
 //! comparison describes as a clean body with a flat meplat. The other
@@ -475,16 +485,26 @@ pub const SAMPLE_MACH_SPAN: (f64, f64) = (0.5, 1.05);
 ///   F = 0.75, 0.6 (Mach 0.8 again), 0.45, 0.3 and 0.2, and √(1 + 0.5²).
 ///   At Mach 1 the routine changes from one boattail table to the other.
 ///
-/// Measured over 52 128 bodies of the offered class, at seven points
-/// between each pair of neighbouring Mach numbers and with both
-/// interpolation rules of [`Interpolation`]: a table differs from the
-/// routine by at most 2.3e-5 in the normal-force slope and at most
-/// 2.7e-4 in the overturning moment slope. The bodies: noses of 0.25 to
-/// 5 calibres with a slope of 0 to 0.5 where they meet the cylinder and
-/// 35 to 90 % of the volume of a cylinder of their length; afterbodies of
-/// 0.02 to 8 calibres; boattails of 0.05 to 2 calibres with slopes of
-/// −0.03 to −0.2; and the centre of gravity at 0.1, 31, 55 and 99.9 % of
-/// the length. The error of the overturning moment grows with the
+/// Measured over 52 128 bodies of the offered class, at seven evenly
+/// spaced points inside each interval between neighbouring Mach numbers
+/// and with both interpolation rules of [`Interpolation`]: a table
+/// differs from the routine by at most 2.3e-5 in the normal-force slope
+/// (a lift table with a constant drag coefficient) and at most 2.7e-4 in
+/// the overturning moment slope. The bodies are every combination of
+/// the following values that [`Moore72Geometry::new`] accepts, in
+/// calibres:
+///
+/// - nose length 0.25, 0.5, 1, 1.5, 1.92, 2.5, 3.5, 5;
+/// - slope at the end of the nose 0, 0.1, 0.25, 0.5;
+/// - nose volume 35, 60 and 90 % of the cylinder of the nose's length
+///   (π/4 times the nose length);
+/// - afterbody length 0.02, 0.25, 0.5, 1, 1.5, 2.5, 4, 6, 7.42, 8;
+/// - boattail length 0.05, 0.5, 1, 1.44, 2, with a slope of −0.03,
+///   −0.06 and −0.2 (base diameter 1 + 2 × slope × length);
+/// - centre of gravity at 0.1, 31, 55 and 99.9 % of the total length
+///   from the nose.
+///
+/// The error of the overturning moment grows with the
 /// distance from the centre of gravity to the far end of the body: it
 /// was at most 2.3e-5 times the total length in calibres, and the
 /// largest value belongs to the longest body (15 calibres) with its
@@ -497,6 +517,11 @@ pub const SAMPLE_MACH_SPAN: (f64, f64) = (0.5, 1.05);
 ///
 /// **Experimental.**
 pub const MACH_NUMBERS: [f64; 1162] = mach_numbers();
+
+/// The least distance in Mach number at which a table point of the drag
+/// model is added to a lift force table beside a Mach number the table
+/// already has ([`Moore72Estimate::lift_force_table`]).
+const DRAG_NODE_SEPARATION: f64 = 1e-9;
 
 /// Builds [`MACH_NUMBERS`]. Evaluated at compile time only, where an
 /// index out of range is a compile error and not a panic.
@@ -708,11 +733,11 @@ const LISTING_PI: f64 = 3.14159;
 const RREF: f64 = 0.5;
 
 /// What the listing adds to the slope of a conical boattail: one degree,
-/// taken as a slope (`GEOM`, statement 301, `+1./57.293`).
+/// taken as a slope (`GEOM`, line 301 of its listing, `+1./57.293`).
 const BOATTAIL_SLOPE_ALLOWANCE: f64 = 1.0 / 57.293;
 
-/// The steepest boattail slope the listing credits (`GEOM`, statement
-/// 302): five degrees in radians, used as a slope.
+/// The steepest boattail slope the listing credits (`GEOM`, line 302 of
+/// its listing): five degrees in radians, used as a slope.
 const BOATTAIL_SLOPE_LIMIT: f64 = -0.0872;
 
 /// Shortest boattail for which the listing forms a boattail term
@@ -972,7 +997,7 @@ fn normfo(inputs: &Inputs, mach: f64, tables: &Tables) -> Terms {
     }
 }
 
-/// The effective boattail of the listing (`GEOM`, statements 301 to 303):
+/// The effective boattail of the listing (`GEOM`, lines 301 to 303 of its listing):
 /// one degree is taken off the boattail angle, as a slope, nothing steeper
 /// than 0.0872 is credited, and the base radius is moved to match.
 ///
@@ -1738,7 +1763,7 @@ impl Moore72Geometry {
     }
 
     /// The base diameter the estimator uses, calibres, after the
-    /// listing's effective-boattail rule (`GEOM`, statements 301 to 303):
+    /// listing's effective-boattail rule (`GEOM`, lines 301 to 303 of its listing):
     /// that of a cone of the same length with the slope of
     /// [`Self::effective_boattail_slope`]. Wider than the actual base.
     #[must_use]
@@ -1749,7 +1774,7 @@ impl Moore72Geometry {
     /// The boattail slope the estimator uses (negative): the slope as
     /// given plus 1/57.293 (one degree taken off the angle), and no
     /// steeper than −0.0872 (five degrees). Both numbers are the
-    /// listing's (`GEOM`, statements 301 and 302). The report's text
+    /// listing's (`GEOM`, lines 301 and 302 of its listing). The report's text
     /// (p. 25) explains the rule by the boundary layer on the boattail
     /// and names other figures: at most six degrees before separation,
     /// and a quarter to half a degree for the displacement thickness.
@@ -2179,11 +2204,27 @@ impl Moore72Estimate {
     /// speed of sound only: the trajectory changes band at an airspeed,
     /// the table at the Mach number that this speed of sound gives it,
     /// and along a trajectory the speed of sound changes with height. At
-    /// each band bound within the table the lift jumps with the drag; the
+    /// each band bound within the table the lift steps with the drag; the
     /// table holds the value of the lower band at the largest Mach number
     /// below the bound and the value of the upper band at the bound, one
     /// unit in the last place apart. With a single ballistic coefficient
     /// `speed_of_sound` has no effect and may be `None`.
+    ///
+    /// # Steps of the drag need linear interpolation
+    ///
+    /// Where the projectile's drag coefficient steps inside the table,
+    /// the lift steps with it and the table holds both sides. That
+    /// happens at a velocity band bound and at the zone limits of a drag
+    /// model given by zones ([`IngallsDrag`](crate::drag::IngallsDrag),
+    /// whose value steps by up to 0.0013 at Mach 0.705, 0.866 and 1.098,
+    /// and [`SmallSphereDrag`](crate::drag::SmallSphereDrag)); a drag
+    /// model states them through [`DragModel::mach_nodes`]. Such a table
+    /// is given with [`Interpolation::Linear`] only, which treats each
+    /// side of a step as its own piece.
+    /// [`Interpolation::MonotoneCubic`] is refused with
+    /// [`Error::InvalidParameter`]: it would take the slopes on the two
+    /// sides of a step from the step and bend the intervals beside it. A
+    /// step that lies outside the table does not count.
     ///
     /// # Mach numbers covered
     ///
@@ -2192,16 +2233,56 @@ impl Moore72Estimate {
     /// starts at the drag model's lower bound when that is above 0 (the
     /// G1 function starts near Mach 0.03) and ends at its upper bound
     /// when that is below 1.18. Neither the drag nor the estimate is
-    /// extrapolated. The table holds the routine's values at the Mach
-    /// numbers of [`MACH_NUMBERS`] within that interval and at its two
-    /// ends; [`CoefficientTable::mach_range`] of the result gives the
-    /// interval. This loses nothing for a trajectory: the trajectory
+    /// extrapolated. [`CoefficientTable::mach_range`] of the result
+    /// gives the interval. This loses nothing for a trajectory: the trajectory
     /// itself fails with [`Error::MachOutOfRange`] where its Mach number
     /// leaves the drag model's range, since the drag is not extrapolated
     /// there either.
     ///
-    /// See [`Self::overturning_moment_table`] for what a table returns
-    /// between its Mach numbers.
+    /// # The table's Mach numbers, and between them
+    ///
+    /// The table holds, within that interval: its two ends; the Mach
+    /// numbers of [`MACH_NUMBERS`]; the Mach numbers at which the drag
+    /// model changes piece, as it states them
+    /// ([`DragModel::mach_nodes`]: the points of a drag table, the zone
+    /// limits of a law given by zones), except one that is within 1e-9
+    /// of a Mach number already there; and both sides of every band
+    /// bound. At each of these Mach numbers the table's value is exactly
+    /// [`coefficients_at`]'s normal-force slope less
+    /// [`Projectile::own_drag_coefficient`] there.
+    ///
+    /// Between them the table returns its own interpolation, and the
+    /// equality holds only to the following measured figures (the
+    /// largest difference from the direct evaluation at seven points
+    /// inside every interval of the table, for a 7.62 mm bullet body of
+    /// 4.19 calibres):
+    ///
+    /// - a drag table interpolated linearly, in a table with
+    ///   [`Interpolation::Linear`]: the drag is reproduced exactly, and
+    ///   what is left is the resampling of the normal-force slope, at
+    ///   most 2.3e-5 for the bodies listed at [`MACH_NUMBERS`] (7e-6 for
+    ///   this body);
+    /// - the G7 function with a form factor of 1.195: 5.7e-5 with
+    ///   `Linear`, 1.5e-5 with `MonotoneCubic`; the G1 function with the
+    ///   same ballistic coefficient: 1.5e-5 and 1.0e-5. These functions
+    ///   are curved between their points (cubic in Mach number for G7,
+    ///   in other variables for G1), which no table reproduces exactly;
+    ///   the figures grow in proportion to the form factor;
+    /// - the Ingalls law with the same ballistic coefficient, `Linear`:
+    ///   8e-6;
+    /// - a drag table interpolated by the monotone cubic rule: 4.3e-5
+    ///   with `Linear`, 1.0e-5 with `MonotoneCubic`, for a curve that
+    ///   rises from 0.16 to 0.43 between Mach 0.9 and 1.0;
+    /// - a drag table interpolated linearly, in a table with
+    ///   `MonotoneCubic`: the cubic rounds each corner of the drag curve
+    ///   over the intervals beside it, by 2.0e-4 for that same curve,
+    ///   whose slope changes by up to 3.4 per unit of Mach number at a
+    ///   point. A sharper corner gives more; use `Linear` for a
+    ///   linearly interpolated drag table.
+    ///
+    /// A custom drag model that does not state its Mach numbers is
+    /// sampled at the other Mach numbers of the table only, and the
+    /// difference then depends on that model.
     ///
     /// # Errors
     ///
@@ -2212,11 +2293,20 @@ impl Moore72Estimate {
     ///   geometry (to a relative 1e-12): the coefficients would be
     ///   referred to different areas. Also if the ballistic coefficient
     ///   has velocity bands and `speed_of_sound` is `None`, or if
-    ///   `speed_of_sound` is not finite and positive.
+    ///   `speed_of_sound` is not finite and positive. Also if
+    ///   `interpolation` is not [`Interpolation::Linear`] and the drag
+    ///   coefficient steps inside the table (above).
     /// - [`Error::MachOutOfRange`] if the drag model's Mach range and
     ///   [`MACH_RANGE`] have no interval in common.
     /// - The error of the drag model, unchanged, if it gives no drag
     ///   coefficient at a Mach number inside the range it states.
+    /// - [`Error::Moore72GeometryWithheld`] if the estimated normal-force
+    ///   slope is not positive at a Mach number of the table that is not
+    ///   one of [`MACH_NUMBERS`] (an end of the drag model's range, a
+    ///   point of the drag model or a band bound), as for
+    ///   [`coefficients_at`].
+    /// - [`Error::InvalidCoefficientTable`] if a custom drag model
+    ///   returns a drag coefficient that is not finite.
     pub fn lift_force_table<D: DragModel>(
         &self,
         projectile: &Projectile<D>,
@@ -2284,8 +2374,9 @@ impl Moore72Estimate {
                 max: drag_high,
             });
         }
-        // The Mach numbers: the two ends, the grid between them, and both
-        // sides of every band bound between them.
+        // The Mach numbers: the two ends, the grid between them, the drag
+        // model's own table points between them, and both sides of every
+        // band bound between them.
         let mut machs: Vec<f64> = Vec::with_capacity(self.nodes.len() + 2);
         machs.push(low);
         machs.extend(
@@ -2295,15 +2386,55 @@ impl Moore72Estimate {
                 .filter(|&mach| mach > low && mach < high),
         );
         machs.push(high);
+        // A Mach number of the drag model that is within
+        // DRAG_NODE_SEPARATION of a Mach number of the grid (or of an
+        // end) is not added: the two would give an interval too short
+        // for a slope to be formed from its ends, and moving the change
+        // of piece by that much changes the drag by less than 1e-8. Two
+        // Mach numbers of the drag model that close to each other are
+        // the two sides of a step of the drag; both are always added.
+        let mut jumps = false;
+        let grid_count = machs.len();
+        let drag_nodes = projectile.drag().mach_nodes();
+        for (index, &mach) in drag_nodes.iter().enumerate() {
+            if !(mach > low && mach < high) {
+                continue;
+            }
+            let beside = |other: Option<&f64>| {
+                other.is_some_and(|&other| fabs(other - mach) <= DRAG_NODE_SEPARATION)
+            };
+            let step = beside(index.checked_sub(1).and_then(|i| drag_nodes.get(i)))
+                || beside(drag_nodes.get(index + 1));
+            let grid = machs.get(..grid_count).unwrap_or(&[]);
+            let above = grid.partition_point(|&g| g < mach);
+            let on_grid =
+                beside(grid.get(above)) || beside(above.checked_sub(1).and_then(|i| grid.get(i)));
+            if step {
+                jumps = true;
+                machs.push(mach);
+            } else if !on_grid {
+                machs.push(mach);
+            }
+        }
         if banded {
             for (bound, _) in projectile.ballistic_coefficient().bands().skip(1) {
                 let (below, at) = band_bound_machs(bound.meters_per_second(), sound);
                 for mach in [below, at] {
                     if mach > low && mach < high {
                         machs.push(mach);
+                        jumps = true;
                     }
                 }
             }
+        }
+        if jumps && interpolation != Interpolation::Linear {
+            return Err(invalid(
+                "interpolation",
+                f64::NAN,
+                "Interpolation::Linear: the projectile's drag coefficient steps inside the table (at a velocity band bound of the ballistic coefficient or at a zone limit of the drag model), the lift force steps with it, and only linear interpolation keeps the two sides of a step apart",
+            ));
+        }
+        if machs.len() > grid_count {
             machs.sort_by(f64::total_cmp);
             machs.dedup();
         }
@@ -2433,8 +2564,8 @@ fn band_bound_machs(bound: f64, speed_of_sound: f64) -> (f64, f64) {
 /// Unguided Projectiles at Subsonic, Transonic and Supersonic Mach
 /// Numbers*, NWL Technical Report TR-2796, U.S. Naval Weapons Laboratory,
 /// November 1972 (text section E, eqs. (33) to (37) and Figures 6 to 9;
-/// Appendix B, listing of `NORMFO`, `INTERP`, `INTER5`, and statements 301
-/// to 303 of `GEOM`).
+/// Appendix B, listing of `NORMFO`, `INTERP`, `INTER5`, and lines 301 to
+/// 303 of the listing of `GEOM`).
 ///
 /// This is an empirical method fitted to artillery shells, not a physical
 /// model, and a rough estimate for small arms; read the

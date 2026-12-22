@@ -25,6 +25,7 @@
 //! K = 1152/(π ρ₀). A retardation law R(v) for the standard projectile
 //! therefore defines C_D(v) once the standard density ρ₀ is fixed.
 
+use alloc::vec::Vec;
 use core::f64::consts::PI;
 
 use crate::error::Error;
@@ -50,6 +51,46 @@ const STANDARD_DENSITY_LB_PER_FT3: f64 = 0.075126;
 /// K = 8·144 / (π ρ₀) in the units above (Miller, UCRL-52755, eq. (19)).
 /// C_D = K · R / v² with R in ft/s² for C = 1 lb/in² and v in ft/s.
 const DRAG_SCALE: f64 = 1152.0 / (PI * STANDARD_DENSITY_LB_PER_FT3);
+
+/// The two Mach numbers on either side of a zone limit `lower_fps`
+/// (ft/s, positive): the largest Mach number whose velocity
+/// `mach * REFERENCE_SPEED_OF_SOUND_FPS`, as computed in `f64`, is not
+/// above the limit (it belongs to the slower zone, as in the evaluation)
+/// and the next `f64` above it (the faster zone).
+fn zone_limit_machs(lower_fps: f64) -> (f64, f64) {
+    let velocity = |mach: f64| mach * REFERENCE_SPEED_OF_SOUND_FPS;
+    let mut above = lower_fps / REFERENCE_SPEED_OF_SOUND_FPS;
+    // The quotient is within a rounding of the answer; step to it. Each
+    // loop ends within a few steps because the product is monotone in
+    // the Mach number.
+    let mut steps = 0;
+    while velocity(above) <= lower_fps && steps < 8 {
+        above = f64::from_bits(above.to_bits() + 1);
+        steps += 1;
+    }
+    let mut at = f64::from_bits(above.to_bits() - 1);
+    steps = 0;
+    while velocity(at) > lower_fps && steps < 8 {
+        above = at;
+        at = f64::from_bits(at.to_bits() - 1);
+        steps += 1;
+    }
+    (at, above)
+}
+
+/// Both sides of every zone limit above `slowest_fps`, in increasing
+/// order of Mach number, from limits given fastest zone first.
+fn zone_limit_nodes(limits: impl DoubleEndedIterator<Item = f64>, slowest_fps: f64) -> Vec<f64> {
+    let mut nodes = Vec::new();
+    for lower_fps in limits.rev() {
+        if lower_fps > slowest_fps {
+            let (at, above) = zone_limit_machs(lower_fps);
+            nodes.push(at);
+            nodes.push(above);
+        }
+    }
+    nodes
+}
 
 /// One velocity zone of the Mayevski–Ingalls retardation law R = A vⁿ.
 struct PowerZone {
@@ -259,6 +300,13 @@ impl DragModel for IngallsDrag {
     fn mach_range(&self) -> (f64, f64) {
         (0.0, INGALLS_MAX_FPS / REFERENCE_SPEED_OF_SOUND_FPS)
     }
+
+    /// Both sides of each of the six zone limits, where the law changes
+    /// formula and its value steps: the last Mach number of the slower
+    /// zone and the next `f64` above it.
+    fn mach_nodes(&self) -> Vec<f64> {
+        zone_limit_nodes(INGALLS_ZONES.iter().map(|zone| zone.lower_fps), 0.0)
+    }
 }
 
 /// One velocity zone of Miller's linear law C_D = a + b v.
@@ -441,6 +489,16 @@ impl DragModel for SmallSphereDrag {
         (
             1.0 / REFERENCE_SPEED_OF_SOUND_FPS,
             SPHERE_MAX_FPS / REFERENCE_SPEED_OF_SOUND_FPS,
+        )
+    }
+
+    /// Both sides of each of the nine zone limits, where the law changes
+    /// formula: the last Mach number of the slower zone and the next
+    /// `f64` above it.
+    fn mach_nodes(&self) -> Vec<f64> {
+        zone_limit_nodes(
+            SPHERE_ZONES.iter().map(|zone| zone.lower_fps),
+            SPHERE_SLOWEST_ZONE.lower_fps,
         )
     }
 }

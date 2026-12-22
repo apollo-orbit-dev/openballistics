@@ -61,6 +61,21 @@ impl DragModel for AnyDrag {
         }
     }
 
+    fn mach_nodes(&self) -> Vec<f64> {
+        match self {
+            Self::Table(m) => m.mach_nodes(),
+            Self::Constant(m) => m.mach_nodes(),
+            Self::G1(m) => m.mach_nodes(),
+            Self::G2(m) => m.mach_nodes(),
+            Self::G5(m) => m.mach_nodes(),
+            Self::G6(m) => m.mach_nodes(),
+            Self::G7(m) => m.mach_nodes(),
+            Self::G8(m) => m.mach_nodes(),
+            Self::Ingalls(m) => m.mach_nodes(),
+            Self::SmallSphere(m) => m.mach_nodes(),
+        }
+    }
+
     fn mach_range(&self) -> (f64, f64) {
         match self {
             Self::Table(m) => m.mach_range(),

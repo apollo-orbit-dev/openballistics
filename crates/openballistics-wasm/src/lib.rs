@@ -43,9 +43,9 @@ use crate::error::{BindingError, ErrorObject};
 use crate::input::{
     AtmosphereInput, BodyInput, CoefficientsInput, DragInput, EstimatedDragTableOptions,
     Moore72CoefficientInput, Moore72GeometryInput, Moore72TableOptions, MuzzleConditionsInput,
-    MuzzleVelocityInput, ProfileInput, ProjectileGeometryInput, ShotInput, Spin73CoefficientInput,
-    Spin73GeometryInput, Spin73TableOptions, SpinInput, StabilityParametersInput, ZeroOffsetInput,
-    describe,
+    MuzzleVelocityInput, ProfileInput, ProjectileGeometryInput, ProjectileInput, ShotInput,
+    Spin73CoefficientInput, Spin73GeometryInput, Spin73TableOptions, SpinInput,
+    StabilityParametersInput, ZeroOffsetInput, describe,
 };
 use crate::value::Value;
 
@@ -153,6 +153,23 @@ pub fn convert_ballistic_coefficient_js(
 pub fn drag_coefficient_js(drag: JsValue, mach: f64) -> Result<JsValue, JsValue> {
     let drag: DragInput = from_js("drag", drag)?;
     to_js(api::drag_coefficient(&drag, mach))
+}
+
+/// The zero-yaw drag coefficient of a projectile itself at a Mach number
+/// and an airspeed (m/s). See
+/// `openballistics::trajectory::Projectile::own_drag_coefficient`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = ownDragCoefficient)]
+pub fn own_drag_coefficient_js(
+    projectile: JsValue,
+    mach: f64,
+    airspeed: f64,
+) -> Result<JsValue, JsValue> {
+    let projectile: ProjectileInput = from_js("projectile", projectile)?;
+    to_js(api::own_drag_coefficient(&projectile, mach, airspeed))
 }
 
 /// The air at an altitude (m) above mean sea level.

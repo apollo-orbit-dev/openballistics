@@ -60,6 +60,30 @@ pub trait DragModel {
 
     /// The closed interval of Mach numbers over which the model is defined.
     fn mach_range(&self) -> (f64, f64);
+
+    /// The Mach numbers at which the model changes piece, in increasing
+    /// order: the Mach numbers of the points of a table, between which
+    /// it interpolates, or the limits of the zones of a formula given by
+    /// zones. Between two neighbouring ones the model is one smooth
+    /// piece.
+    ///
+    /// Where the model's value steps (the zone limits of
+    /// [`IngallsDrag`] and [`SmallSphereDrag`]), the list holds both
+    /// sides: the last Mach number of the lower piece and the next `f64`
+    /// above it.
+    ///
+    /// Empty (the default) for a model that has no such Mach numbers or
+    /// does not state them: a constant, a single formula, or a custom
+    /// model that does not override this method. The list does not
+    /// affect a trajectory; it helps code that samples the model, such
+    /// as
+    /// [`Moore72Estimate::lift_force_table`](crate::estimation::moore72::Moore72Estimate::lift_force_table),
+    /// to sample it where it changes piece. A custom model that
+    /// interpolates a table should return the Mach numbers of its
+    /// table.
+    fn mach_nodes(&self) -> Vec<f64> {
+        Vec::new()
+    }
 }
 
 impl<T: DragModel + ?Sized> DragModel for &T {
@@ -69,6 +93,10 @@ impl<T: DragModel + ?Sized> DragModel for &T {
 
     fn mach_range(&self) -> (f64, f64) {
         (**self).mach_range()
+    }
+
+    fn mach_nodes(&self) -> Vec<f64> {
+        (**self).mach_nodes()
     }
 }
 
@@ -210,6 +238,16 @@ impl<D: DragModel> DragModel for CorrectedDrag<D> {
             (Some(&min), Some(&max)) => (lo.max(min), hi.min(max)),
             _ => (lo, hi),
         }
+    }
+
+    /// The Mach numbers of the base model and the knots of the
+    /// correction, merged in increasing order.
+    fn mach_nodes(&self) -> Vec<f64> {
+        let mut nodes = self.base.mach_nodes();
+        nodes.extend_from_slice(&self.mach);
+        nodes.sort_by(f64::total_cmp);
+        nodes.dedup();
+        nodes
     }
 }
 
@@ -460,6 +498,10 @@ impl DragModel for DragTable {
         let min = self.mach.first().copied().unwrap_or(0.0);
         let max = self.mach.last().copied().unwrap_or(0.0);
         (min, max)
+    }
+
+    fn mach_nodes(&self) -> Vec<f64> {
+        self.mach.clone()
     }
 }
 
