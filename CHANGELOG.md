@@ -32,6 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `toCubicInches` conversions.
 - The `mass_properties` example.
 
+### Fixed
+
+- `units::Area::from_square_centimeters` and `Area::square_centimeters`
+  are now correctly rounded (they divide and multiply by 10⁴ where they
+  multiplied and divided by the inexact 10⁻⁴). A result can differ from
+  the earlier one by one unit in the last place.
+
 ## [0.7.0] - 2026-11-29
 
 ### Added

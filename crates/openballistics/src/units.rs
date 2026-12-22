@@ -607,14 +607,17 @@ quantity!(
 
 impl Area {
     /// Creates an area from square centimetres (1 cm² = 10⁻⁴ m² exactly).
+    ///
+    /// Divides by 10⁴, which is exact in binary, so the result is the
+    /// correctly rounded value; 10⁻⁴ is not exact in binary.
     #[must_use]
     pub fn from_square_centimeters(value: f64) -> Self {
-        Self(value * 1e-4)
+        Self(value / 1e4)
     }
-    /// Returns the area in square centimetres.
+    /// Returns the area in square centimetres (correctly rounded).
     #[must_use]
     pub fn square_centimeters(self) -> f64 {
-        self.0 / 1e-4
+        self.0 * 1e4
     }
     /// Creates an area from square inches (exact: (0.0254 m)²).
     #[must_use]
@@ -807,6 +810,11 @@ mod tests {
         assert!(rel(Area::from_square_inches(1.0).square_centimeters(), 6.4516) < 1e-15);
         assert!(rel(Area::from_square_meters(1.0).square_centimeters(), 1e4) < 1e-15);
         assert!(rel(Area::from_square_centimeters(6.4516).square_inches(), 1.0) < 1e-15);
+        // Correctly rounded: 3 cm² is the double nearest 0.0003 m², and
+        // 0.0007 m² the double nearest 7 cm² (multiplying by the inexact
+        // 1e-4 gives 0.00030000000000000003).
+        assert_eq!(Area::from_square_centimeters(3.0).square_meters(), 0.0003);
+        assert_eq!(Area::from_square_meters(0.0007).square_centimeters(), 7.0);
     }
 
     #[test]
