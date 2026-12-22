@@ -16,6 +16,8 @@ use openballistics::stability::{EpicyclicMode, LinearStability};
 use openballistics::trajectory::{Lead, TrajectoryPoint, ZeroSolution};
 use serde::Serialize;
 
+use crate::error::BindingError;
+
 /// One row of a trajectory table.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -402,8 +404,7 @@ pub struct ProfilePointOutput {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileSegmentOutput {
-    /// `line` or `arc`, or `other` for a kind added to the core after
-    /// this binding.
+    /// `line` or `arc`.
     pub kind: &'static str,
     /// Axial coordinate of the end point, m.
     pub x: f64,
@@ -427,48 +428,49 @@ pub struct ProfileOutput {
     pub segments: Vec<ProfileSegmentOutput>,
 }
 
-impl From<&Profile> for ProfileOutput {
-    fn from(profile: &Profile) -> Self {
-        Self {
+impl TryFrom<&Profile> for ProfileOutput {
+    type Error = BindingError;
+
+    /// Fails, without inventing values, for a segment kind added to the
+    /// core after this binding was written.
+    fn try_from(profile: &Profile) -> Result<Self, BindingError> {
+        let segments = profile
+            .segments()
+            .iter()
+            .map(|segment| match *segment {
+                ProfileSegment::Line { x, radius } => Ok(ProfileSegmentOutput {
+                    kind: "line",
+                    x: x.meters(),
+                    radius: radius.meters(),
+                    arc_radius: None,
+                    curvature: None,
+                }),
+                ProfileSegment::Arc {
+                    x,
+                    radius,
+                    arc_radius,
+                    curvature,
+                } => Ok(ProfileSegmentOutput {
+                    kind: "arc",
+                    x: x.meters(),
+                    radius: radius.meters(),
+                    arc_radius: Some(arc_radius.meters()),
+                    curvature: Some(match curvature {
+                        Curvature::Convex => "convex",
+                        Curvature::Concave => "concave",
+                    }),
+                }),
+                _ => Err(BindingError::Unsupported(
+                    "a profile segment that is neither a line nor an arc",
+                )),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
             start: ProfilePointOutput {
                 x: profile.start_x().meters(),
                 radius: profile.start_radius().meters(),
             },
-            segments: profile
-                .segments()
-                .iter()
-                .map(|segment| match *segment {
-                    ProfileSegment::Line { x, radius } => ProfileSegmentOutput {
-                        kind: "line",
-                        x: x.meters(),
-                        radius: radius.meters(),
-                        arc_radius: None,
-                        curvature: None,
-                    },
-                    ProfileSegment::Arc {
-                        x,
-                        radius,
-                        arc_radius,
-                        curvature,
-                    } => ProfileSegmentOutput {
-                        kind: "arc",
-                        x: x.meters(),
-                        radius: radius.meters(),
-                        arc_radius: Some(arc_radius.meters()),
-                        curvature: Some(match curvature {
-                            Curvature::Convex => "convex",
-                            Curvature::Concave => "concave",
-                        }),
-                    },
-                    _ => ProfileSegmentOutput {
-                        kind: "other",
-                        x: f64::NAN,
-                        radius: f64::NAN,
-                        arc_radius: None,
-                        curvature: None,
-                    },
-                })
-                .collect(),
-        }
+            segments,
+        })
     }
 }

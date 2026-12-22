@@ -394,7 +394,8 @@ export function estimatedDragTable(
  * the densities of the parts are right.
  *
  * @param body - The outer profile and density, with any inserts and
- *   cavities (lengths in m, densities in kg/m³).
+ *   cavities as one ordered list of regions (lengths in m, densities in
+ *   kg/m³; a region without a density is a cavity).
  * @returns The mass properties, in SI units.
  * @throws {@link InvalidInputError}: kind `InvalidParameter` for an
  *   invalid profile or density or a body whose cavities leave no material;
@@ -422,6 +423,37 @@ export function massProperties(body: Body): MassProperties {
  */
 export function profileFromGeometry(geometry: ProjectileGeometry): Profile {
   return call(() => wasm.profileFromGeometry(geometry));
+}
+
+/**
+ * The radius of a profile at the axial coordinate `x`. Use it to make one
+ * part follow another: a polymer tip whose surface is the jacket's ogive
+ * ends at `radiusAt(jacket, x)`.
+ *
+ * At a step (two profile points with the same `x`) this is the radius on
+ * the base side of the step; {@link radiusAheadOf} gives the nose side.
+ *
+ * @param profile - The profile (lengths in m).
+ * @param x - Axial coordinate, m.
+ * @returns The radius, m, or `undefined` if `x` is outside the profile.
+ * @throws {@link InvalidInputError} for an invalid profile.
+ */
+export function radiusAt(profile: Profile, x: number): number | undefined {
+  return call(() => wasm.radiusAt(profile, x));
+}
+
+/**
+ * The radius of a profile at the axial coordinate `x` as seen from the
+ * nose side: at a step, the radius on the nose side of the step, where
+ * {@link radiusAt} gives the base side. Away from a step the two are equal.
+ *
+ * @param profile - The profile (lengths in m).
+ * @param x - Axial coordinate, m.
+ * @returns The radius, m, or `undefined` if `x` is outside the profile.
+ * @throws {@link InvalidInputError} for an invalid profile.
+ */
+export function radiusAheadOf(profile: Profile, x: number): number | undefined {
+  return call(() => wasm.radiusAheadOf(profile, x));
 }
 
 /**

@@ -1511,14 +1511,15 @@ impl ProfileInput {
     }
 }
 
-/// A region of another material inside a body.
+/// A region inside a body: an insert of another material, or a cavity.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct InsertInput {
+pub struct RegionInput {
     /// The region's profile.
     pub profile: ProfileInput,
-    /// Its density, kg/m³.
-    pub density: f64,
+    /// Its density, kg/m³; absent (or null) for a cavity.
+    #[serde(default)]
+    pub density: Option<f64>,
 }
 
 /// A body of revolution made of uniform-density regions.
@@ -1529,17 +1530,13 @@ pub struct BodyInput {
     pub profile: ProfileInput,
     /// Density of the outer body, kg/m³.
     pub density: f64,
-    /// Regions of other materials, added in order.
+    /// Inserts and cavities, added in order.
     #[serde(default)]
-    pub inserts: Vec<InsertInput>,
-    /// Cavities, added in order after the inserts.
-    #[serde(default)]
-    pub cavities: Vec<ProfileInput>,
+    pub regions: Vec<RegionInput>,
 }
 
 impl BodyInput {
-    /// Builds the core value: the outer body, then the inserts in order,
-    /// then the cavities in order.
+    /// Builds the core value: the outer body, then the regions in order.
     ///
     /// # Errors
     ///
@@ -1547,11 +1544,12 @@ impl BodyInput {
     pub fn build(&self) -> Result<Body, BindingError> {
         let density = Density::from_kilograms_per_cubic_meter;
         let mut body = Body::new(self.profile.build()?, density(self.density))?;
-        for insert in &self.inserts {
-            body = body.with_insert(insert.profile.build()?, density(insert.density))?;
-        }
-        for cavity in &self.cavities {
-            body = body.with_cavity(cavity.build()?)?;
+        for region in &self.regions {
+            let profile = region.profile.build()?;
+            body = match region.density {
+                Some(value) => body.with_insert(profile, density(value))?,
+                None => body.with_cavity(profile)?,
+            };
         }
         Ok(body)
     }

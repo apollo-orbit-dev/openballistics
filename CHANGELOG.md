@@ -30,7 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `units::Volume`, with cubic metres, cubic centimetres and cubic inches.
 - `Error::RegionNotNested` (JavaScript kind `RegionNotNested`, an
   `InvalidInputError`): an insert or cavity is not inside the body.
-- JavaScript: `massProperties`, `profileFromGeometry`, and the
+- JavaScript: `massProperties` (a body is an outer profile and density
+  with one ordered list of `regions`; a region without a density is a
+  cavity), `profileFromGeometry`, `radiusAt`, `radiusAheadOf`, and the
   `units.fromCubicCentimeters`, `toCubicCentimeters`, `fromCubicInches`
   and `toCubicInches` conversions.
 - The `mass_properties` example.

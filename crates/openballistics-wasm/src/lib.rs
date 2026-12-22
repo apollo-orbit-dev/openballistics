@@ -40,8 +40,8 @@ use crate::analysis::{AnalysisInput, ConfigurationInput, TruingInput, VelocityAt
 use crate::error::{BindingError, ErrorObject};
 use crate::input::{
     AtmosphereInput, BodyInput, CoefficientsInput, DragInput, EstimatedDragTableOptions,
-    MuzzleConditionsInput, MuzzleVelocityInput, ProjectileGeometryInput, ShotInput, SpinInput,
-    StabilityParametersInput, ZeroOffsetInput, describe,
+    MuzzleConditionsInput, MuzzleVelocityInput, ProfileInput, ProjectileGeometryInput, ShotInput,
+    SpinInput, StabilityParametersInput, ZeroOffsetInput, describe,
 };
 use crate::value::Value;
 
@@ -243,6 +243,32 @@ pub fn mass_properties_js(body: JsValue) -> Result<JsValue, JsValue> {
 pub fn profile_from_geometry_js(geometry: JsValue) -> Result<JsValue, JsValue> {
     let geometry: ProjectileGeometryInput = from_js("geometry", geometry)?;
     to_js(api::profile_from_geometry(&geometry))
+}
+
+/// The radius (m) of a profile at the axial coordinate `x` (m), or
+/// `undefined` outside the profile; at a step, the base side. See
+/// `openballistics::estimation::Profile::radius_at`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = radiusAt)]
+pub fn radius_at_js(profile: JsValue, x: f64) -> Result<JsValue, JsValue> {
+    let profile: ProfileInput = from_js("profile", profile)?;
+    to_js(api::radius_at(&profile, x))
+}
+
+/// The radius (m) of a profile at the axial coordinate `x` (m) as seen
+/// from the nose side, or `undefined` outside the profile; at a step, the
+/// nose side. See `openballistics::estimation::Profile::radius_ahead_of`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = radiusAheadOf)]
+pub fn radius_ahead_of_js(profile: JsValue, x: f64) -> Result<JsValue, JsValue> {
+    let profile: ProfileInput = from_js("profile", profile)?;
+    to_js(api::radius_ahead_of(&profile, x))
 }
 
 /// The muzzle velocity (m/s) at a propellant temperature (K).

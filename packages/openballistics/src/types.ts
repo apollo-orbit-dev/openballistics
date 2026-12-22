@@ -1228,38 +1228,44 @@ export interface Profile {
   readonly segments: readonly ProfileSegment[];
 }
 
-/** A region of another material inside a {@link Body}. */
-export interface BodyInsert {
+/**
+ * A region inside a {@link Body}: an insert of another material, or a
+ * cavity.
+ */
+export interface BodyRegion {
   /** The region's profile. */
   readonly profile: Profile;
-  /** Its density, kg/m³: positive. */
-  readonly density: number;
+  /**
+   * Its density, kg/m³: positive. Leave it out for a cavity. (At run time
+   * an explicit `undefined` or `null` is read as leaving it out, as for
+   * every optional field of this package; the type offers neither.)
+   */
+  readonly density?: number;
 }
 
 /**
  * A body of revolution made of uniform-density regions, for
- * {@link massProperties}: an outer body, inserts of other materials (a
- * core in a jacket, a penetrator, a polymer tip) and cavities (a hollow
- * point, a hollow base).
+ * {@link massProperties}: an outer body and, inside it, inserts of other
+ * materials (a core in a jacket, a penetrator, a polymer tip) and cavities
+ * (a hollow point, a hollow base).
  *
- * The inserts are added in the order given, then the cavities; each
- * replaces whatever earlier material it occupies. Every region must lie
- * inside the outer profile, and wherever it shares a stretch of the axis
- * with an earlier insert or cavity it must lie inside that one too
- * (surfaces may touch but not cross). A region may span several earlier
- * ones along the axis, as a tip does whose stem enters the front of the
- * core; on each stretch it displaces the innermost earlier region there.
- * So list the parts from the outside in.
+ * The regions are added in the order given, and each replaces whatever
+ * earlier material (or cavity) it occupies. Every region must lie inside
+ * the outer profile, and wherever it shares a stretch of the axis with an
+ * earlier region it must lie inside that one too (surfaces may touch but
+ * not cross). A region may span several earlier ones along the axis, as a
+ * tip does whose stem enters the front of the core; on each stretch it
+ * displaces the innermost earlier region there. So list the parts from the
+ * outside in: core, then what sits in the core; a cavity, then a plug or
+ * tip seated in that cavity.
  */
 export interface Body {
   /** The outer profile. */
   readonly profile: Profile;
   /** Density of the outer body, kg/m³: positive. */
   readonly density: number;
-  /** Regions of other materials, added in order. */
-  readonly inserts?: readonly BodyInsert[];
-  /** Cavities (zero density), added in order after the inserts. */
-  readonly cavities?: readonly Profile[];
+  /** Inserts and cavities, added in order. */
+  readonly regions?: readonly BodyRegion[];
 }
 
 /** The result of {@link massProperties}, in SI units. */

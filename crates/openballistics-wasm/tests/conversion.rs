@@ -747,11 +747,15 @@ const JACKETED_BODY: &str = r#"{
         { "kind": "line", "x": 0.029, "radius": 0.00391 },
         { "kind": "line", "x": 0.0335, "radius": 0.0032 } ] },
     "density": 8900,
-    "inserts": [ { "profile": { "start": { "x": 0.0065, "radius": 0.001 }, "segments": [
-        { "kind": "tangentOgive", "x": 0.021, "radius": 0.0032 },
-        { "kind": "line", "x": 0.0335, "radius": 0.0025 } ] }, "density": 11340 } ],
-    "cavities": [ { "start": { "x": 0.031, "radius": 0.001 }, "segments": [
-        { "kind": "arc", "x": 0.0335, "radius": 0.002, "arcRadius": 0.01, "curvature": "concave" } ] } ]
+    "regions": [
+        { "profile": { "start": { "x": 0.0065, "radius": 0.001 }, "segments": [
+            { "kind": "tangentOgive", "x": 0.021, "radius": 0.0032 },
+            { "kind": "line", "x": 0.0335, "radius": 0.0025 } ] }, "density": 11340 },
+        { "profile": { "start": { "x": 0.031, "radius": 0.001 }, "segments": [
+            { "kind": "arc", "x": 0.0335, "radius": 0.002, "arcRadius": 0.01, "curvature": "concave" } ] } },
+        { "profile": { "start": { "x": 0.0325, "radius": 0.0005 }, "segments": [
+            { "kind": "line", "x": 0.0335, "radius": 0.0005 } ] }, "density": 2700 }
+    ]
 }"#;
 
 #[test]
@@ -784,6 +788,16 @@ fn mass_properties_equal_the_core_result() {
         .with_insert(core, Density::from_kilograms_per_cubic_meter(11_340.0))
         .unwrap()
         .with_cavity(cavity)
+        .unwrap()
+        // A plug seated in the cavity: an insert added after the cavity
+        // that contains it.
+        .with_insert(
+            Profile::builder(m(0.0325), m(0.0005))
+                .line_to(m(0.0335), m(0.0005))
+                .build()
+                .unwrap(),
+            Density::from_kilograms_per_cubic_meter(2700.0),
+        )
         .unwrap()
         .mass_properties();
     assert_eq!(output.mass.to_bits(), expected.mass().kilograms().to_bits());
@@ -919,4 +933,96 @@ fn profile_from_geometry_equals_the_core_result() {
     let object = ErrorObject::from(&api::profile_from_geometry(&banded).unwrap_err());
     assert_eq!(object.kind, "InvalidParameter");
     assert_eq!(object.parameter, Some("band diameter"));
+}
+
+#[test]
+fn body_regions_are_ordered_and_a_missing_density_is_a_cavity() {
+    use openballistics_wasm::input::BodyInput;
+
+    let cylinder = |a: f64, b: f64, r: f64| {
+        format!(
+            r#"{{ "start": {{ "x": {a}, "radius": {r} }}, "segments": [ {{ "kind": "line", "x": {b}, "radius": {r} }} ] }}"#
+        )
+    };
+    let body = |regions: &str| {
+        format!(
+            r#"{{ "profile": {}, "density": 8900, "regions": [ {regions} ] }}"#,
+            cylinder(0.0, 10.0, 1.0)
+        )
+    };
+    // A cavity r = 0.5 on [6, 10], then a plug r = 0.3 on [8, 10] in it.
+    // Mass: π (8900·(10 − 0.25·4) + 1100·0.09·2).
+    let cavity = format!(r#"{{ "profile": {} }}"#, cylinder(6.0, 10.0, 0.5));
+    let plug = format!(
+        r#"{{ "profile": {}, "density": 1100 }}"#,
+        cylinder(8.0, 10.0, 0.3)
+    );
+    let input: BodyInput = read(&body(&format!("{cavity}, {plug}"))).unwrap();
+    let mass = api::mass_properties(&input).unwrap().mass;
+    let expected = core::f64::consts::PI * (8900.0 * 9.0 + 1100.0 * 0.18);
+    assert!(((mass - expected) / expected).abs() < 1e-14);
+    // A null density is a cavity too, as null is absent for every optional
+    // field read by this binding.
+    let null_cavity = format!(
+        r#"{{ "profile": {}, "density": null }}"#,
+        cylinder(6.0, 10.0, 0.5)
+    );
+    let input: BodyInput = read(&body(&format!("{null_cavity}, {plug}"))).unwrap();
+    assert_eq!(
+        api::mass_properties(&input).unwrap().mass.to_bits(),
+        mass.to_bits()
+    );
+    // The order matters: the plug cannot be added before the cavity that
+    // will contain it (the cavity would then have to fit inside the plug).
+    let input: BodyInput = read(&body(&format!("{plug}, {cavity}"))).unwrap();
+    let object = ErrorObject::from(&api::mass_properties(&input).unwrap_err());
+    assert_eq!(object.kind, "RegionNotNested");
+    // The earlier separate lists are gone.
+    assert!(read::<BodyInput>(&body("").replace("\"regions\"", "\"inserts\"")).is_err());
+    assert!(read::<BodyInput>(&body("").replace("\"regions\"", "\"cavities\"")).is_err());
+}
+
+#[test]
+fn radius_at_equals_the_core_result() {
+    use openballistics::estimation::Profile;
+    use openballistics_wasm::input::ProfileInput;
+
+    let input: ProfileInput = read(
+        r#"{ "start": { "x": 0, "radius": 0 }, "segments": [
+            { "kind": "tangentOgive", "x": 0.03, "radius": 0.005 },
+            { "kind": "line", "x": 0.04, "radius": 0.005 },
+            { "kind": "line", "x": 0.04, "radius": 0.004 },
+            { "kind": "line", "x": 0.05, "radius": 0.004 } ] }"#,
+    )
+    .unwrap();
+    let m = Length::from_meters;
+    let core = Profile::builder(m(0.0), m(0.0))
+        .tangent_ogive_to(m(0.03), m(0.005))
+        .line_to(m(0.04), m(0.005))
+        .line_to(m(0.04), m(0.004))
+        .line_to(m(0.05), m(0.004))
+        .build()
+        .unwrap();
+    for x in [0.0, 0.01, 0.03, 0.045, 0.05] {
+        let expected = core.radius_at(m(x)).unwrap().meters();
+        assert_eq!(
+            api::radius_at(&input, x).unwrap().unwrap().to_bits(),
+            expected.to_bits()
+        );
+    }
+    // At the step: the base side, and the nose side.
+    assert_eq!(api::radius_at(&input, 0.04).unwrap(), Some(0.004));
+    assert_eq!(api::radius_ahead_of(&input, 0.04).unwrap(), Some(0.005));
+    // Outside the profile there is no radius.
+    assert_eq!(api::radius_at(&input, 0.051).unwrap(), None);
+    assert_eq!(api::radius_ahead_of(&input, -0.001).unwrap(), None);
+}
+
+#[test]
+fn an_unsupported_result_is_an_error_object_not_a_nan() {
+    use openballistics_wasm::error::BindingError;
+
+    let object = ErrorObject::from(&BindingError::Unsupported("a new kind of segment"));
+    assert_eq!(object.kind, "Other");
+    assert!(object.message.contains("a new kind of segment"));
 }

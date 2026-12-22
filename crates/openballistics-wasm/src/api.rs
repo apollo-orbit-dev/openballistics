@@ -22,8 +22,8 @@ use openballistics::units::{
 use crate::error::BindingError;
 use crate::input::{
     AtmosphereInput, BodyInput, CoefficientsInput, DragInput, EstimatedDragTableOptions,
-    InterpolationInput, MuzzleConditionsInput, MuzzleVelocityInput, ProjectileGeometryInput,
-    ShotInput, SpinInput, StabilityParametersInput, ZeroOffsetInput,
+    InterpolationInput, MuzzleConditionsInput, MuzzleVelocityInput, ProfileInput,
+    ProjectileGeometryInput, ShotInput, SpinInput, StabilityParametersInput, ZeroOffsetInput,
 };
 use crate::output::{
     AerodynamicJumpOutput, AirOutput, DragEstimateOutput, DragTableOutput, LeadOutput,
@@ -285,5 +285,32 @@ pub fn mass_properties(body: &BodyInput) -> Result<MassPropertiesOutput, Binding
 pub fn profile_from_geometry(
     geometry: &ProjectileGeometryInput,
 ) -> Result<ProfileOutput, BindingError> {
-    Ok((&Profile::from_geometry(&geometry.build()?)?).into())
+    ProfileOutput::try_from(&Profile::from_geometry(&geometry.build()?)?)
+}
+
+/// The radius (m) of a profile at the axial coordinate `x` (m), or `None`
+/// outside the profile. At a step: the base side.
+///
+/// # Errors
+///
+/// Any error building the profile.
+pub fn radius_at(profile: &ProfileInput, x: f64) -> Result<Option<f64>, BindingError> {
+    Ok(profile
+        .build()?
+        .radius_at(Length::from_meters(x))
+        .map(Length::meters))
+}
+
+/// The radius (m) of a profile at the axial coordinate `x` (m) as seen
+/// from the nose side, or `None` outside the profile. At a step: the nose
+/// side.
+///
+/// # Errors
+///
+/// Any error building the profile.
+pub fn radius_ahead_of(profile: &ProfileInput, x: f64) -> Result<Option<f64>, BindingError> {
+    Ok(profile
+        .build()?
+        .radius_ahead_of(Length::from_meters(x))
+        .map(Length::meters))
 }

@@ -720,15 +720,23 @@ fn main() -> Result<(), Error> {
     let hollow = Profile::builder(mm(31.5), mm(0.5))
         .arc_to(mm(33.5), mm(1.8), mm(9.0), Curvature::Concave)
         .build()?;
+    let tip_base = jacket.radius_at(mm(5.0)).map(Length::meters);
     let tipped = Body::new(jacket, density(8900.0))?
         .with_insert(core, density(11_340.0))?
         .with_insert(tip, density(1100.0))?
-        .with_cavity(hollow)?;
+        .with_cavity(hollow)?
+        .with_insert(
+            Profile::builder(mm(32.5), mm(0.4))
+                .line_to(mm(33.5), mm(0.4))
+                .build()?,
+            density(2700.0),
+        )?;
     let flared_profile = Profile::from_geometry(&flared)?;
     out.insert(
         "massProperties".into(),
         json!({
             "tipped": mass_properties_json(&tipped.mass_properties()),
+            "tipBase": tip_base,
             "flaredProfile": profile_json(&flared_profile),
             "flared": mass_properties_json(&Body::new(flared_profile, density(7850.0))?.mass_properties()),
         }),

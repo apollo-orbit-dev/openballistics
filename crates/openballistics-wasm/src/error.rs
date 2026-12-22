@@ -20,6 +20,9 @@ pub enum BindingError {
     InvalidInput(String),
     /// An error from the core library.
     Core(Error),
+    /// The core returned something this binding has no representation
+    /// for (a kind added to the core after the binding was written).
+    Unsupported(&'static str),
 }
 
 impl From<Error> for BindingError {
@@ -33,6 +36,7 @@ impl fmt::Display for BindingError {
         match self {
             Self::InvalidInput(message) => write!(f, "invalid input: {message}"),
             Self::Core(error) => error.fmt(f),
+            Self::Unsupported(what) => write!(f, "not supported by this binding: {what}"),
         }
     }
 }
@@ -143,6 +147,12 @@ impl From<&BindingError> for ErrorObject {
             BindingError::InvalidInput(_) => {
                 return Self {
                     kind: "InvalidInput",
+                    ..base
+                };
+            }
+            BindingError::Unsupported(_) => {
+                return Self {
+                    kind: "Other",
                     ..base
                 };
             }

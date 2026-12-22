@@ -16,6 +16,8 @@ import {
   init,
   massProperties,
   profileFromGeometry,
+  radiusAheadOf,
+  radiusAt,
   units,
 } from "../src/index.js";
 
@@ -79,11 +81,11 @@ describe("massProperties", () => {
     const body: Body = {
       profile: cylinder(0, 10, 1),
       density: jacket,
-      inserts: [
+      regions: [
         { profile: cylinder(4, 10, 0.8), density: core },
         { profile: cylinder(0, 6, 0.5), density: tip },
+        { profile: cylinder(9, 10, 0.2) },
       ],
-      cavities: [cylinder(9, 10, 0.2)],
     };
     const parts = [
       { a: 0, b: 10, r: 1, rho: jacket },
@@ -107,10 +109,57 @@ describe("massProperties", () => {
     expect(rel(p.volume, Math.PI * (10 - 0.04))).toBeLessThan(1e-13);
   });
 
+  it("takes an insert inside a cavity, in the order given", () => {
+    // Cylinder r = 1 on [0, 10]; a cavity r = 0.5 on [6, 10] open to the
+    // base; a plug r = 0.3 on [8, 10] seated in the cavity, which displaces
+    // nothing. Signed cylinders: body; −body on the cavity; +plug.
+    const [density, plug] = [8900, 1100];
+    const body: Body = {
+      profile: cylinder(0, 10, 1),
+      density,
+      regions: [{ profile: cylinder(6, 10, 0.5) }, { profile: cylinder(8, 10, 0.3), density: plug }],
+    };
+    const parts = [
+      { a: 0, b: 10, r: 1, rho: density },
+      { a: 6, b: 10, r: 0.5, rho: -density },
+      { a: 8, b: 10, r: 0.3, rho: plug },
+    ].map((c) => ({ ...c, mass: c.rho * Math.PI * c.r * c.r * (c.b - c.a), mid: (c.a + c.b) / 2 }));
+    const mass = parts.reduce((sum, c) => sum + c.mass, 0);
+    const center = parts.reduce((sum, c) => sum + c.mass * c.mid, 0) / mass;
+    const axial = parts.reduce((sum, c) => sum + (c.mass * c.r * c.r) / 2, 0);
+    const transverse = parts.reduce(
+      (sum, c) => sum + c.mass * ((3 * c.r * c.r + (c.b - c.a) ** 2) / 12 + (c.mid - center) ** 2),
+      0,
+    );
+    const p = massProperties(body);
+    expect(rel(p.mass, mass)).toBeLessThan(1e-13);
+    expect(rel(p.centerOfGravity, center)).toBeLessThan(1e-13);
+    expect(rel(p.axialMomentOfInertia, axial)).toBeLessThan(1e-13);
+    expect(rel(p.transverseMomentOfInertia, transverse)).toBeLessThan(1e-13);
+    expect(rel(p.volume, Math.PI * (10 - 0.25 * 4 + 0.09 * 2))).toBeLessThan(1e-13);
+
+    // At run time an explicit undefined or null density is a cavity too.
+    const regions = body.regions!;
+    const withUndefined = massProperties({
+      ...body,
+      regions: [{ profile: regions[0]!.profile, density: undefined }, regions[1]!],
+    } as unknown as Body);
+    expect(withUndefined).toEqual(p);
+    const withNull = massProperties({
+      ...body,
+      regions: [{ profile: regions[0]!.profile, density: null }, regions[1]!],
+    } as unknown as Body);
+    expect(withNull).toEqual(p);
+
+    // The plug cannot come before the cavity that is to contain it.
+    const reversed = thrown(() => massProperties({ ...body, regions: [regions[1]!, regions[0]!] }));
+    expect((reversed as InvalidInputError).kind).toBe("RegionNotNested");
+  });
+
   it("refuses a region that is not inside the body", () => {
     const outer = cylinder(0, 10, 1);
     const beyond = thrown(() =>
-      massProperties({ profile: outer, density: 1, inserts: [{ profile: cylinder(8, 11, 0.5), density: 2 }] }),
+      massProperties({ profile: outer, density: 1, regions: [{ profile: cylinder(8, 11, 0.5), density: 2 }] }),
     );
     expect(beyond).toBeInstanceOf(InvalidInputError);
     const details = (beyond as InvalidInputError).details;
@@ -122,7 +171,7 @@ describe("massProperties", () => {
       massProperties({
         profile: outer,
         density: 8900,
-        inserts: [
+        regions: [
           { profile: cylinder(4, 10, 0.8), density: 11340 },
           { profile: cylinder(0, 6, 0.9), density: 1100 },
         ],
@@ -147,7 +196,7 @@ describe("massProperties", () => {
     const density = thrown(() => massProperties({ profile: cylinder(0, 1, 1), density: 0 }));
     expect((density as InvalidInputError).kind).toBe("InvalidParameter");
     const hollow = thrown(() =>
-      massProperties({ profile: cylinder(0, 1, 1), density: 1, cavities: [cylinder(0, 1, 1)] }),
+      massProperties({ profile: cylinder(0, 1, 1), density: 1, regions: [{ profile: cylinder(0, 1, 1) }] }),
     );
     expect((hollow as InvalidInputError).kind).toBe("InvalidParameter");
     const unknown = thrown(() =>
@@ -161,6 +210,71 @@ describe("massProperties", () => {
       } as unknown as Body),
     );
     expect((kind as InvalidInputError).kind).toBe("InvalidInput");
+  });
+});
+
+describe("radiusAt", () => {
+  // A hemispherical nose of radius 5 mm on a cylinder, stepping down to
+  // 4 mm at x = 20 mm.
+  const profile: Profile = {
+    start: { x: 0, radius: 0 },
+    segments: [
+      { kind: "tangentOgive", x: 0.005, radius: 0.005 },
+      { kind: "line", x: 0.02, radius: 0.005 },
+      { kind: "line", x: 0.02, radius: 0.004 },
+      { kind: "line", x: 0.03, radius: 0.004 },
+    ],
+  };
+
+  it("follows the profile", () => {
+    // On the hemisphere r = √(x (2R − x)), also right next to the tip.
+    for (const x of [1e-12, 1e-6, 0.001, 0.004]) {
+      expect(rel(radiusAt(profile, x)!, Math.sqrt(x * (0.01 - x)))).toBeLessThan(1e-14);
+    }
+    expect(radiusAt(profile, 0)).toBe(0);
+    expect(radiusAt(profile, 0.01)).toBe(0.005);
+    expect(radiusAt(profile, 0.025)).toBe(0.004);
+    expect(radiusAt(profile, 0.03)).toBe(0.004);
+  });
+
+  it("gives the base side of a step, and radiusAheadOf the nose side", () => {
+    expect(radiusAt(profile, 0.02)).toBe(0.004);
+    expect(radiusAheadOf(profile, 0.02)).toBe(0.005);
+    expect(radiusAheadOf(profile, 0.01)).toBe(radiusAt(profile, 0.01));
+  });
+
+  it("is undefined outside the profile and throws for a bad profile", () => {
+    expect(radiusAt(profile, -0.001)).toBeUndefined();
+    expect(radiusAt(profile, 0.031)).toBeUndefined();
+    expect(radiusAheadOf(profile, 0.031)).toBeUndefined();
+    const bad = thrown(() => radiusAt({ start: { x: 0, radius: 0 }, segments: [] }, 0));
+    expect(bad).toBeInstanceOf(InvalidInputError);
+  });
+
+  it("lets a tip follow the jacket", () => {
+    // The tip's surface is the jacket's own arc, so it ends on the jacket
+    // at radiusAt(jacket, x) and the body is accepted.
+    const jacket: Profile = {
+      start: { x: 0, radius: 0 },
+      segments: [
+        { kind: "arc", x: 0.021, radius: 0.00391, arcRadius: 0.11, curvature: "convex" },
+        { kind: "line", x: 0.03, radius: 0.00391 },
+      ],
+    };
+    const tipBase = radiusAt(jacket, 0.005)!;
+    const tip: Profile = {
+      start: { x: 0, radius: 0 },
+      segments: [
+        { kind: "arc", x: 0.005, radius: tipBase, arcRadius: 0.11, curvature: "convex" },
+        { kind: "line", x: 0.005, radius: 0.0006 },
+        { kind: "line", x: 0.007, radius: 0.0006 },
+      ],
+    };
+    const solid = massProperties({ profile: jacket, density: 8900 });
+    const tipped = massProperties({ profile: jacket, density: 8900, regions: [{ profile: tip, density: 1100 }] });
+    expect(tipped.volume).toBeCloseTo(solid.volume, 18);
+    expect(tipped.mass).toBeLessThan(solid.mass);
+    expect(tipped.centerOfGravity).toBeGreaterThan(solid.centerOfGravity);
   });
 });
 

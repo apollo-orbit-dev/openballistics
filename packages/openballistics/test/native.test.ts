@@ -45,6 +45,7 @@ import {
   nominalImpact,
   normalGravity,
   profileFromGeometry,
+  radiusAt,
   sensitivities,
   trajectory,
   units,
@@ -275,7 +276,7 @@ const TIPPED_BODY: Body = {
     ],
   },
   density: 8900,
-  inserts: [
+  regions: [
     {
       profile: {
         start: { x: mm(6.5), radius: mm(1) },
@@ -298,11 +299,16 @@ const TIPPED_BODY: Body = {
       },
       density: 1100,
     },
-  ],
-  cavities: [
+    // A hollow base, and an aluminium plug seated in it.
     {
-      start: { x: mm(31.5), radius: mm(0.5) },
-      segments: [{ kind: "arc", x: mm(33.5), radius: mm(1.8), arcRadius: mm(9), curvature: "concave" }],
+      profile: {
+        start: { x: mm(31.5), radius: mm(0.5) },
+        segments: [{ kind: "arc", x: mm(33.5), radius: mm(1.8), arcRadius: mm(9), curvature: "concave" }],
+      },
+    },
+    {
+      profile: { start: { x: mm(32.5), radius: mm(0.4) }, segments: [{ kind: "line", x: mm(33.5), radius: mm(0.4) }] },
+      density: 2700,
     },
   ],
 };
@@ -525,6 +531,7 @@ const scenarios: Record<string, () => unknown> = {
     const flaredProfile = profileFromGeometry(DRAG_FLARED);
     return {
       tipped: massProperties(TIPPED_BODY),
+      tipBase: radiusAt(TIPPED_BODY.profile, mm(5)),
       flaredProfile,
       flared: massProperties({ profile: flaredProfile, density: 7850 }),
     };
