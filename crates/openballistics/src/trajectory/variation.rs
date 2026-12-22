@@ -14,7 +14,7 @@ use super::{Projectile, Shot};
 use crate::atmosphere::{Air, Atmosphere, SiteAtmosphere, SiteConditions};
 use crate::drag::{CorrectedDrag, DragModel};
 use crate::error::Error;
-use crate::stability::CoefficientKind;
+use crate::stability::{CoefficientKind, CoefficientTable, shifted_overturning_moment};
 use crate::trajectory::{Integrator, Wind, WindModel, WindRate};
 use crate::uncertainty::NodePerturbation;
 use crate::units::{Angle, Length, Velocity};
@@ -39,6 +39,13 @@ pub(crate) struct Variation {
     /// Changes of the node values of coefficient tables of the projectile's
     /// spin properties, at most one entry per coefficient; empty for none.
     pub(crate) coefficient_perturbations: Vec<(CoefficientKind, NodePerturbation)>,
+    /// A shift Δ of the centre of gravity, in calibres toward the tail,
+    /// applied to the overturning moment table after the perturbations:
+    /// C_Mα + Δ C_Nα with the given normal force table (R. L. McCoy,
+    /// *Modern Exterior Ballistics*, Table 2.1), on the grid of
+    /// [`transfer_moment_coefficient`](crate::stability::transfer_moment_coefficient).
+    /// `None` leaves the table as it is.
+    pub(crate) overturning_moment_shift: Option<(f64, CoefficientTable)>,
 }
 
 impl Variation {
@@ -55,6 +62,7 @@ impl Variation {
             cant: shot.cant,
             integrator: None,
             coefficient_perturbations: Vec::new(),
+            overturning_moment_shift: None,
         }
     }
 }
@@ -131,7 +139,10 @@ impl<D: DragModel, A: Atmosphere, W: WindModel> Shot<D, A, W> {
     /// coefficient or the drag corrections are invalid, any error of
     /// building the site atmosphere, and
     /// [`Error::CoefficientPerturbationInvalid`] if a coefficient
-    /// perturbation gives a value from which no table can be built.
+    /// perturbation gives a value from which no table can be built, and the
+    /// errors of
+    /// [`transfer_moment_coefficient`](crate::stability::transfer_moment_coefficient)
+    /// for a shift of the overturning moment.
     pub(crate) fn varied(&self, variation: &Variation) -> Result<VariedShot<'_, D, A, W>, Error> {
         let drag = if variation.drag_corrections.is_empty() {
             CorrectedDrag::unchanged(&self.projectile.drag)
@@ -153,6 +164,12 @@ impl<D: DragModel, A: Atmosphere, W: WindModel> Shot<D, A, W> {
         if let Some(properties) = &mut spin {
             for (kind, perturbation) in &variation.coefficient_perturbations {
                 properties.perturb(*kind, &|mach| perturbation.change_at(mach))?;
+            }
+            if let Some((calibers, normal_force)) = &variation.overturning_moment_shift {
+                if let Some(moment) = properties.overturning_moment() {
+                    let shifted = shifted_overturning_moment(moment, normal_force, *calibers)?;
+                    *properties = properties.clone().with_overturning_moment(shifted);
+                }
             }
         }
         Ok(Shot {

@@ -7,6 +7,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Truing of the spin drift (experimental): `Truing::with_lift_moment_correction`
+  fits one correction of the ratio of the lift force to the overturning
+  moment coefficient of a spinning projectile to observed windages,
+  carried by the table that `LiftMomentCorrection` names: `LiftForceScale`,
+  `OverturningMomentScale` or `CenterOfGravityShift { normal_force }`.
+  Windage determines one factor on (I_x p / (m d)) · C_Lα / C_Mα and
+  nothing finer, so only one carrier can be selected; which one is the
+  caller's attribution, not a finding of the fit. The twist, the moments
+  of inertia, the spin damping, the Magnus coefficients and the cant are
+  taken as given. New parameters and estimates
+  (`Parameter::{LiftForceScale, OverturningMomentScale,
+  CenterOfGravityShift, WindageOffset, Crosswind}` and the same variants
+  of `ParameterEstimate`), with the accessors `lift_moment_correction`,
+  `lift_force_scale`, `overturning_moment_scale`,
+  `center_of_gravity_shift`, `windage_offset` and `crosswinds` of
+  `TruingResult`.
+- `Truing::with_windage_offset`: one windage zero offset shared by all
+  configurations. `Truing::with_crosswind_uncertainty`: a uniform
+  crosswind for a configuration, fitted together with the observation
+  "0 ± the stated standard uncertainty" (generalised least squares with an
+  error common to the windages of a string); its normalized residual is in
+  the new field `TruingResult::prior_residuals`. A crosswind is never
+  fitted freely.
+- A fit of the correction requires the rotation of the earth on every
+  shot, unless
+  `Truing::with_earth_rotation_required(false)` says otherwise. It is
+  refused with `Error::ParametersNotIdentifiable` when the confidence
+  interval of the correction reaches a coefficient of zero, and when the
+  estimate is held at the edge of what the tables or the gyroscopic
+  stability of the projectile allow.
+- `Truing::expected_precision` (`ExpectedPrecision`,
+  `ParameterStandardError`): the standard errors and correlations that a
+  set of observations can give any of the parameters, from their kinds,
+  distances and uncertainties alone, before their values are used.
+- `TruingResult::corrected_spin_properties` and
+  `TruingResult::coefficient_uncertainties`, and
+  `LiftMomentCorrection::applied_to` and `LiftMomentCorrection::uncertainty`
+  for values held by the caller: the spin properties with the corrected
+  table, and the fit's uncertainty of the correction as a term of an
+  uncertainty analysis.
+- A fitted mark on coefficient tables (experimental):
+  `CoefficientTable::is_fitted` and `marked_fitted`. A corrected table
+  keeps its origin (given, estimated or borrowed) and is marked fitted in
+  addition; the mark survives cloning, serialization, the perturbations of
+  an uncertainty analysis and the forming of a table from two.
+  `CoefficientOrigins::fitted` and `is_fitted` list the coefficients with
+  such a table on every `TrajectoryPoint`, `MonteCarloResult` and
+  `ErrorBudget`, and `CoefficientOrigins::is_all_given` is false when
+  there is one. Serialized tables and records written before the mark
+  existed read as not fitted, and a table or record without the mark
+  serializes as before.
+- Example `trued_spin_drift` (`openballistics-data`): a correction fitted to synthetic
+  windages of an illustrative bullet with borrowed coefficients, with the
+  precision the observations can give, a fit that is refused, and the band
+  of the windage before and after.
+
 ## [0.13.0] - 2026-12-22
 
 ### Added

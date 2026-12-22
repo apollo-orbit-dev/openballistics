@@ -1,0 +1,1158 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The least-squares problem of a fit: predictions, residuals, the
+//! Jacobian, the identifiability tests, the Levenberg–Marquardt iteration
+//! and the report. The method is described in the documentation of
+//! [`crate::truing`].
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use super::{
+    Configuration, Estimate, ExpectedPrecision, LiftMomentCorrection, ObservationUncertainty,
+    Parameter, Truing, TruingResult,
+};
+use crate::atmosphere::Atmosphere;
+use crate::drag::{DragModel, check_knots};
+use crate::error::Error;
+use crate::stability::{CoefficientKind, shifted_overturning_moment};
+use crate::statistics::{
+    SingularValueDecomposition, check_level, dot, normal_quantile, student_t_quantile,
+};
+use crate::trajectory::{Shot, Variation, Wind, WindModel, is_domain_error};
+use crate::uncertainty::NodePerturbation;
+use crate::units::{Angle, Length, Velocity};
+
+/// Relative size of the central-difference steps.
+pub(super) const DIFFERENCE_STEP: f64 = 1e-5;
+/// Convergence: largest parameter change, relative to the parameter scale.
+const STEP_TOLERANCE: f64 = 1e-10;
+/// Convergence: largest Gauss–Newton step relative to the parameter's
+/// standard error.
+const STATISTICAL_TOLERANCE: f64 = 1e-3;
+/// Largest condition number of the column-scaled Jacobian.
+const CONDITION_LIMIT: f64 = 1e6;
+/// Initial Levenberg–Marquardt damping.
+const INITIAL_DAMPING: f64 = 1e-3;
+/// Largest number of successive damping increases.
+const DAMPING_INCREASES: usize = 50;
+/// The scale of the windage zero offset for the difference step and the
+/// convergence test: 1 mrad, in radians.
+const OFFSET_SCALE: f64 = 1e-3;
+
+/// Why the confidence interval of a correction refuses the fit.
+const REASON_INTERVAL: &str = "the confidence interval of the correction reaches a coefficient of \
+     zero: the observations do not determine it (if the observed windages have the sign opposite \
+     to the drift of the model, check the hand of the twist and the sign convention of windage, \
+     positive to the right)";
+/// Why a correction held at the edge of its domain refuses the fit.
+const REASON_EDGE: &str = "the observations drive the correction to a coefficient of zero or \
+     beyond, or to a projectile that is not gyroscopically stable: they do not determine it (if \
+     the observed windages have the sign opposite to the drift of the model, check the hand of \
+     the twist and the sign convention of windage, positive to the right)";
+
+/// The change of the node values of a table that a scale factor `factor`
+/// makes: C (1 + (factor − 1)). The trial trajectories of a fit and the
+/// corrected table of its result are both formed from this, so that the
+/// two hold the same numbers.
+pub(super) fn scale_perturbation(factor: f64) -> NodePerturbation {
+    NodePerturbation::relative_constant(factor - 1.0)
+}
+
+/// A configuration prepared for repeated evaluation.
+struct Prepared<'c, 'a, D, A, W> {
+    configuration: &'c Configuration<'a, D, A, W>,
+    /// Sorted distinct distances.
+    distances: Vec<Length>,
+    /// For each observation, the index of its distance.
+    index: Vec<usize>,
+}
+
+pub(super) struct Problem<'t, 'c, 'a, D, A, W> {
+    truing: &'t Truing,
+    parameters: &'t [Parameter],
+    prepared: Vec<Prepared<'c, 'a, D, A, W>>,
+    /// Observed values, SI: the observations of every configuration, then
+    /// one value 0 for each crosswind with a stated uncertainty (the
+    /// observation w = 0 of the nuisance parameter), in the order of the
+    /// crosswind parameters.
+    observed: Vec<f64>,
+    /// Their uncertainties, SI.
+    sigma: Vec<f64>,
+    /// The number of observations of the configurations; the rows after
+    /// them are the crosswind rows.
+    measured: usize,
+    /// The muzzle velocity of the first configuration.
+    reference_velocity: f64,
+}
+
+/// The result of a Jacobian and its decomposition.
+pub(super) struct Linearization {
+    /// Column norms of the weighted Jacobian.
+    norms: Vec<f64>,
+    svd: SingularValueDecomposition,
+}
+
+/// Standard errors and correlation matrix from a covariance matrix.
+fn errors_and_correlation(covariance: &[Vec<f64>]) -> (Vec<f64>, Vec<Vec<f64>>) {
+    let standard_errors: Vec<f64> = covariance
+        .iter()
+        .enumerate()
+        .map(|(i, row)| libm::sqrt(row.get(i).copied().unwrap_or(0.0)))
+        .collect();
+    let correlation = covariance
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            row.iter()
+                .enumerate()
+                .map(|(j, c)| {
+                    let si = standard_errors.get(i).copied().unwrap_or(1.0);
+                    let sj = standard_errors.get(j).copied().unwrap_or(1.0);
+                    c / (si * sj)
+                })
+                .collect()
+        })
+        .collect();
+    (standard_errors, correlation)
+}
+
+impl Linearization {
+    /// (JᵀJ)⁻¹ = D⁻¹ V Σ⁻² Vᵀ D⁻¹, times `scale2`.
+    fn covariance(&self, scale2: f64) -> Vec<Vec<f64>> {
+        let p = self.norms.len();
+        let mut covariance = vec![vec![0.0; p]; p];
+        let svd = &self.svd;
+        for (v, &sigma) in svd.right.iter().zip(&svd.values) {
+            let w = scale2 / (sigma * sigma);
+            for (i, row) in covariance.iter_mut().enumerate() {
+                let vi = v.get(i).copied().unwrap_or(0.0);
+                for (j, c) in row.iter_mut().enumerate() {
+                    *c += w * vi * v.get(j).copied().unwrap_or(0.0);
+                }
+            }
+        }
+        for (i, row) in covariance.iter_mut().enumerate() {
+            let di = self.norms.get(i).copied().unwrap_or(1.0);
+            for (j, c) in row.iter_mut().enumerate() {
+                *c /= di * self.norms.get(j).copied().unwrap_or(1.0);
+            }
+        }
+        covariance
+    }
+}
+
+/// The outcome of a trial step.
+enum Trial {
+    /// Residuals and χ² at the trial parameters.
+    Evaluated(Vec<f64>, f64),
+    /// The step left the domain of a model or of the correction: shorten
+    /// it. `edge` is set when it was the correction that left its domain.
+    Shorten { edge: bool },
+    /// Another error, kept to be reported if no step succeeds.
+    Failed(Error),
+}
+
+impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, D, A, W> {
+    pub(super) fn new(
+        truing: &'t Truing,
+        parameters: &'t [Parameter],
+        configurations: &'c [Configuration<'a, D, A, W>],
+    ) -> Result<Self, Error> {
+        if parameters.is_empty() {
+            return Err(Error::InvalidParameter {
+                parameter: "fitted parameters",
+                value: 0.0,
+                expected: "at least one parameter to fit",
+            });
+        }
+        check_level(truing.confidence_level)?;
+        if !truing.drag_knots.is_empty() {
+            if truing.drag_knots.len() < 2 {
+                return Err(Error::InvalidParameter {
+                    parameter: "drag correction knots",
+                    value: truing.drag_knots.len() as f64,
+                    expected: "at least two knots",
+                });
+            }
+            check_knots(truing.drag_knots.iter().copied())?;
+        }
+        let Some(first) = configurations.first() else {
+            return Err(Error::InvalidParameter {
+                parameter: "configurations",
+                value: 0.0,
+                expected: "at least one configuration",
+            });
+        };
+        Self::check_crosswinds(truing, configurations.len())?;
+        if let Some(correction) = &truing.correction {
+            for configuration in configurations {
+                Self::check_correction(truing, correction, configuration.shot)?;
+            }
+        }
+        let mut observed = Vec::new();
+        let mut sigma = Vec::new();
+        let mut prepared = Vec::with_capacity(configurations.len());
+        for configuration in configurations {
+            let mut distances: Vec<Length> = Vec::new();
+            for o in configuration.observations {
+                let d = o.distance.meters();
+                if !(d.is_finite() && d >= 0.0) {
+                    return Err(Error::InvalidParameter {
+                        parameter: "observation distance",
+                        value: d,
+                        expected: "a finite, non-negative distance (m)",
+                    });
+                }
+                let (value, uncertainty) = o.measurement.si();
+                if !value.is_finite() {
+                    return Err(Error::InvalidParameter {
+                        parameter: "observed value",
+                        value,
+                        expected: "a finite value",
+                    });
+                }
+                if !(uncertainty.is_finite() && uncertainty > 0.0) {
+                    return Err(Error::InvalidParameter {
+                        parameter: "observation uncertainty",
+                        value: uncertainty,
+                        expected: "a finite, positive uncertainty",
+                    });
+                }
+                observed.push(value);
+                sigma.push(uncertainty);
+                distances.push(o.distance);
+            }
+            distances.sort_by(|a, b| a.meters().total_cmp(&b.meters()));
+            distances.dedup();
+            let index = configuration
+                .observations
+                .iter()
+                .map(|o| distances.partition_point(|d| d.meters() < o.distance.meters()))
+                .collect();
+            prepared.push(Prepared {
+                configuration,
+                distances,
+                index,
+            });
+        }
+        let measured = observed.len();
+        // The observation w = 0 ± σ_w of each crosswind, in the order of the
+        // crosswind parameters.
+        for parameter in parameters {
+            if let Parameter::Crosswind { configuration } = parameter {
+                let uncertainty = truing
+                    .crosswind_uncertainties
+                    .iter()
+                    .find(|(c, _)| c == configuration)
+                    .map_or(f64::NAN, |(_, u)| u.meters_per_second());
+                observed.push(0.0);
+                sigma.push(uncertainty);
+            }
+        }
+        let (n, p) = (observed.len(), parameters.len());
+        let needed = match truing.uncertainty {
+            ObservationUncertainty::Known => p,
+            ObservationUncertainty::RelativeOnly => p + 1,
+        };
+        if n < needed {
+            let index = p.saturating_sub(1);
+            return Err(Error::ParametersNotIdentifiable {
+                parameter: parameters
+                    .get(index)
+                    .map_or("fitted parameters", Parameter::name),
+                index,
+                reason: "there are fewer observations than fitted parameters (or, with \
+                         uncertainties to be estimated, not more)",
+            });
+        }
+        Ok(Self {
+            truing,
+            parameters,
+            prepared,
+            observed,
+            sigma,
+            measured,
+            reference_velocity: first.shot.muzzle_velocity().meters_per_second(),
+        })
+    }
+
+    /// Validates the crosswind uncertainties of the settings.
+    fn check_crosswinds(truing: &Truing, configurations: usize) -> Result<(), Error> {
+        for (position, &(configuration, uncertainty)) in
+            truing.crosswind_uncertainties.iter().enumerate()
+        {
+            if configuration >= configurations {
+                return Err(Error::InvalidParameter {
+                    parameter: "configuration of a crosswind uncertainty",
+                    value: configuration as f64,
+                    expected: "the index of one of the configurations of the fit",
+                });
+            }
+            if truing
+                .crosswind_uncertainties
+                .iter()
+                .take(position)
+                .any(|(c, _)| *c == configuration)
+            {
+                return Err(Error::InvalidParameter {
+                    parameter: "configuration of a crosswind uncertainty",
+                    value: configuration as f64,
+                    expected: "at most one crosswind uncertainty for a configuration",
+                });
+            }
+            let sigma = uncertainty.meters_per_second();
+            if !(sigma.is_finite() && sigma > 0.0) {
+                return Err(Error::InvalidParameter {
+                    parameter: "crosswind uncertainty",
+                    value: sigma,
+                    expected: "a finite, positive standard uncertainty (m/s)",
+                });
+            }
+            if truing.uncertainty == ObservationUncertainty::RelativeOnly {
+                return Err(Error::InvalidParameter {
+                    parameter: "crosswind uncertainty",
+                    value: sigma,
+                    expected: "known observation uncertainties: the standard uncertainty of a \
+                               crosswind is absolute and cannot be combined with observation \
+                               uncertainties whose scale is estimated",
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Validates a shot for a fit of the lift-to-moment correction.
+    fn check_correction(
+        truing: &Truing,
+        correction: &LiftMomentCorrection,
+        shot: &Shot<D, A, W>,
+    ) -> Result<(), Error> {
+        let spin = shot
+            .projectile()
+            .spin()
+            .ok_or(Error::MissingProjectileData {
+                data: "spin properties (for a fit of the lift-to-moment correction)",
+            })?;
+        match correction {
+            LiftMomentCorrection::LiftForceScale => {
+                spin.lift_force().ok_or(Error::MissingProjectileData {
+                    data: "a lift force coefficient table (for a fit of its scale factor)",
+                })?;
+            }
+            LiftMomentCorrection::OverturningMomentScale => {
+                spin.overturning_moment()
+                    .ok_or(Error::MissingProjectileData {
+                        data: "an overturning moment coefficient table (for a fit of its scale \
+                               factor)",
+                    })?;
+            }
+            LiftMomentCorrection::CenterOfGravityShift { .. } => {
+                spin.overturning_moment()
+                    .ok_or(Error::MissingProjectileData {
+                        data: "an overturning moment coefficient table (for a fit of the shift \
+                               of the centre of gravity)",
+                    })?;
+            }
+        }
+        if truing.earth_rotation_required && shot.earth_rotation().is_none() {
+            return Err(Error::InvalidParameter {
+                parameter: "earth rotation",
+                value: f64::NAN,
+                expected: "the latitude and azimuth of every shot (Shot::with_earth_rotation) \
+                           for a fit of the lift-to-moment correction; switch the requirement \
+                           off with Truing::with_earth_rotation_required(false) for data \
+                           without it, such as synthetic data",
+            });
+        }
+        Ok(())
+    }
+
+    /// The starting parameters: the first shot's muzzle velocity, scale 1,
+    /// no drag correction, no correction of the lift-to-moment ratio, no
+    /// windage offset, no crosswind.
+    pub(super) fn start(&self) -> Vec<f64> {
+        self.parameters
+            .iter()
+            .map(|p| match p {
+                Parameter::MuzzleVelocity => self.reference_velocity,
+                Parameter::BallisticCoefficientScale
+                | Parameter::LiftForceScale
+                | Parameter::OverturningMomentScale => 1.0,
+                Parameter::DragCorrection { .. }
+                | Parameter::CenterOfGravityShift
+                | Parameter::WindageOffset
+                | Parameter::Crosswind { .. } => 0.0,
+            })
+            .collect()
+    }
+
+    /// The scale s_j of each parameter.
+    fn scales(&self, theta: &[f64]) -> Vec<f64> {
+        self.parameters
+            .iter()
+            .zip(theta)
+            .map(|(p, &t)| match p {
+                Parameter::MuzzleVelocity
+                | Parameter::BallisticCoefficientScale
+                | Parameter::LiftForceScale
+                | Parameter::OverturningMomentScale => libm::fabs(t),
+                Parameter::DragCorrection { .. } => libm::fabs(1.0 + t),
+                // One calibre; one metre per second.
+                Parameter::CenterOfGravityShift | Parameter::Crosswind { .. } => 1.0,
+                Parameter::WindageOffset => OFFSET_SCALE,
+            })
+            .collect()
+    }
+
+    /// Whether a scale factor of the correction is not positive at these
+    /// parameters: outside the domain of the correction.
+    fn outside_correction_domain(&self, theta: &[f64]) -> bool {
+        self.parameters.iter().zip(theta).any(|(p, &t)| {
+            matches!(
+                p,
+                Parameter::LiftForceScale | Parameter::OverturningMomentScale
+            ) && (t <= 0.0 || t.is_nan())
+        })
+    }
+
+    /// Whether a trajectory error of a trial step is the correction leaving
+    /// the domain of the model: a corrected projectile that is not
+    /// gyroscopically stable, or a corrected table that cannot be built.
+    fn is_correction_domain_error(&self, e: &Error) -> bool {
+        self.truing.correction.is_some()
+            && matches!(
+                e,
+                Error::GyroscopicallyUnstable { .. } | Error::CoefficientPerturbationInvalid { .. }
+            )
+    }
+
+    /// Residuals and χ² at trial parameters, or why there are none.
+    fn trial(&self, theta: &[f64]) -> Trial {
+        if self.outside_correction_domain(theta) {
+            return Trial::Shorten { edge: true };
+        }
+        match self.predict(theta) {
+            Ok(f) => {
+                let (residuals, chi2) = self.residuals(&f);
+                Trial::Evaluated(residuals, chi2)
+            }
+            // A model evaluated outside its domain is the trial step's
+            // fault: shorten it.
+            Err(e) if is_domain_error(&e) => Trial::Shorten { edge: false },
+            Err(e) if self.is_correction_domain_error(&e) => Trial::Shorten { edge: true },
+            Err(e) => Trial::Failed(e),
+        }
+    }
+
+    /// Model predictions for every row, SI units, in order: the
+    /// observations, then the crosswinds with a stated uncertainty.
+    pub(super) fn predict(&self, theta: &[f64]) -> Result<Vec<f64>, Error> {
+        let mut velocity = None;
+        let mut scale = 1.0;
+        let mut corrections = Vec::new();
+        let mut coefficient_scale = None;
+        let mut shift = None;
+        let mut offset = None;
+        let mut crosswinds: Vec<(usize, f64)> = Vec::new();
+        for (p, &t) in self.parameters.iter().zip(theta) {
+            match p {
+                Parameter::MuzzleVelocity => velocity = Some(t),
+                Parameter::BallisticCoefficientScale => scale = t,
+                Parameter::DragCorrection { mach } => corrections.push((*mach, t)),
+                Parameter::LiftForceScale => {
+                    coefficient_scale = Some((CoefficientKind::LiftForce, t));
+                }
+                Parameter::OverturningMomentScale => {
+                    coefficient_scale = Some((CoefficientKind::OverturningMoment, t));
+                }
+                Parameter::CenterOfGravityShift => shift = Some(t),
+                Parameter::WindageOffset => offset = Some(t),
+                Parameter::Crosswind { configuration } => crosswinds.push((*configuration, t)),
+            }
+        }
+        let mut predictions = Vec::with_capacity(self.observed.len());
+        for (c, prepared) in self.prepared.iter().enumerate() {
+            let shot = prepared.configuration.shot;
+            let mut variation = Variation::nominal(shot);
+            if let Some(v) = velocity {
+                let mv = if c == 0 {
+                    v
+                } else {
+                    shot.muzzle_velocity().meters_per_second() + (v - self.reference_velocity)
+                };
+                variation.muzzle_velocity = Velocity::from_meters_per_second(mv);
+            }
+            variation.ballistic_coefficient_scale = scale;
+            variation.drag_corrections.clone_from(&corrections);
+            variation.integrator = Some(self.truing.integrator);
+            if let Some((kind, factor)) = coefficient_scale {
+                variation
+                    .coefficient_perturbations
+                    .push((kind, scale_perturbation(factor)));
+            }
+            if let (
+                Some(calibers),
+                Some(LiftMomentCorrection::CenterOfGravityShift { normal_force }),
+            ) = (shift, &self.truing.correction)
+            {
+                variation.overturning_moment_shift = Some((calibers, normal_force.clone()));
+            }
+            if let Some(angle) = offset {
+                variation.windage = Angle::from_radians(shot.windage().radians() + angle);
+            }
+            if let Some((_, w)) = crosswinds
+                .iter()
+                .find(|(configuration, _)| *configuration == c)
+            {
+                variation.added_wind = Wind::new(
+                    Velocity::from_meters_per_second(0.0),
+                    Velocity::from_meters_per_second(0.0),
+                    Velocity::from_meters_per_second(*w),
+                );
+            }
+            let table = shot.varied(&variation)?.trajectory(&prepared.distances)?;
+            for (o, &i) in prepared
+                .configuration
+                .observations
+                .iter()
+                .zip(&prepared.index)
+            {
+                let point = table.get(i).ok_or(Error::InvalidParameter {
+                    parameter: "observation distance",
+                    value: o.distance.meters(),
+                    expected: "a distance reached by the trajectory",
+                })?;
+                predictions.push(o.measurement.predicted(point));
+            }
+        }
+        // The prediction of the observation "w = 0" is w itself.
+        predictions.extend(crosswinds.iter().map(|(_, w)| *w));
+        Ok(predictions)
+    }
+
+    /// Weighted residuals and χ².
+    fn residuals(&self, predictions: &[f64]) -> (Vec<f64>, f64) {
+        let r: Vec<f64> = self
+            .observed
+            .iter()
+            .zip(predictions)
+            .zip(&self.sigma)
+            .map(|((y, f), s)| (y - f) / s)
+            .collect();
+        let chi2 = dot(&r, &r);
+        (r, chi2)
+    }
+
+    /// The weighted Jacobian by central differences with relative step
+    /// `step`, by columns. The rows of the crosswind observations are not
+    /// differenced: the derivative of the prediction w with respect to its
+    /// own parameter is exactly 1 and with respect to any other exactly 0.
+    pub(super) fn jacobian(&self, theta: &[f64], step: f64) -> Result<Vec<Vec<f64>>, Error> {
+        let scales = self.scales(theta);
+        let mut columns: Vec<Vec<f64>> = Vec::with_capacity(theta.len());
+        for (j, &s) in scales.iter().enumerate() {
+            let h = step * s;
+            let mut plus = theta.to_vec();
+            let mut minus = theta.to_vec();
+            let (Some(tp), Some(tm), Some(&t)) = (plus.get_mut(j), minus.get_mut(j), theta.get(j))
+            else {
+                continue;
+            };
+            *tp = t + h;
+            *tm = t - h;
+            let width = *tp - *tm;
+            let fp = self.predict(&plus)?;
+            let fm = self.predict(&minus)?;
+            columns.push(
+                fp.iter()
+                    .zip(&fm)
+                    .zip(&self.sigma)
+                    .map(|((a, b), sigma)| (a - b) / width / sigma)
+                    .collect(),
+            );
+        }
+        let crosswind_parameters: Vec<usize> = self
+            .parameters
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| matches!(p, Parameter::Crosswind { .. }))
+            .map(|(j, _)| j)
+            .collect();
+        for (j, column) in columns.iter_mut().enumerate() {
+            for (row, &own) in crosswind_parameters.iter().enumerate() {
+                if let (Some(entry), Some(sigma)) = (
+                    column.get_mut(self.measured + row),
+                    self.sigma.get(self.measured + row),
+                ) {
+                    *entry = if own == j { 1.0 / sigma } else { 0.0 };
+                }
+            }
+        }
+        Ok(columns)
+    }
+
+    /// Checks identifiability and decomposes the column-scaled Jacobian.
+    fn linearize(&self, columns: Vec<Vec<f64>>) -> Result<Linearization, Error> {
+        let mut norms = Vec::with_capacity(columns.len());
+        let mut scaled = Vec::with_capacity(columns.len());
+        for (j, column) in columns.into_iter().enumerate() {
+            let norm = libm::sqrt(dot(&column, &column));
+            if !(norm.is_finite() && norm > 0.0) {
+                let parameter = self.parameters.get(j);
+                let reason = if parameter.is_some_and(Parameter::is_lift_moment_correction) {
+                    "it has no effect on any observation at the current estimate (the model of \
+                     the shot does not read the table: the point-mass model has no yaw of \
+                     repose and no spin drift; or no observation depends on it)"
+                } else {
+                    "it has no effect on any observation at the current estimate (for a \
+                     drag correction, the flight never reaches the Mach numbers on either \
+                     side of its knot)"
+                };
+                return Err(Error::ParametersNotIdentifiable {
+                    parameter: parameter.map_or("fitted parameter", Parameter::name),
+                    index: j,
+                    reason,
+                });
+            }
+            norms.push(norm);
+            scaled.push(column.iter().map(|x| x / norm).collect());
+        }
+        let svd = SingularValueDecomposition::new(scaled)?;
+        if svd.condition_number() > CONDITION_LIMIT {
+            let weakest = svd.right.get(svd.smallest()).cloned().unwrap_or_default();
+            let mut index = 0;
+            let mut largest = -1.0;
+            for (j, &v) in weakest.iter().enumerate() {
+                if libm::fabs(v) > largest {
+                    largest = libm::fabs(v);
+                    index = j;
+                }
+            }
+            return Err(Error::ParametersNotIdentifiable {
+                parameter: self
+                    .parameters
+                    .get(index)
+                    .map_or("fitted parameter", Parameter::name),
+                index,
+                reason: "the observations cannot separate its effect from that of the other \
+                         fitted parameters (the condition number of the column-scaled Jacobian \
+                         exceeds 1e6)",
+            });
+        }
+        Ok(Linearization { norms, svd })
+    }
+
+    /// The standard errors √(diag (JᵀJ)⁻¹) = √(diag D⁻¹ V Σ⁻² Vᵀ D⁻¹) with the
+    /// given observation uncertainties.
+    fn standard_errors(linearization: &Linearization) -> Vec<f64> {
+        let svd = &linearization.svd;
+        linearization
+            .norms
+            .iter()
+            .enumerate()
+            .map(|(i, d)| {
+                let sum: f64 = svd
+                    .right
+                    .iter()
+                    .zip(&svd.values)
+                    .map(|(v, sigma)| {
+                        let vi = v.get(i).copied().unwrap_or(0.0);
+                        vi * vi / (sigma * sigma)
+                    })
+                    .sum();
+                libm::sqrt(sum) / d
+            })
+            .collect()
+    }
+
+    /// The damped step Δ for damping λ.
+    fn step(linearization: &Linearization, residuals: &[f64], damping: f64) -> Vec<f64> {
+        let p = linearization.norms.len();
+        let mut z = vec![0.0; p];
+        let svd = &linearization.svd;
+        for ((b, v), &sigma) in svd.scaled_left.iter().zip(&svd.right).zip(&svd.values) {
+            let denominator = sigma * sigma + damping;
+            if denominator > 0.0 {
+                let coefficient = dot(b, residuals) / denominator;
+                for (zi, vi) in z.iter_mut().zip(v) {
+                    *zi += coefficient * vi;
+                }
+            }
+        }
+        z.iter()
+            .zip(&linearization.norms)
+            .map(|(zi, d)| zi / d)
+            .collect()
+    }
+
+    /// The refusal of a fit whose correction is held at the edge of its
+    /// domain.
+    fn edge_refusal(&self) -> Option<Error> {
+        let index = self
+            .parameters
+            .iter()
+            .position(Parameter::is_lift_moment_correction)?;
+        Some(Error::ParametersNotIdentifiable {
+            parameter: self
+                .parameters
+                .get(index)
+                .map_or("fitted parameter", Parameter::name),
+            index,
+            reason: REASON_EDGE,
+        })
+    }
+
+    /// The linearisation at the starting point, for
+    /// [`Truing::expected_precision`].
+    pub(super) fn expected_precision(&self) -> Result<ExpectedPrecision, Error> {
+        let theta = self.start();
+        let linearization = self.linearize(self.jacobian(&theta, DIFFERENCE_STEP)?)?;
+        let (standard_errors, correlation) = errors_and_correlation(&linearization.covariance(1.0));
+        Ok(ExpectedPrecision {
+            parameters: self.parameters.to_vec(),
+            standard_errors,
+            correlation,
+            condition_number: linearization.svd.condition_number(),
+        })
+    }
+
+    pub(super) fn solve(&self) -> Result<TruingResult, Error> {
+        let mut theta = self.start();
+        let (mut residuals, mut chi2) = self.residuals(&self.predict(&theta)?);
+        let mut damping = INITIAL_DAMPING;
+        let mut iterations = 0;
+        let mut converged = false;
+        // Whether, in the last iteration, a trial step was shortened
+        // because the correction left its domain.
+        let mut at_edge = false;
+        while iterations < self.truing.max_iterations {
+            iterations += 1;
+            let columns = match self.jacobian(&theta, DIFFERENCE_STEP) {
+                // The difference steps about an estimate that the iteration
+                // has moved to the edge of the correction's domain leave
+                // it. (At the starting point that is an error of the shot
+                // as given, and is returned as it is.)
+                Err(e) if iterations > 1 && self.is_correction_domain_error(&e) => {
+                    return Err(self.edge_refusal().unwrap_or(e));
+                }
+                other => other?,
+            };
+            let linearization = self.linearize(columns)?;
+            let scales = self.scales(&theta);
+            // Convergence: the undamped Gauss–Newton step is negligible. It
+            // is then taken (if it does not raise χ²) as the last step.
+            let gauss_newton = Self::step(&linearization, &residuals, 0.0);
+            // Under RelativeOnly the σ are relative weights of arbitrary
+            // scale: the standard errors are those scaled by the current
+            // s = √(χ²/(n − p)) (zero for an exact fit, when the 10⁻¹⁰ s_j
+            // bound applies alone).
+            let scale = match self.truing.uncertainty {
+                ObservationUncertainty::RelativeOnly => {
+                    let dof = self.observed.len().saturating_sub(theta.len()).max(1);
+                    libm::sqrt(chi2 / dof as f64)
+                }
+                _ => 1.0,
+            };
+            let errors: Vec<f64> = Self::standard_errors(&linearization)
+                .iter()
+                .map(|e| e * scale)
+                .collect();
+            if gauss_newton
+                .iter()
+                .zip(&scales)
+                .zip(&errors)
+                .all(|((d, s), e)| {
+                    libm::fabs(*d) <= libm::fmax(STEP_TOLERANCE * s, STATISTICAL_TOLERANCE * e)
+                })
+            {
+                let trial: Vec<f64> = theta
+                    .iter()
+                    .zip(&gauss_newton)
+                    .map(|(t, d)| t + d)
+                    .collect();
+                if let Trial::Evaluated(trial_residuals, trial_chi2) = self.trial(&trial) {
+                    if trial_chi2 <= chi2 {
+                        theta = trial;
+                        residuals = trial_residuals;
+                        chi2 = trial_chi2;
+                    }
+                }
+                converged = true;
+                break;
+            }
+            let mut accepted = false;
+            let mut last_error = None;
+            at_edge = false;
+            for _ in 0..DAMPING_INCREASES {
+                let delta = Self::step(&linearization, &residuals, damping);
+                let trial: Vec<f64> = theta.iter().zip(&delta).map(|(t, d)| t + d).collect();
+                match self.trial(&trial) {
+                    Trial::Evaluated(trial_residuals, trial_chi2) if trial_chi2 <= chi2 => {
+                        theta = trial;
+                        residuals = trial_residuals;
+                        chi2 = trial_chi2;
+                        damping /= 10.0;
+                        accepted = true;
+                        break;
+                    }
+                    Trial::Evaluated(..) => damping *= 10.0,
+                    Trial::Shorten { edge } => {
+                        at_edge |= edge;
+                        damping *= 10.0;
+                    }
+                    Trial::Failed(e) => {
+                        // Kept to be reported if no step succeeds.
+                        last_error = Some(e);
+                        damping *= 10.0;
+                    }
+                }
+            }
+            if !accepted {
+                if let Some(e) = last_error {
+                    return Err(e);
+                }
+                if at_edge {
+                    if let Some(refusal) = self.edge_refusal() {
+                        return Err(refusal);
+                    }
+                }
+                return Err(Error::FitNotConverged {
+                    iterations,
+                    chi_squared: chi2,
+                });
+            }
+        }
+        if !converged {
+            if at_edge {
+                if let Some(refusal) = self.edge_refusal() {
+                    return Err(refusal);
+                }
+            }
+            return Err(Error::FitNotConverged {
+                iterations,
+                chi_squared: chi2,
+            });
+        }
+        self.report(&theta, &residuals, chi2, iterations)
+    }
+
+    /// Refuses a correction whose confidence interval, applied to its
+    /// table, reaches a node value of zero: a scale factor whose lower end
+    /// is not positive, or a shift for which C_Mα + Δ C_Nα at the two ends
+    /// of the interval does not have one sign at some node of the corrected
+    /// table of a configuration.
+    fn check_correction_interval(&self, values: &[Estimate<f64>]) -> Result<(), Error> {
+        let Some(index) = self
+            .parameters
+            .iter()
+            .position(Parameter::is_lift_moment_correction)
+        else {
+            return Ok(());
+        };
+        let (Some(parameter), Some(estimate)) = (self.parameters.get(index), values.get(index))
+        else {
+            return Ok(());
+        };
+        let refusal = Error::ParametersNotIdentifiable {
+            parameter: parameter.name(),
+            index,
+            reason: REASON_INTERVAL,
+        };
+        // (A comparison with a NaN end is false: refused.)
+        let one_sign = |a: f64, b: f64| (a > 0.0 && b > 0.0) || (a < 0.0 && b < 0.0);
+        match (parameter, &self.truing.correction) {
+            (Parameter::LiftForceScale | Parameter::OverturningMomentScale, _) => {
+                if estimate.lower <= 0.0 || estimate.lower.is_nan() {
+                    return Err(refusal);
+                }
+            }
+            (
+                Parameter::CenterOfGravityShift,
+                Some(LiftMomentCorrection::CenterOfGravityShift { normal_force }),
+            ) => {
+                for prepared in &self.prepared {
+                    let Some(moment) = prepared
+                        .configuration
+                        .shot
+                        .projectile()
+                        .spin()
+                        .and_then(|spin| spin.overturning_moment())
+                    else {
+                        continue;
+                    };
+                    let low = shifted_overturning_moment(moment, normal_force, estimate.lower)?;
+                    let high = shifted_overturning_moment(moment, normal_force, estimate.upper)?;
+                    for ((_, a), (_, b)) in low.points().zip(high.points()) {
+                        // A node that is zero whatever the shift (C_Mα and
+                        // C_Nα both zero there) does not change sign.
+                        if !(one_sign(a, b) || (a == 0.0 && b == 0.0)) {
+                            return Err(refusal);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn report(
+        &self,
+        theta: &[f64],
+        residuals: &[f64],
+        chi2: f64,
+        iterations: usize,
+    ) -> Result<TruingResult, Error> {
+        if self.truing.uncertainty == ObservationUncertainty::RelativeOnly && chi2 <= 0.0 {
+            return Err(Error::InvalidParameter {
+                parameter: "estimated uncertainty scale",
+                value: 0.0,
+                expected: "a positive scale: with relative uncertainties only, the \
+                           residuals must not all be zero (use known uncertainties for \
+                           exact data)",
+            });
+        }
+        let linearization = self.linearize(self.jacobian(theta, DIFFERENCE_STEP)?)?;
+        let p = theta.len();
+        let n = self.observed.len();
+        let dof = n - p;
+        let (scale2, quantile) = match self.truing.uncertainty {
+            ObservationUncertainty::Known => (
+                1.0,
+                normal_quantile(0.5 + 0.5 * self.truing.confidence_level)?,
+            ),
+            ObservationUncertainty::RelativeOnly => (
+                chi2 / dof as f64,
+                student_t_quantile(0.5 + 0.5 * self.truing.confidence_level, dof as f64)?,
+            ),
+        };
+        let svd = &linearization.svd;
+        let (standard_errors, correlation) =
+            errors_and_correlation(&linearization.covariance(scale2));
+        let values: Vec<Estimate<f64>> = theta
+            .iter()
+            .zip(&standard_errors)
+            .map(|(&value, &se)| Estimate {
+                value,
+                standard_error: se,
+                lower: value - quantile * se,
+                upper: value + quantile * se,
+            })
+            .collect();
+        self.check_correction_interval(&values)?;
+        let mut by_configuration = Vec::with_capacity(self.prepared.len());
+        let mut rest = residuals;
+        for prepared in &self.prepared {
+            let (head, tail) = rest
+                .split_at_checked(prepared.configuration.observations.len())
+                .unwrap_or((rest, &[]));
+            by_configuration.push(head.to_vec());
+            rest = tail;
+        }
+        Ok(TruingResult {
+            parameters: self.parameters.to_vec(),
+            values,
+            correlation,
+            chi_squared: chi2,
+            degrees_of_freedom: dof,
+            uncertainty_scale: libm::sqrt(scale2),
+            confidence_level: self.truing.confidence_level,
+            condition_number: svd.condition_number(),
+            residuals: by_configuration,
+            iterations,
+            prior_residuals: rest.to_vec(),
+            correction: self
+                .parameters
+                .iter()
+                .any(Parameter::is_lift_moment_correction)
+                .then(|| self.truing.correction.clone())
+                .flatten(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::float_cmp)]
+
+    use super::*;
+    use crate::atmosphere::StandardAtmosphere;
+    use crate::drag::ConstantDrag;
+    use crate::stability::{CoefficientTable, SpinProperties, Twist};
+    use crate::trajectory::{Model, Projectile, YawOfRepose};
+    use crate::truing::Observation;
+    use crate::units::{Mass, MomentOfInertia};
+
+    fn constant(value: f64) -> CoefficientTable {
+        CoefficientTable::new(&[(0.0, value), (5.0, value)]).unwrap()
+    }
+
+    /// A .308-like bullet with constant coefficients (illustrative values,
+    /// not from a source: only the fit's arithmetic is under test).
+    fn spin() -> SpinProperties {
+        SpinProperties::new(
+            Mass::from_grains(168.0),
+            Length::from_inches(0.308),
+            MomentOfInertia::from_pound_square_inches(0.000_247),
+            MomentOfInertia::from_pound_square_inches(0.001_838),
+            Twist::right_hand(Length::from_inches(12.0)).unwrap(),
+        )
+        .unwrap()
+        .with_spin_damping(constant(-0.012))
+        .with_lift_force(constant(2.0))
+        .with_overturning_moment(constant(3.0))
+        .with_magnus_force(constant(-0.3))
+        .with_magnus_moment(constant(-0.5))
+    }
+
+    fn shot(spin: SpinProperties) -> Shot<ConstantDrag, StandardAtmosphere> {
+        Shot::new(
+            Projectile::from_mass_and_diameter(
+                ConstantDrag::new(0.3).unwrap(),
+                Mass::from_grains(168.0),
+                Length::from_inches(0.308),
+                1.0,
+            )
+            .unwrap()
+            .with_spin(spin),
+            StandardAtmosphere::new(),
+            Velocity::from_meters_per_second(800.0),
+        )
+        .with_elevation(Angle::from_milliradians(4.0))
+        .with_model(Model::ModifiedPointMass {
+            yaw_of_repose: YawOfRepose::LieskeReiter,
+        })
+    }
+
+    fn windage(distance: f64, value: f64) -> Observation {
+        Observation::windage(
+            Length::from_meters(distance),
+            Length::from_meters(value),
+            Length::from_meters(1e-3),
+        )
+    }
+
+    fn carriers() -> [LiftMomentCorrection; 3] {
+        [
+            LiftMomentCorrection::LiftForceScale,
+            LiftMomentCorrection::OverturningMomentScale,
+            LiftMomentCorrection::CenterOfGravityShift {
+                normal_force: constant(2.5),
+            },
+        ]
+    }
+
+    /// The numerical derivatives of the new parameters do not depend on
+    /// the difference step: steps of 10⁻⁵ and 10⁻⁴ of the parameter scale
+    /// give the same Jacobian to 10⁻⁶ of the column norm (the truncation
+    /// error of the larger step is (10⁻⁴)² relative for these nearly
+    /// linear parameters, the integration noise of order 10⁻¹²/10⁻⁵). The
+    /// row of a crosswind's own observation is not differenced: it is
+    /// 1/σ_w in the crosswind's column and 0 elsewhere, exactly.
+    #[test]
+    fn jacobian_of_the_correction_does_not_depend_on_the_difference_step() {
+        let shot = shot(spin());
+        let observations = [
+            windage(100.0, 0.0),
+            windage(250.0, 0.0),
+            windage(400.0, 0.0),
+            Observation::height(
+                Length::from_meters(400.0),
+                Length::from_meters(0.0),
+                Length::from_meters(1e-2),
+            ),
+            windage(600.0, 0.0),
+        ];
+        let sigma_w = 0.25;
+        for correction in carriers() {
+            let truing = Truing::new()
+                .with_lift_moment_correction(correction)
+                .with_windage_offset(true)
+                .with_crosswind_uncertainty(0, Velocity::from_meters_per_second(sigma_w))
+                .with_earth_rotation_required(false);
+            let parameters = truing.parameters();
+            assert_eq!(parameters.len(), 3);
+            assert_eq!(parameters[1], Parameter::WindageOffset);
+            assert_eq!(parameters[2], Parameter::Crosswind { configuration: 0 });
+            let configurations = [Configuration::new(&shot, &observations)];
+            let problem = Problem::new(&truing, &parameters, &configurations).unwrap();
+            let theta = problem.start();
+            let fine = problem.jacobian(&theta, 1e-5).unwrap();
+            let coarse = problem.jacobian(&theta, 1e-4).unwrap();
+            assert_eq!(fine.len(), 3);
+            for (a, b) in fine.iter().zip(&coarse) {
+                assert_eq!(a.len(), observations.len() + 1);
+                let norm = dot(a, a).sqrt();
+                for (x, y) in a.iter().zip(b) {
+                    assert!(
+                        (x - y).abs() <= 1e-6 * norm,
+                        "derivative {x} with step 1e-5, {y} with 1e-4"
+                    );
+                }
+            }
+            let row = observations.len();
+            assert_eq!(fine[0][row], 0.0);
+            assert_eq!(fine[1][row], 0.0);
+            assert_eq!(fine[2][row], 1.0 / sigma_w);
+            assert_eq!(coarse[2][row], 1.0 / sigma_w);
+            // The prediction of that row is the crosswind itself.
+            let mut moved = theta.clone();
+            moved[2] = 0.375;
+            assert_eq!(problem.predict(&moved).unwrap()[row], 0.375);
+        }
+    }
+
+    /// The shot rebuilt from a result (the corrected spin properties, the
+    /// fitted zero offset added to the windage of the bore, the fitted
+    /// crosswind as the wind) with the fit's integrator gives the fit's
+    /// own last predictions bit for bit: the corrected table is the table
+    /// the fit computed with.
+    #[test]
+    fn the_corrected_projectile_reproduces_the_fitted_trajectory() {
+        let nominal = spin();
+        let shot = shot(nominal.clone());
+        // Arbitrary observations near the model (not a truth of anything).
+        let observations = [
+            windage(100.0, 0.002),
+            windage(200.0, 0.006),
+            windage(300.0, 0.014),
+            windage(450.0, 0.033),
+            windage(600.0, 0.071),
+        ];
+        for correction in carriers() {
+            let truing = Truing::new()
+                .with_lift_moment_correction(correction)
+                .with_windage_offset(true)
+                .with_crosswind_uncertainty(0, Velocity::from_meters_per_second(0.02))
+                .with_earth_rotation_required(false);
+            let parameters = truing.parameters();
+            let configurations = [Configuration::new(&shot, &observations)];
+            let problem = Problem::new(&truing, &parameters, &configurations).unwrap();
+            let fit = problem.solve().unwrap();
+            let theta: Vec<f64> = fit.values.iter().map(|e| e.value).collect();
+            assert!((theta[0] - problem.start()[0]).abs() > 1e-3);
+            let predictions = problem.predict(&theta).unwrap();
+            let offset = fit.windage_offset().unwrap().value;
+            let crosswind = fit.crosswinds()[0].1.value;
+            let rebuilt = self::shot(fit.corrected_spin_properties(&nominal).unwrap())
+                .with_windage(Angle::from_radians(
+                    shot.windage().radians() + offset.radians(),
+                ))
+                .with_wind(Wind::new(
+                    Velocity::from_meters_per_second(0.0),
+                    Velocity::from_meters_per_second(0.0),
+                    crosswind,
+                ))
+                .with_integrator(truing.integrator);
+            let distances: Vec<Length> = observations.iter().map(|o| o.distance).collect();
+            let rows = rebuilt.trajectory(&distances).unwrap();
+            for (row, predicted) in rows.iter().zip(&predictions) {
+                assert_eq!(row.windage.meters().to_bits(), predicted.to_bits());
+            }
+            assert_eq!(predictions[observations.len()], theta[2]);
+        }
+    }
+}

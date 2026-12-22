@@ -59,6 +59,7 @@ mod origin;
 mod transfer;
 
 pub use origin::{CoefficientOrigin, CoefficientOrigins, EstimationMethod};
+pub(crate) use transfer::shifted_overturning_moment;
 pub use transfer::{
     CenterOfGravityShift, normal_force_table, shift_uncertainty, transfer_moment_coefficient,
 };
@@ -181,6 +182,13 @@ fn perturbation_invalid(
 /// are equal only if their origins are too. With the `serde` feature the
 /// origin is serialized with the table, and a serialized table without one
 /// is the caller's own ([`CoefficientOrigin::Given`]).
+///
+/// Independently of its origin, a table whose values a fit of
+/// [`crate::truing`] has corrected against observations is marked fitted
+/// ([`is_fitted`](Self::is_fitted)). The mark is compared by `==` too. It
+/// is serialized as `fitted: true` and left out of the serialized form of
+/// a table that is not fitted, so a serialized table without the key is
+/// not fitted.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(
     feature = "serde",
@@ -193,6 +201,7 @@ pub struct CoefficientTable {
     slope: Vec<f64>,
     interpolation: Interpolation,
     origin: CoefficientOrigin,
+    fitted: bool,
 }
 
 impl CoefficientTable {
@@ -238,6 +247,7 @@ impl CoefficientTable {
             slope,
             interpolation,
             origin: CoefficientOrigin::Given,
+            fitted: false,
         })
     }
 
@@ -253,7 +263,8 @@ impl CoefficientTable {
     /// The table marked as [borrowed](CoefficientOrigin::Borrowed) from
     /// the projectile named `reference`: measured on that projectile and
     /// taken over for another. Only the mark changes; the points and the
-    /// interpolation are kept. A mark the table had before is replaced.
+    /// interpolation are kept. A mark the table had before is replaced
+    /// (the [fitted](Self::is_fitted) mark is a separate one and is kept).
     ///
     /// There is no way to mark a table as the caller's own again, other
     /// than to build a new table from its [points](Self::points), which
@@ -289,6 +300,57 @@ impl CoefficientTable {
     #[must_use]
     pub(crate) fn with_origin(mut self, origin: CoefficientOrigin) -> Self {
         self.origin = origin;
+        self
+    }
+
+    /// Whether the values of the table were corrected by a fit against
+    /// observations
+    /// ([`TruingResult::corrected_spin_properties`](crate::truing::TruingResult::corrected_spin_properties)).
+    ///
+    /// The mark is independent of the [origin](Self::origin), which a fit
+    /// leaves as it was: a borrowed table that a fit has corrected is still
+    /// borrowed, and is fitted as well. A table built from points is not
+    /// fitted. The mark stays with the table when it is cloned, serialized,
+    /// set on [`SpinProperties`] or changed by an uncertainty analysis, and
+    /// a table formed from two tables
+    /// ([`transfer_moment_coefficient`], [`normal_force_table`]) is fitted
+    /// if either of them is.
+    ///
+    /// A fit of windage determines one factor on the ratio of the lift
+    /// force to the overturning moment and nothing finer. The mark says
+    /// that the table carries such a correction; it does not say that the
+    /// table is now closer to the coefficient of the projectile (see
+    /// [`crate::truing`]).
+    ///
+    /// **Experimental.**
+    #[must_use]
+    pub fn is_fitted(&self) -> bool {
+        self.fitted
+    }
+
+    /// The table marked as [fitted](Self::is_fitted). Only that mark
+    /// changes; the points, the interpolation and the origin stay as they
+    /// are.
+    ///
+    /// The fits of this library mark the tables they correct themselves.
+    /// This is for a table of theirs that has passed through a form that
+    /// does not carry the mark, such as a language binding or a file of
+    /// the caller's own, so that the results computed from it still say
+    /// that the coefficient was fitted. There is no way to remove the
+    /// mark, other than to build a new table from the
+    /// [points](Self::points), which makes the numbers the caller's.
+    ///
+    /// **Experimental.**
+    #[must_use]
+    pub fn marked_fitted(mut self) -> Self {
+        self.fitted = true;
+        self
+    }
+
+    /// The table with the given fitted mark.
+    #[must_use]
+    pub(crate) fn with_fitted(mut self, fitted: bool) -> Self {
+        self.fitted = fitted;
         self
     }
 
@@ -333,8 +395,8 @@ impl CoefficientTable {
 
     /// The table with every node value C_i at Mach M_i replaced by
     /// C_i (1 + r_i) + a_i, where `change(M_i)` gives r_i and a_i. The Mach
-    /// numbers, the interpolation method and the origin are kept, so the
-    /// Mach range is unchanged; the slopes of the monotone cubic are formed
+    /// numbers, the interpolation method, the origin and the fitted mark are
+    /// kept, so the Mach range is unchanged; the slopes of the monotone cubic are formed
     /// afresh from the new values. If no node changes, the result is the
     /// table itself.
     ///
@@ -393,6 +455,7 @@ impl CoefficientTable {
             slope,
             interpolation: self.interpolation,
             origin: self.origin.clone(),
+            fitted: self.fitted,
         })
     }
 
@@ -451,13 +514,26 @@ struct CoefficientTableData {
     interpolation: Interpolation,
     #[serde(default)]
     origin: CoefficientOrigin,
+    /// Written only when true, so that a table that is not fitted keeps
+    /// the serialized form it had before the mark existed.
+    #[serde(default, skip_serializing_if = "is_false")]
+    fitted: bool,
+}
+
+/// Whether a flag is not set (for `skip_serializing_if`).
+#[cfg(feature = "serde")]
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(flag: &bool) -> bool {
+    !*flag
 }
 
 #[cfg(feature = "serde")]
 impl TryFrom<CoefficientTableData> for CoefficientTable {
     type Error = Error;
     fn try_from(data: CoefficientTableData) -> Result<Self, Error> {
-        Ok(Self::with_interpolation(&data.points, data.interpolation)?.with_origin(data.origin))
+        Ok(Self::with_interpolation(&data.points, data.interpolation)?
+            .with_origin(data.origin)
+            .with_fitted(data.fitted))
     }
 }
 
@@ -468,6 +544,7 @@ impl From<CoefficientTable> for CoefficientTableData {
             points: table.points().collect(),
             interpolation: table.interpolation,
             origin: table.origin,
+            fitted: table.fitted,
         }
     }
 }
@@ -1256,8 +1333,8 @@ impl SpinProperties {
     }
 
     /// Which of the coefficient tables given are borrowed from another
-    /// projectile and which are estimates of a method of this library
-    /// ([`CoefficientOrigins`]). Every table given is looked at, the
+    /// projectile, which are estimates of a method of this library and
+    /// which were corrected by a fit ([`CoefficientOrigins`]). Every table given is looked at, the
     /// yaw-dependent Magnus moment table included.
     ///
     /// **Experimental.**
@@ -1277,6 +1354,9 @@ impl SpinProperties {
         ] {
             if let Some(table) = self.coefficient_table(kind) {
                 origins.record(kind, table.origin());
+                if table.is_fitted() {
+                    origins.record_fitted(kind);
+                }
             }
         }
         if let Some(table) = &self.yaw_dependent_magnus_moment {

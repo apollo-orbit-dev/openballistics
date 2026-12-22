@@ -3,7 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Truing: calibrating a shot's muzzle velocity, ballistic coefficient and
-//! drag curve against observed data.
+//! drag curve, and the ratio of the lift force to the overturning moment
+//! coefficient of a spinning projectile, against observed data.
 //!
 //! This module is **experimental**: its API may change in a minor release.
 //!
@@ -30,7 +31,11 @@
 //!   1 + δ(M), with δ linear between corrections δ_j at chosen Mach knots
 //!   ([`CorrectedDrag`]). The knots must span every Mach number flown up to
 //!   the last observation: a flight outside them is an error
-//!   ([`Error::DragCorrectionOutOfRange`]), never an extrapolation.
+//!   ([`Error::DragCorrectionOutOfRange`]), never an extrapolation;
+//! - one correction of the ratio of the lift force to the overturning
+//!   moment coefficient, a windage zero offset and a crosswind of stated
+//!   uncertainty for each configuration, for fitting observed windages
+//!   (spin drift): see "Truing the spin drift" below.
 //!
 //! Every trajectory in the fit is a full trajectory of the shot's own model
 //! (point mass, modified point mass or six degrees of freedom), computed
@@ -58,7 +63,10 @@
 //! The Jacobian is formed by central differences,
 //! ∂f/∂θ_j ≈ (f(θ + h_j e_j) − f(θ − h_j e_j))/(2h_j), with h_j = 10⁻⁵ s_j
 //! and the parameter scale s_j = |V₀| for the muzzle velocity, |k_C| for
-//! the scale factor and |1 + δ_j| for a drag correction. The truncation
+//! the scale factor and |1 + δ_j| for a drag correction (and, for the
+//! parameters of "Truing the spin drift", the factor |k| itself, 1 calibre
+//! for a shift of the centre of gravity, 1 mrad for the zero offset and
+//! 1 m/s for a crosswind). The truncation
 //! error is of relative order (h_j/s_j)² = 10⁻¹⁰. The integration error of
 //! a prediction f, about the relative tolerance τ times |f|, enters the
 //! difference quotient as about τ|f|/h_j, that is a relative error of
@@ -127,6 +135,216 @@
 //! uncertainty scale is zero and no interval exists: the fit returns
 //! [`Error::InvalidParameter`]. Use known uncertainties for exact data.
 //!
+//! # Truing the spin drift
+//!
+//! [`Truing::with_lift_moment_correction`] fits one correction of the
+//! aerodynamic coefficients behind the spin drift to observed windages.
+//! What follows says what such observations determine, which is little,
+//! and what the fit does about everything else that moves a bullet
+//! sideways.
+//!
+//! ## What windage determines
+//!
+//! In the modified point-mass model (R. L. McCoy, *Modern Exterior
+//! Ballistics*, Section 9.7, (9.56) to (9.62)) the lift and Magnus force of
+//! the yaw of repose accelerate the projectile by
+//!
+//! a⃗ = { −(h_L + h_M h_P)(i × G⃗) + [h_M(1 − h_M) − h_L(h_P + h_L)] G⃗_⊥ }
+//!   / [(1 − h_M)² + (h_P + h_L)²],
+//!
+//! with i the unit vector of the velocity relative to the air, G⃗ the
+//! non-aerodynamic acceleration that turns the velocity (gravity, Coriolis,
+//! a changing wind), G⃗_⊥ its part normal to i, and
+//!
+//! - h_L = (I_x/(m d²)) (C_Lα/C_Mα) (p_I d/v),
+//! - h_M = (I_x/(m d²)) (C_Npα/C_Mα) (p_I d/v)(p d/v),
+//! - h_P = (C_Mpα/C_Mα) (p d/v)
+//!
+//! (axial moment of inertia I_x, mass m, diameter d, spin p, speed v, and
+//! p_I = p + Ω⃗·i the spin in an inertial frame, which differs from p by
+//! the earth's rate; the first two are the h_L and h_M of (9.61) with p_I
+//! in the gyroscopic factor). This is the solution of the
+//! yaw of repose equation as [`crate::trajectory`] solves it, written out;
+//! the classical yaw of repose has h_M = h_P = 0 and Bradley's h_P = 0. For
+//! a rifle bullet h_L is of the order of 10⁻², and h_M and h_P are
+//! smaller.
+//!
+//! The sideways component is the first term: to first order it is h_L
+//! alone, and the windage is the integral of
+//! (I_x p g/(m d v)) · C_Lα/C_Mα along the flight. Observed windages
+//! therefore determine **one factor on (I_x p/(m d)) · C_Lα/C_Mα** and
+//! nothing finer:
+//!
+//! - a factor s on the lift force table and a factor 1/s on the
+//!   overturning moment table give the same h_L. With the classical yaw
+//!   of repose a common factor on both tables changes no trajectory at all;
+//!   with the other two it changes the windage by a relative amount of the
+//!   order of h_M and h_P h_L, about 10⁻⁴ for a rifle bullet, far below any
+//!   measurement;
+//! - a shift of the centre of gravity changes C_Mα, and the axial moment
+//!   of inertia, the twist rate and the spin damping (through p) multiply
+//!   the same integral.
+//!
+//! So the fit offers one correction, carried by one table that the caller
+//! names ([`LiftMomentCorrection`]): a factor on the lift force table, a
+//! factor on the overturning moment table, or a shift of the centre of
+//! gravity. Two of them cannot be selected together. The carrier is the
+//! caller's attribution, not an identified cause: the fitted value absorbs
+//! the errors of everything in that product, and of the twist, the moments
+//! of inertia, the spin damping, the Magnus coefficients and the cant,
+//! which are taken as given and not fitted. A corrected table reproduces
+//! the observed drift better; it is not for that reason a better
+//! coefficient. The correction is one number for the whole table, although
+//! the observations probe only the Mach numbers flown; nothing is extended
+//! beyond the Mach range of the tables.
+//!
+//! Heights, velocities and times of flight depend on the two tables only
+//! through the vertical component above, of the order of h_M times the
+//! drop, and do not make the two coefficients separable in any usable
+//! sense. They determine the muzzle velocity and the drag, which can be
+//! fitted in the same fit: the windage then uses the fitted flight.
+//!
+//! For constant coefficients in flat fire (drag coefficient C_D, speed
+//! V₀ e^{−kx} with k = ρ S C_D/(2m), spin p₀ e^{Kx} with
+//! K = ρ S d² C_lp/(2 I_x) from McCoy (9.60), S = π d²/4) the drift at the
+//! range X is, to first order in h_L,
+//!
+//! z(X) = (I_x p₀ g/(m d V₀³)) (C_Lα/C_Mα) (e^{cX} − 1 − cX)/c²,  c = 3k + K,
+//!
+//! with a relative error of the order of h_L² and of (g T/v)². The tests of
+//! this module compare the model and the fit with it.
+//!
+//! ## How weak the observations are
+//!
+//! The spin drift is small next to the other things that move a bullet
+//! sideways. For an illustrative .308 inch, 175 grain bullet at 2300 ft/s
+//! from a 12 inch twist, with borrowed coefficients, in the standard
+//! atmosphere (the `trued_spin_drift` example of the `openballistics-data`
+//! crate computes every number of this paragraph), the drift at 800 m is
+//! 167 mm. A uniform crosswind of 1 m/s moves the same bullet 500 mm at
+//! that range, so the whole drift equals a crosswind of 0.33 m/s. The
+//! horizontal Coriolis deflection at latitude 45° is 36 % of the drift.
+//! One degree of cant with the sights set for 800 m moves the impact
+//! 183 mm. And all of these grow with the range in nearly the way the
+//! drift does.
+//!
+//! Eight windages from 100 m to 800 m, each good to 20 mm, with the wind
+//! and the zero known exactly, determine the factor to 8.7 % of itself.
+//! Fitting the zero offset as well makes that 28 %. A mean crosswind known
+//! to 0.2 m/s leaves 61 % from one string of shots, whatever the number of
+//! ranges; only strings fired in independent wind average it down.
+//! [`Truing::expected_precision`] computes these numbers for the caller's
+//! own shot, distances and uncertainties before a shot is fired.
+//!
+//! ## Crosswind
+//!
+//! A crosswind cannot be fitted freely next to the correction: the two
+//! are nearly proportional over the range. With
+//! [`Truing::with_crosswind_uncertainty`] the mean crosswind of a
+//! configuration is known to a stated standard uncertainty σ_w: a uniform
+//! crosswind w is added to the wind of that shot and fitted, and the fit
+//! gains the observation "w = 0 ± σ_w", one more row (0 − w)/σ_w of the
+//! residuals ([`TruingResult::prior_residuals`]), whose derivative is
+//! exact and is not differenced: the prediction of that row is w itself,
+//! so its entry in the weighted Jacobian is 1/σ_w in the column of w and 0
+//! elsewhere. The number of observations and the number of parameters both
+//! rise by one, so the degrees of freedom are unchanged.
+//!
+//! For a model linear in the parameters this is generalised least squares
+//! on the other parameters with the covariance Σ = diag(σ_i²) + σ_w² j jᵀ
+//! of the observations of that configuration, j_i = ∂f_i/∂w: minimising
+//! (r − j w)ᵀ diag(σ_i⁻²)(r − j w) + w²/σ_w² over w for a residual vector
+//! r gives rᵀ [diag(σ_i⁻²) − diag(σ_i⁻²) j jᵀ diag(σ_i⁻²)/(σ_w⁻² +
+//! jᵀ diag(σ_i⁻²) j)] r, and the matrix in brackets is Σ⁻¹ (the
+//! Sherman–Morrison formula). The wind error is thus an error common to
+//! all windages of the string, in proportion to the wind's effect at each
+//! distance.
+//!
+//! The model is an error of the wind that is constant along the path and
+//! over the string. A wind that varies along the range has another effect
+//! and is not represented. Without a stated uncertainty the fit takes the
+//! wind of the shot as exact, and its standard errors contain no error of
+//! the wind at all. A crosswind uncertainty needs
+//! [`ObservationUncertainty::Known`]: an absolute standard deviation
+//! cannot be combined with uncertainties whose scale is estimated.
+//!
+//! ## Zero offset, earth rotation, cant
+//!
+//! [`Truing::with_windage_offset`] fits one windage angle shared by all
+//! configurations. Its effect is proportional to the distance and the
+//! drift grows faster than the square of it, so the two are separated by
+//! the curvature over the span of distances, at a cost (a factor of about
+//! three in the standard error of the correction in the example above).
+//! Without it the windage zero of every shot is taken as exact; giving
+//! the zeroing itself as a windage observation and fitting the offset is
+//! the sounder use.
+//!
+//! The horizontal Coriolis deflection is a large part of the drift, so a
+//! fit of the correction requires [`Shot::with_earth_rotation`] on every
+//! shot, unless the caller switches the requirement off ([`Truing::with_earth_rotation_required`]).
+//!
+//! The cant of each shot is used as given. A cant error with one sight
+//! setting moves the impact in proportion to the distance and is absorbed
+//! by the zero offset; with the elevation set anew for each distance it
+//! grows like the drop and is inside the fitted correction. Describe each
+//! sight setting as its own configuration.
+//!
+//! ## What is refused
+//!
+//! In addition to the refusals above, a fit of the correction returns
+//! [`Error::ParametersNotIdentifiable`] for the correction when
+//!
+//! - its confidence interval reaches a coefficient of zero: a lower end of
+//!   a scale factor that is not positive, or a shifted overturning moment
+//!   table that changes sign or reaches zero between the two ends of the
+//!   interval of the shift. The observations then do not establish the
+//!   sign of the effect at the stated level, and the linearised interval
+//!   has no meaning;
+//! - the iteration is held at the edge of what the tables allow: a
+//!   non-positive factor, or a projectile that is no longer gyroscopically
+//!   stable ([`Error::GyroscopicallyUnstable`],
+//!   [`Error::CoefficientPerturbationInvalid`]). Trial steps that leave
+//!   this domain are shortened like those that leave the domain of any
+//!   model; a fit that cannot converge inside it is refused. Observed
+//!   windages of the sign opposite to the drift of the model end here: the
+//!   hand of the twist and the sign of windage (positive to the right) are
+//!   the first things to check.
+//!
+//! A correction and a zero offset fitted to windages at one distance are
+//! refused by the condition number, as are any parameters the data cannot
+//! tell apart. A span of distances too short for the precision of the
+//! windages is not: it gives an interval that reaches zero and is refused
+//! by the first rule. There is no prior on the correction and no result
+//! that is merely flagged.
+//!
+//! ## The corrected projectile
+//!
+//! [`TruingResult::corrected_spin_properties`] returns the spin properties
+//! with the corrected table. The table keeps its origin (a borrowed table
+//! is still borrowed, an estimated one still estimated) and is marked
+//! [fitted](crate::stability::CoefficientTable::is_fitted) in addition,
+//! and the results computed with it carry that record
+//! ([`CoefficientOrigins::fitted`](crate::stability::CoefficientOrigins::fitted)).
+//! [`TruingResult::coefficient_uncertainties`] gives the fit's uncertainty
+//! of the correction as a term for [`crate::uncertainty`].
+//!
+//! ## Limits
+//!
+//! - One number is fitted. There is no correction that depends on the
+//!   Mach number, none of the spin damping or Magnus coefficients, and no
+//!   fit of the cant, the twist or the moments of inertia.
+//! - The standard error is that of the linearised model at the solution,
+//!   conditional on everything that is not fitted being exact. With the
+//!   overturning moment as the carrier the windage is linear in 1/k and
+//!   not in k; for an interval wider than a few tenths of k the linear
+//!   interval is only indicative.
+//! - The limits of the trajectory model hold. The six-degrees-of-freedom
+//!   model is accepted with the same single correction; its transient
+//!   motion depends on the launch disturbance that the caller gives, and
+//!   an error there goes into the correction and the offset.
+//! - An error of the latitude or of the azimuth, and a wind that varies
+//!   along the range, are not modelled.
+//!
 //! # Example
 //!
 //! ```
@@ -157,34 +375,25 @@
 //! # Ok::<(), openballistics::Error>(())
 //! ```
 
+#[cfg(test)]
 use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::atmosphere::Atmosphere;
-use crate::drag::{CorrectedDrag, DragModel, check_knots};
+use crate::drag::{CorrectedDrag, DragModel};
 use crate::error::Error;
-use crate::statistics::{
-    SingularValueDecomposition, check_level, dot, normal_quantile, student_t_quantile,
-};
+#[cfg(test)]
+use crate::statistics::dot;
 use crate::trajectory::{
-    AdaptiveTolerances, BallisticCoefficient, Integrator, Shot, TrajectoryPoint, Variation,
-    WindModel, is_domain_error,
+    AdaptiveTolerances, BallisticCoefficient, Integrator, Shot, TrajectoryPoint, WindModel,
 };
-use crate::units::{AngularVelocity, Length, Time, Velocity};
+use crate::units::{Angle, AngularVelocity, Length, Time, Velocity};
 
-/// Relative size of the central-difference steps.
-const DIFFERENCE_STEP: f64 = 1e-5;
-/// Convergence: largest parameter change, relative to the parameter scale.
-const STEP_TOLERANCE: f64 = 1e-10;
-/// Convergence: largest Gauss–Newton step relative to the parameter's
-/// standard error.
-const STATISTICAL_TOLERANCE: f64 = 1e-3;
-/// Largest condition number of the column-scaled Jacobian.
-const CONDITION_LIMIT: f64 = 1e6;
-/// Initial Levenberg–Marquardt damping.
-const INITIAL_DAMPING: f64 = 1e-3;
-/// Largest number of successive damping increases.
-const DAMPING_INCREASES: usize = 50;
+mod correction;
+mod problem;
+
+pub use correction::{ExpectedPrecision, LiftMomentCorrection, ParameterStandardError};
+use problem::Problem;
 
 /// A measured quantity with its standard uncertainty.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -347,6 +556,27 @@ pub enum Parameter {
         /// The knot's Mach number.
         mach: f64,
     },
+    /// The factor k on every node of the lift force coefficient table
+    /// (dimensionless; [`LiftMomentCorrection::LiftForceScale`]).
+    LiftForceScale,
+    /// The factor k on every node of the overturning moment coefficient
+    /// table (dimensionless;
+    /// [`LiftMomentCorrection::OverturningMomentScale`]).
+    OverturningMomentScale,
+    /// The shift Δ of the centre of gravity, in calibres toward the tail
+    /// ([`LiftMomentCorrection::CenterOfGravityShift`]).
+    CenterOfGravityShift,
+    /// The windage zero offset, rad: an angle added to the windage of the
+    /// bore of every configuration, positive to the right
+    /// ([`Truing::with_windage_offset`]).
+    WindageOffset,
+    /// The uniform crosswind added to the wind of one configuration, m/s,
+    /// positive from left to right
+    /// ([`Truing::with_crosswind_uncertainty`]).
+    Crosswind {
+        /// The index of the configuration.
+        configuration: usize,
+    },
 }
 
 impl Parameter {
@@ -355,7 +585,20 @@ impl Parameter {
             Self::MuzzleVelocity => "muzzle velocity",
             Self::BallisticCoefficientScale => "ballistic coefficient scale",
             Self::DragCorrection { .. } => "drag correction",
+            Self::LiftForceScale => "lift force scale",
+            Self::OverturningMomentScale => "overturning moment scale",
+            Self::CenterOfGravityShift => "centre of gravity shift",
+            Self::WindageOffset => "windage offset",
+            Self::Crosswind { .. } => "crosswind",
         }
+    }
+
+    /// Whether this is the correction of the lift-to-moment ratio.
+    fn is_lift_moment_correction(&self) -> bool {
+        matches!(
+            self,
+            Self::LiftForceScale | Self::OverturningMomentScale | Self::CenterOfGravityShift
+        )
     }
 }
 
@@ -392,8 +635,9 @@ impl Estimate<f64> {
 pub struct TruingResult {
     /// The fitted parameters, in the order of [`TruingResult::estimates`]
     /// and of the rows and columns of [`TruingResult::correlation`]: muzzle
-    /// velocity, scale factor, then drag corrections by knot, each if
-    /// fitted.
+    /// velocity, scale factor, then drag corrections by knot, the
+    /// correction of the lift-to-moment ratio, the windage zero offset,
+    /// then the crosswinds by configuration, each if fitted.
     pub parameters: Vec<Parameter>,
     /// Estimates in SI units, in the order of `parameters`.
     values: Vec<Estimate<f64>>,
@@ -401,9 +645,12 @@ pub struct TruingResult {
     /// covariance of parameters i and j is ρ_ij SE_i SE_j with the standard
     /// errors of [`TruingResult::estimates`].
     pub correlation: Vec<Vec<f64>>,
-    /// χ² at the solution (with the observations' own uncertainties).
+    /// χ² at the solution (with the observations' own uncertainties). It
+    /// includes the squares of [`prior_residuals`](Self::prior_residuals).
     pub chi_squared: f64,
-    /// Degrees of freedom n − p.
+    /// Degrees of freedom n − p. A crosswind with a stated uncertainty adds
+    /// one parameter and one observation (of that crosswind), so it leaves
+    /// the number unchanged.
     pub degrees_of_freedom: usize,
     /// The factor s applied to the observation uncertainties: 1 for
     /// [`ObservationUncertainty::Known`], √(χ²/(n − p)) for
@@ -417,6 +664,14 @@ pub struct TruingResult {
     pub residuals: Vec<Vec<f64>>,
     /// The number of Levenberg–Marquardt iterations.
     pub iterations: usize,
+    /// The normalized residuals (0 − w)/σ_w of the crosswinds fitted with
+    /// a stated uncertainty ([`Truing::with_crosswind_uncertainty`]), in
+    /// the order of [`TruingResult::crosswinds`]; empty if there is none.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub prior_residuals: Vec<f64>,
+    /// The correction of the lift-to-moment ratio that was fitted.
+    #[cfg_attr(feature = "serde", serde(default))]
+    correction: Option<LiftMomentCorrection>,
 }
 
 /// The estimate of one fitted parameter, in its own unit.
@@ -434,6 +689,23 @@ pub enum ParameterEstimate {
         mach: f64,
         /// The estimate of δ.
         estimate: Estimate<f64>,
+    },
+    /// The factor on the lift force coefficient table (dimensionless).
+    LiftForceScale(Estimate<f64>),
+    /// The factor on the overturning moment coefficient table
+    /// (dimensionless).
+    OverturningMomentScale(Estimate<f64>),
+    /// The shift of the centre of gravity, in calibres toward the tail.
+    CenterOfGravityShift(Estimate<f64>),
+    /// The windage zero offset, positive to the right.
+    WindageOffset(Estimate<Angle>),
+    /// The uniform crosswind added to one configuration's wind, positive
+    /// from left to right.
+    Crosswind {
+        /// The index of the configuration.
+        configuration: usize,
+        /// The estimate of the crosswind.
+        estimate: Estimate<Velocity>,
     },
 }
 
@@ -455,6 +727,16 @@ impl TruingResult {
                 Parameter::DragCorrection { mach } => {
                     ParameterEstimate::DragCorrection { mach, estimate: *e }
                 }
+                Parameter::LiftForceScale => ParameterEstimate::LiftForceScale(*e),
+                Parameter::OverturningMomentScale => ParameterEstimate::OverturningMomentScale(*e),
+                Parameter::CenterOfGravityShift => ParameterEstimate::CenterOfGravityShift(*e),
+                Parameter::WindageOffset => {
+                    ParameterEstimate::WindageOffset(e.map(Angle::from_radians))
+                }
+                Parameter::Crosswind { configuration } => ParameterEstimate::Crosswind {
+                    configuration,
+                    estimate: e.map(Velocity::from_meters_per_second),
+                },
             })
             .collect()
     }
@@ -488,6 +770,63 @@ impl TruingResult {
             .zip(&self.values)
             .filter_map(|(p, e)| match p {
                 Parameter::DragCorrection { mach } => Some((*mach, *e)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The correction of the lift-to-moment ratio that was fitted, if one
+    /// was: the carrier the caller chose
+    /// ([`Truing::with_lift_moment_correction`]).
+    #[must_use]
+    pub fn lift_moment_correction(&self) -> Option<&LiftMomentCorrection> {
+        self.correction.as_ref()
+    }
+
+    /// The fitted factor on the lift force coefficient table, if fitted
+    /// ([`LiftMomentCorrection::LiftForceScale`]).
+    #[must_use]
+    pub fn lift_force_scale(&self) -> Option<Estimate<f64>> {
+        self.find(|p| matches!(p, Parameter::LiftForceScale))
+    }
+
+    /// The fitted factor on the overturning moment coefficient table, if
+    /// fitted ([`LiftMomentCorrection::OverturningMomentScale`]).
+    #[must_use]
+    pub fn overturning_moment_scale(&self) -> Option<Estimate<f64>> {
+        self.find(|p| matches!(p, Parameter::OverturningMomentScale))
+    }
+
+    /// The fitted shift of the centre of gravity in calibres, positive
+    /// toward the tail, if fitted
+    /// ([`LiftMomentCorrection::CenterOfGravityShift`]).
+    #[must_use]
+    pub fn center_of_gravity_shift(&self) -> Option<Estimate<f64>> {
+        self.find(|p| matches!(p, Parameter::CenterOfGravityShift))
+    }
+
+    /// The fitted windage zero offset, positive to the right, if fitted.
+    /// If it is a property of the rifle and its sight, add it to the
+    /// windage of a shot ([`Shot::with_windage`]).
+    #[must_use]
+    pub fn windage_offset(&self) -> Option<Estimate<Angle>> {
+        self.find(|p| matches!(p, Parameter::WindageOffset))
+            .map(|e| e.map(Angle::from_radians))
+    }
+
+    /// The fitted crosswinds as `(configuration, crosswind)`, in the order
+    /// of the configurations: the uniform crosswind added to the wind of
+    /// each configuration that was given a crosswind uncertainty, positive
+    /// from left to right.
+    #[must_use]
+    pub fn crosswinds(&self) -> Vec<(usize, Estimate<Velocity>)> {
+        self.parameters
+            .iter()
+            .zip(&self.values)
+            .filter_map(|(p, e)| match p {
+                Parameter::Crosswind { configuration } => {
+                    Some((*configuration, e.map(Velocity::from_meters_per_second)))
+                }
                 _ => None,
             })
             .collect()
@@ -536,6 +875,11 @@ pub struct Truing {
     confidence_level: f64,
     integrator: Integrator,
     max_iterations: usize,
+    correction: Option<LiftMomentCorrection>,
+    windage_offset: bool,
+    /// `(configuration, standard uncertainty)`, in the order given.
+    crosswind_uncertainties: Vec<(usize, Velocity)>,
+    earth_rotation_required: bool,
 }
 
 impl Default for Truing {
@@ -573,6 +917,10 @@ impl Truing {
             confidence_level: 0.95,
             integrator: tight_integrator(),
             max_iterations: 100,
+            correction: None,
+            windage_offset: false,
+            crosswind_uncertainties: Vec::new(),
+            earth_rotation_required: true,
         }
     }
 
@@ -630,6 +978,102 @@ impl Truing {
         self
     }
 
+    /// Fits one correction of the ratio of the lift force coefficient to
+    /// the overturning moment coefficient, carried by the table that
+    /// `correction` names. A second call replaces the first: the
+    /// corrections cannot be combined, because the observations cannot tell
+    /// them apart (see [`LiftMomentCorrection`] and the module
+    /// documentation).
+    ///
+    /// The fit then needs, for every configuration, a projectile with spin
+    /// properties that hold the carrier's table, a trajectory model that
+    /// reads it (the modified point-mass model or six degrees of freedom),
+    /// and the rotation of the earth
+    /// ([`with_earth_rotation_required`](Self::with_earth_rotation_required)).
+    ///
+    /// **Experimental.**
+    #[must_use]
+    pub fn with_lift_moment_correction(mut self, correction: LiftMomentCorrection) -> Self {
+        self.correction = Some(correction);
+        self
+    }
+
+    /// Fits no correction of the lift-to-moment ratio (the default).
+    ///
+    /// **Experimental.**
+    #[must_use]
+    pub fn without_lift_moment_correction(mut self) -> Self {
+        self.correction = None;
+        self
+    }
+
+    /// Whether to fit a windage zero offset: one angle, shared by all
+    /// configurations, added to the windage of the bore of every shot
+    /// (positive to the right; start 0). It stands for a sight zero that is
+    /// off in windage, a constant misalignment of the sight and the
+    /// horizontal part of a constant jump.
+    ///
+    /// Its effect on a windage is proportional to the distance, so it is
+    /// told from the spin drift (which grows faster than the square of the
+    /// distance) only by observations over a span of distances, and it
+    /// widens the interval of a correction of the lift-to-moment ratio
+    /// fitted with it; observations at one distance cannot separate the
+    /// two and are refused. Without it the fit takes the windage zero of
+    /// every shot as exact.
+    ///
+    /// **Experimental.**
+    #[must_use]
+    pub fn with_windage_offset(mut self, fit: bool) -> Self {
+        self.windage_offset = fit;
+        self
+    }
+
+    /// States that the crosswind of the configuration with index
+    /// `configuration` (in the list given to [`fit`](Self::fit)) is known
+    /// only to `standard_uncertainty`: a uniform crosswind w, positive from
+    /// left to right, is added to that shot's wind and fitted, together
+    /// with the observation w = 0 ± `standard_uncertainty`. One uncertainty
+    /// per configuration; a crosswind without a stated uncertainty cannot
+    /// be fitted.
+    ///
+    /// The model is an error of the wind that is constant along the path
+    /// and over the string of shots of the configuration. A wind that
+    /// varies along the range has another effect and is not represented.
+    /// Without this, the fit takes the wind of the shot as exact, and the
+    /// standard errors it reports contain no error of the wind at all. The
+    /// statistics are in the module documentation. It needs known
+    /// observation uncertainties ([`ObservationUncertainty::Known`]).
+    ///
+    /// **Experimental.**
+    #[must_use]
+    pub fn with_crosswind_uncertainty(
+        mut self,
+        configuration: usize,
+        standard_uncertainty: Velocity,
+    ) -> Self {
+        self.crosswind_uncertainties
+            .push((configuration, standard_uncertainty));
+        self
+    }
+
+    /// Whether a fit of a correction of the lift-to-moment ratio requires
+    /// the rotation of the earth on every shot
+    /// ([`Shot::with_earth_rotation`]); default `true`.
+    ///
+    /// The horizontal Coriolis deflection is of the size of the spin drift
+    /// and grows with the distance in nearly the same way (see the module
+    /// documentation), so a fit of observed windages without it would put
+    /// it into the correction without a sign of having done so. Switch the
+    /// requirement off only for data that do not contain the deflection,
+    /// such as synthetic data computed without the rotation.
+    ///
+    /// **Experimental.**
+    #[must_use]
+    pub fn with_earth_rotation_required(mut self, required: bool) -> Self {
+        self.earth_rotation_required = required;
+        self
+    }
+
     fn parameters(&self) -> Vec<Parameter> {
         let mut parameters = Vec::new();
         if self.muzzle_velocity {
@@ -641,6 +1085,32 @@ impl Truing {
         for &mach in &self.drag_knots {
             parameters.push(Parameter::DragCorrection { mach });
         }
+        match &self.correction {
+            Some(LiftMomentCorrection::LiftForceScale) => {
+                parameters.push(Parameter::LiftForceScale);
+            }
+            Some(LiftMomentCorrection::OverturningMomentScale) => {
+                parameters.push(Parameter::OverturningMomentScale);
+            }
+            Some(LiftMomentCorrection::CenterOfGravityShift { .. }) => {
+                parameters.push(Parameter::CenterOfGravityShift);
+            }
+            None => {}
+        }
+        if self.windage_offset {
+            parameters.push(Parameter::WindageOffset);
+        }
+        let mut configurations: Vec<usize> = self
+            .crosswind_uncertainties
+            .iter()
+            .map(|(configuration, _)| *configuration)
+            .collect();
+        configurations.sort_unstable();
+        parameters.extend(
+            configurations
+                .into_iter()
+                .map(|configuration| Parameter::Crosswind { configuration }),
+        );
         parameters
     }
 
@@ -658,7 +1128,15 @@ impl Truing {
     /// observations (no parameter selected, no configuration, a distance
     /// that is not finite and non-negative, a value that is not finite, an
     /// uncertainty that is not finite and positive, fewer than two drag
-    /// knots), [`Error::ParametersNotIdentifiable`] if the data cannot
+    /// knots; a crosswind uncertainty that is not finite and positive, that
+    /// names no configuration, that is the second for its configuration or
+    /// that is given with [`ObservationUncertainty::RelativeOnly`]; a
+    /// correction of the lift-to-moment ratio for a shot without the
+    /// rotation of the earth, unless that requirement is switched off),
+    /// [`Error::MissingProjectileData`] if a correction of the
+    /// lift-to-moment ratio is asked for a projectile without spin
+    /// properties or without the table that carries it,
+    /// [`Error::ParametersNotIdentifiable`] if the data cannot
     /// determine the parameters (see the module documentation),
     /// [`Error::FitNotConverged`] if the iteration does not converge, and any
     /// error of the trajectories at the starting point.
@@ -669,6 +1147,43 @@ impl Truing {
         let parameters = self.parameters();
         let problem = Problem::new(self, &parameters, configurations)?;
         problem.solve()
+    }
+
+    /// The precision that these configurations can give: the standard
+    /// errors and correlations that [`fit`](Self::fit) would report if the
+    /// observations equalled the predictions of the shots as given. It is
+    /// the linearisation of the fit at its starting point,
+    /// (JᵀJ)⁻¹ with the weighted Jacobian J there.
+    ///
+    /// The observed values do not enter (they must be finite): the
+    /// distances, the kinds of the measurements and their uncertainties
+    /// do. The uncertainties are taken as given, also with
+    /// [`ObservationUncertainty::RelativeOnly`], where the fit would
+    /// rescale them by the scatter of the residuals. No trajectory is
+    /// fitted, so this can be asked before any shot is fired, to see
+    /// whether a planned set of distances and a measuring precision can
+    /// determine the parameters, and after a refusal, to see by how much
+    /// they fail to.
+    ///
+    /// It applies the refusals of fewer observations than parameters, of a
+    /// parameter without effect and of the condition number, and not the
+    /// refusal of a correction whose confidence interval reaches a
+    /// coefficient of zero: it exists to show a standard error that is too
+    /// large. The standard errors are those at the starting point; where
+    /// the fitted values are far from it they differ.
+    ///
+    /// **Experimental.**
+    ///
+    /// # Errors
+    ///
+    /// As for [`fit`](Self::fit), without [`Error::FitNotConverged`].
+    pub fn expected_precision<D: DragModel, A: Atmosphere, W: WindModel>(
+        &self,
+        configurations: &[Configuration<'_, D, A, W>],
+    ) -> Result<ExpectedPrecision, Error> {
+        let parameters = self.parameters();
+        let problem = Problem::new(self, &parameters, configurations)?;
+        problem.expected_precision()
     }
 }
 
@@ -700,543 +1215,6 @@ pub fn ballistic_coefficient_from_velocities<D: DragModel, A: Atmosphere, W: Win
         .with_muzzle_velocity(true)
         .with_ballistic_coefficient_scale(true)
         .fit(&[Configuration::new(shot, &observations)])
-}
-
-/// A configuration prepared for repeated evaluation.
-struct Prepared<'c, 'a, D, A, W> {
-    configuration: &'c Configuration<'a, D, A, W>,
-    /// Sorted distinct distances.
-    distances: Vec<Length>,
-    /// For each observation, the index of its distance.
-    index: Vec<usize>,
-}
-
-struct Problem<'t, 'c, 'a, D, A, W> {
-    truing: &'t Truing,
-    parameters: &'t [Parameter],
-    prepared: Vec<Prepared<'c, 'a, D, A, W>>,
-    /// Observed values, SI.
-    observed: Vec<f64>,
-    /// Their uncertainties, SI.
-    sigma: Vec<f64>,
-    /// The muzzle velocity of the first configuration.
-    reference_velocity: f64,
-}
-
-/// The result of a Jacobian and its decomposition.
-struct Linearization {
-    /// Column norms of the weighted Jacobian.
-    norms: Vec<f64>,
-    svd: SingularValueDecomposition,
-}
-
-impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, D, A, W> {
-    fn new(
-        truing: &'t Truing,
-        parameters: &'t [Parameter],
-        configurations: &'c [Configuration<'a, D, A, W>],
-    ) -> Result<Self, Error> {
-        if parameters.is_empty() {
-            return Err(Error::InvalidParameter {
-                parameter: "fitted parameters",
-                value: 0.0,
-                expected: "at least one parameter to fit",
-            });
-        }
-        check_level(truing.confidence_level)?;
-        if !truing.drag_knots.is_empty() {
-            if truing.drag_knots.len() < 2 {
-                return Err(Error::InvalidParameter {
-                    parameter: "drag correction knots",
-                    value: truing.drag_knots.len() as f64,
-                    expected: "at least two knots",
-                });
-            }
-            check_knots(truing.drag_knots.iter().copied())?;
-        }
-        let Some(first) = configurations.first() else {
-            return Err(Error::InvalidParameter {
-                parameter: "configurations",
-                value: 0.0,
-                expected: "at least one configuration",
-            });
-        };
-        let mut observed = Vec::new();
-        let mut sigma = Vec::new();
-        let mut prepared = Vec::with_capacity(configurations.len());
-        for configuration in configurations {
-            let mut distances: Vec<Length> = Vec::new();
-            for o in configuration.observations {
-                let d = o.distance.meters();
-                if !(d.is_finite() && d >= 0.0) {
-                    return Err(Error::InvalidParameter {
-                        parameter: "observation distance",
-                        value: d,
-                        expected: "a finite, non-negative distance (m)",
-                    });
-                }
-                let (value, uncertainty) = o.measurement.si();
-                if !value.is_finite() {
-                    return Err(Error::InvalidParameter {
-                        parameter: "observed value",
-                        value,
-                        expected: "a finite value",
-                    });
-                }
-                if !(uncertainty.is_finite() && uncertainty > 0.0) {
-                    return Err(Error::InvalidParameter {
-                        parameter: "observation uncertainty",
-                        value: uncertainty,
-                        expected: "a finite, positive uncertainty",
-                    });
-                }
-                observed.push(value);
-                sigma.push(uncertainty);
-                distances.push(o.distance);
-            }
-            distances.sort_by(|a, b| a.meters().total_cmp(&b.meters()));
-            distances.dedup();
-            let index = configuration
-                .observations
-                .iter()
-                .map(|o| distances.partition_point(|d| d.meters() < o.distance.meters()))
-                .collect();
-            prepared.push(Prepared {
-                configuration,
-                distances,
-                index,
-            });
-        }
-        let (n, p) = (observed.len(), parameters.len());
-        let needed = match truing.uncertainty {
-            ObservationUncertainty::Known => p,
-            ObservationUncertainty::RelativeOnly => p + 1,
-        };
-        if n < needed {
-            let index = p.saturating_sub(1);
-            return Err(Error::ParametersNotIdentifiable {
-                parameter: parameters
-                    .get(index)
-                    .map_or("fitted parameters", Parameter::name),
-                index,
-                reason: "there are fewer observations than fitted parameters (or, with \
-                         uncertainties to be estimated, not more)",
-            });
-        }
-        Ok(Self {
-            truing,
-            parameters,
-            prepared,
-            observed,
-            sigma,
-            reference_velocity: first.shot.muzzle_velocity().meters_per_second(),
-        })
-    }
-
-    /// The starting parameters: the first shot's muzzle velocity, scale 1,
-    /// no drag correction.
-    fn start(&self) -> Vec<f64> {
-        self.parameters
-            .iter()
-            .map(|p| match p {
-                Parameter::MuzzleVelocity => self.reference_velocity,
-                Parameter::BallisticCoefficientScale => 1.0,
-                Parameter::DragCorrection { .. } => 0.0,
-            })
-            .collect()
-    }
-
-    /// The scale s_j of each parameter.
-    fn scales(&self, theta: &[f64]) -> Vec<f64> {
-        self.parameters
-            .iter()
-            .zip(theta)
-            .map(|(p, &t)| match p {
-                Parameter::MuzzleVelocity | Parameter::BallisticCoefficientScale => libm::fabs(t),
-                Parameter::DragCorrection { .. } => libm::fabs(1.0 + t),
-            })
-            .collect()
-    }
-
-    /// Model predictions for every observation, SI units, in order.
-    fn predict(&self, theta: &[f64]) -> Result<Vec<f64>, Error> {
-        let mut velocity = None;
-        let mut scale = 1.0;
-        let mut corrections = Vec::new();
-        for (p, &t) in self.parameters.iter().zip(theta) {
-            match p {
-                Parameter::MuzzleVelocity => velocity = Some(t),
-                Parameter::BallisticCoefficientScale => scale = t,
-                Parameter::DragCorrection { mach } => corrections.push((*mach, t)),
-            }
-        }
-        let mut predictions = Vec::with_capacity(self.observed.len());
-        for (c, prepared) in self.prepared.iter().enumerate() {
-            let shot = prepared.configuration.shot;
-            let mut variation = Variation::nominal(shot);
-            if let Some(v) = velocity {
-                let mv = if c == 0 {
-                    v
-                } else {
-                    shot.muzzle_velocity().meters_per_second() + (v - self.reference_velocity)
-                };
-                variation.muzzle_velocity = Velocity::from_meters_per_second(mv);
-            }
-            variation.ballistic_coefficient_scale = scale;
-            variation.drag_corrections.clone_from(&corrections);
-            variation.integrator = Some(self.truing.integrator);
-            let table = shot.varied(&variation)?.trajectory(&prepared.distances)?;
-            for (o, &i) in prepared
-                .configuration
-                .observations
-                .iter()
-                .zip(&prepared.index)
-            {
-                let point = table.get(i).ok_or(Error::InvalidParameter {
-                    parameter: "observation distance",
-                    value: o.distance.meters(),
-                    expected: "a distance reached by the trajectory",
-                })?;
-                predictions.push(o.measurement.predicted(point));
-            }
-        }
-        Ok(predictions)
-    }
-
-    /// Weighted residuals and χ².
-    fn residuals(&self, predictions: &[f64]) -> (Vec<f64>, f64) {
-        let r: Vec<f64> = self
-            .observed
-            .iter()
-            .zip(predictions)
-            .zip(&self.sigma)
-            .map(|((y, f), s)| (y - f) / s)
-            .collect();
-        let chi2 = dot(&r, &r);
-        (r, chi2)
-    }
-
-    /// The weighted Jacobian by central differences with relative step
-    /// `step`, by columns.
-    fn jacobian(&self, theta: &[f64], step: f64) -> Result<Vec<Vec<f64>>, Error> {
-        let scales = self.scales(theta);
-        let mut columns = Vec::with_capacity(theta.len());
-        for (j, &s) in scales.iter().enumerate() {
-            let h = step * s;
-            let mut plus = theta.to_vec();
-            let mut minus = theta.to_vec();
-            let (Some(tp), Some(tm), Some(&t)) = (plus.get_mut(j), minus.get_mut(j), theta.get(j))
-            else {
-                continue;
-            };
-            *tp = t + h;
-            *tm = t - h;
-            let width = *tp - *tm;
-            let fp = self.predict(&plus)?;
-            let fm = self.predict(&minus)?;
-            columns.push(
-                fp.iter()
-                    .zip(&fm)
-                    .zip(&self.sigma)
-                    .map(|((a, b), sigma)| (a - b) / width / sigma)
-                    .collect(),
-            );
-        }
-        Ok(columns)
-    }
-
-    /// Checks identifiability and decomposes the column-scaled Jacobian.
-    fn linearize(&self, columns: Vec<Vec<f64>>) -> Result<Linearization, Error> {
-        let mut norms = Vec::with_capacity(columns.len());
-        let mut scaled = Vec::with_capacity(columns.len());
-        for (j, column) in columns.into_iter().enumerate() {
-            let norm = libm::sqrt(dot(&column, &column));
-            if !(norm.is_finite() && norm > 0.0) {
-                return Err(Error::ParametersNotIdentifiable {
-                    parameter: self
-                        .parameters
-                        .get(j)
-                        .map_or("fitted parameter", Parameter::name),
-                    index: j,
-                    reason: "it has no effect on any observation at the current estimate (for a \
-                             drag correction, the flight never reaches the Mach numbers on either \
-                             side of its knot)",
-                });
-            }
-            norms.push(norm);
-            scaled.push(column.iter().map(|x| x / norm).collect());
-        }
-        let svd = SingularValueDecomposition::new(scaled)?;
-        if svd.condition_number() > CONDITION_LIMIT {
-            let weakest = svd.right.get(svd.smallest()).cloned().unwrap_or_default();
-            let mut index = 0;
-            let mut largest = -1.0;
-            for (j, &v) in weakest.iter().enumerate() {
-                if libm::fabs(v) > largest {
-                    largest = libm::fabs(v);
-                    index = j;
-                }
-            }
-            return Err(Error::ParametersNotIdentifiable {
-                parameter: self
-                    .parameters
-                    .get(index)
-                    .map_or("fitted parameter", Parameter::name),
-                index,
-                reason: "the observations cannot separate its effect from that of the other \
-                         fitted parameters (the condition number of the column-scaled Jacobian \
-                         exceeds 1e6)",
-            });
-        }
-        Ok(Linearization { norms, svd })
-    }
-
-    /// The standard errors √(diag (JᵀJ)⁻¹) = √(diag D⁻¹ V Σ⁻² Vᵀ D⁻¹) with the
-    /// given observation uncertainties.
-    fn standard_errors(linearization: &Linearization) -> Vec<f64> {
-        let svd = &linearization.svd;
-        linearization
-            .norms
-            .iter()
-            .enumerate()
-            .map(|(i, d)| {
-                let sum: f64 = svd
-                    .right
-                    .iter()
-                    .zip(&svd.values)
-                    .map(|(v, sigma)| {
-                        let vi = v.get(i).copied().unwrap_or(0.0);
-                        vi * vi / (sigma * sigma)
-                    })
-                    .sum();
-                libm::sqrt(sum) / d
-            })
-            .collect()
-    }
-
-    /// The damped step Δ for damping λ.
-    fn step(linearization: &Linearization, residuals: &[f64], damping: f64) -> Vec<f64> {
-        let p = linearization.norms.len();
-        let mut z = vec![0.0; p];
-        let svd = &linearization.svd;
-        for ((b, v), &sigma) in svd.scaled_left.iter().zip(&svd.right).zip(&svd.values) {
-            let denominator = sigma * sigma + damping;
-            if denominator > 0.0 {
-                let coefficient = dot(b, residuals) / denominator;
-                for (zi, vi) in z.iter_mut().zip(v) {
-                    *zi += coefficient * vi;
-                }
-            }
-        }
-        z.iter()
-            .zip(&linearization.norms)
-            .map(|(zi, d)| zi / d)
-            .collect()
-    }
-
-    fn solve(&self) -> Result<TruingResult, Error> {
-        let mut theta = self.start();
-        let (mut residuals, mut chi2) = self.residuals(&self.predict(&theta)?);
-        let mut damping = INITIAL_DAMPING;
-        let mut iterations = 0;
-        let mut converged = false;
-        while iterations < self.truing.max_iterations {
-            iterations += 1;
-            let linearization = self.linearize(self.jacobian(&theta, DIFFERENCE_STEP)?)?;
-            let scales = self.scales(&theta);
-            // Convergence: the undamped Gauss–Newton step is negligible. It
-            // is then taken (if it does not raise χ²) as the last step.
-            let gauss_newton = Self::step(&linearization, &residuals, 0.0);
-            // Under RelativeOnly the σ are relative weights of arbitrary
-            // scale: the standard errors are those scaled by the current
-            // s = √(χ²/(n − p)) (zero for an exact fit, when the 10⁻¹⁰ s_j
-            // bound applies alone).
-            let scale = match self.truing.uncertainty {
-                ObservationUncertainty::RelativeOnly => {
-                    let dof = self.observed.len().saturating_sub(theta.len()).max(1);
-                    libm::sqrt(chi2 / dof as f64)
-                }
-                _ => 1.0,
-            };
-            let errors: Vec<f64> = Self::standard_errors(&linearization)
-                .iter()
-                .map(|e| e * scale)
-                .collect();
-            if gauss_newton
-                .iter()
-                .zip(&scales)
-                .zip(&errors)
-                .all(|((d, s), e)| {
-                    libm::fabs(*d) <= libm::fmax(STEP_TOLERANCE * s, STATISTICAL_TOLERANCE * e)
-                })
-            {
-                let trial: Vec<f64> = theta
-                    .iter()
-                    .zip(&gauss_newton)
-                    .map(|(t, d)| t + d)
-                    .collect();
-                if let Ok((trial_residuals, trial_chi2)) =
-                    self.predict(&trial).map(|f| self.residuals(&f))
-                {
-                    if trial_chi2 <= chi2 {
-                        theta = trial;
-                        residuals = trial_residuals;
-                        chi2 = trial_chi2;
-                    }
-                }
-                converged = true;
-                break;
-            }
-            let mut accepted = false;
-            let mut last_error = None;
-            for _ in 0..DAMPING_INCREASES {
-                let delta = Self::step(&linearization, &residuals, damping);
-                let trial: Vec<f64> = theta.iter().zip(&delta).map(|(t, d)| t + d).collect();
-                match self.predict(&trial).map(|f| self.residuals(&f)) {
-                    Ok((trial_residuals, trial_chi2)) if trial_chi2 <= chi2 => {
-                        theta = trial;
-                        residuals = trial_residuals;
-                        chi2 = trial_chi2;
-                        damping /= 10.0;
-                        accepted = true;
-                        break;
-                    }
-                    Ok(_) => damping *= 10.0,
-                    Err(e) => {
-                        // A model evaluated outside its domain is the trial
-                        // step's fault: shorten it. Other errors are kept to
-                        // be reported if no step succeeds.
-                        if !is_domain_error(&e) {
-                            last_error = Some(e);
-                        }
-                        damping *= 10.0;
-                    }
-                }
-            }
-            if !accepted {
-                if let Some(e) = last_error {
-                    return Err(e);
-                }
-                return Err(Error::FitNotConverged {
-                    iterations,
-                    chi_squared: chi2,
-                });
-            }
-        }
-        if !converged {
-            return Err(Error::FitNotConverged {
-                iterations,
-                chi_squared: chi2,
-            });
-        }
-        self.report(&theta, &residuals, chi2, iterations)
-    }
-
-    fn report(
-        &self,
-        theta: &[f64],
-        residuals: &[f64],
-        chi2: f64,
-        iterations: usize,
-    ) -> Result<TruingResult, Error> {
-        if self.truing.uncertainty == ObservationUncertainty::RelativeOnly && chi2 <= 0.0 {
-            return Err(Error::InvalidParameter {
-                parameter: "estimated uncertainty scale",
-                value: 0.0,
-                expected: "a positive scale: with relative uncertainties only, the \
-                           residuals must not all be zero (use known uncertainties for \
-                           exact data)",
-            });
-        }
-        let linearization = self.linearize(self.jacobian(theta, DIFFERENCE_STEP)?)?;
-        let p = theta.len();
-        let n = self.observed.len();
-        let dof = n - p;
-        let (scale2, quantile) = match self.truing.uncertainty {
-            ObservationUncertainty::Known => (
-                1.0,
-                normal_quantile(0.5 + 0.5 * self.truing.confidence_level)?,
-            ),
-            ObservationUncertainty::RelativeOnly => (
-                chi2 / dof as f64,
-                student_t_quantile(0.5 + 0.5 * self.truing.confidence_level, dof as f64)?,
-            ),
-        };
-        // (JᵀJ)⁻¹ = D⁻¹ V Σ⁻² Vᵀ D⁻¹.
-        let mut covariance = vec![vec![0.0; p]; p];
-        let svd = &linearization.svd;
-        for (v, &sigma) in svd.right.iter().zip(&svd.values) {
-            let w = scale2 / (sigma * sigma);
-            for (i, row) in covariance.iter_mut().enumerate() {
-                let vi = v.get(i).copied().unwrap_or(0.0);
-                for (j, c) in row.iter_mut().enumerate() {
-                    *c += w * vi * v.get(j).copied().unwrap_or(0.0);
-                }
-            }
-        }
-        for (i, row) in covariance.iter_mut().enumerate() {
-            let di = linearization.norms.get(i).copied().unwrap_or(1.0);
-            for (j, c) in row.iter_mut().enumerate() {
-                *c /= di * linearization.norms.get(j).copied().unwrap_or(1.0);
-            }
-        }
-        let standard_errors: Vec<f64> = (0..p)
-            .map(|i| {
-                libm::sqrt(
-                    covariance
-                        .get(i)
-                        .and_then(|r| r.get(i))
-                        .copied()
-                        .unwrap_or(0.0),
-                )
-            })
-            .collect();
-        let correlation = covariance
-            .iter()
-            .enumerate()
-            .map(|(i, row)| {
-                row.iter()
-                    .enumerate()
-                    .map(|(j, c)| {
-                        let si = standard_errors.get(i).copied().unwrap_or(1.0);
-                        let sj = standard_errors.get(j).copied().unwrap_or(1.0);
-                        c / (si * sj)
-                    })
-                    .collect()
-            })
-            .collect();
-        let values = theta
-            .iter()
-            .zip(&standard_errors)
-            .map(|(&value, &se)| Estimate {
-                value,
-                standard_error: se,
-                lower: value - quantile * se,
-                upper: value + quantile * se,
-            })
-            .collect();
-        let mut by_configuration = Vec::with_capacity(self.prepared.len());
-        let mut rest = residuals;
-        for prepared in &self.prepared {
-            let (head, tail) = rest
-                .split_at_checked(prepared.configuration.observations.len())
-                .unwrap_or((rest, &[]));
-            by_configuration.push(head.to_vec());
-            rest = tail;
-        }
-        Ok(TruingResult {
-            parameters: self.parameters.to_vec(),
-            values,
-            correlation,
-            chi_squared: chi2,
-            degrees_of_freedom: dof,
-            uncertainty_scale: libm::sqrt(scale2),
-            confidence_level: self.truing.confidence_level,
-            condition_number: svd.condition_number(),
-            residuals: by_configuration,
-            iterations,
-        })
-    }
 }
 
 #[cfg(test)]

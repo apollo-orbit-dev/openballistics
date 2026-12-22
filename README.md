@@ -97,7 +97,13 @@ source and every numerical step under error control.
   model. Reports standard errors, covariance and correlation matrices and
   confidence intervals (normal, or Student-t when only relative
   uncertainties are known), and refuses parameters the data cannot
-  determine. Also the ballistic coefficient from two measured velocities.
+  determine. Also the ballistic coefficient from two measured velocities,
+  and one correction of the ratio of the lift force to the overturning
+  moment coefficient of a spinning projectile fitted to observed windages
+  (spin drift), with a windage zero offset and a crosswind of stated
+  uncertainty, the precision a set of observations can give computed
+  beforehand, and the corrected table marked as fitted on every result
+  computed with it.
 - **Uncertainty analysis** (`openballistics::uncertainty`, experimental):
   Monte Carlo over normal or uniform uncertainties in muzzle velocity,
   ballistic coefficient, wind, temperature, pressure, humidity, aim, cant
@@ -1202,7 +1208,10 @@ transferred with it for another shift is marked. The tables of
 `spin_properties` are not marked, because they are that projectile's own
 measurements: applying them to a different projectile by hand is borrowing
 that the library cannot see, unless the caller marks the tables
-(`CoefficientTable::marked_borrowed`).
+(`CoefficientTable::marked_borrowed`). A table that a fit to observed
+windages has corrected (see "Truing spin drift") keeps this origin and is
+marked as fitted in addition: the record then lists the coefficient both
+as borrowed and as fitted.
 
 In JavaScript and TypeScript, `borrowCoefficients(id, own)` returns the
 same tables, differences and warnings as plain objects,
@@ -1355,6 +1364,132 @@ standard deviation of the term's random deviate (1 for a normal deviate,
 (high − low)/√12 for a uniform one), one row per term (`Full`) or per
 knot (`Independent`); the error budget has one row per term. Every
 sensitivity carries an indication of the error of its central difference.
+
+### Truing spin drift
+
+`Truing::with_lift_moment_correction` (experimental) fits one correction
+of the aerodynamic coefficients behind the spin drift to observed
+windages. It is worth knowing how little such observations say before
+using it.
+
+**What windage determines.** In the modified point-mass model the
+sideways acceleration of the yaw of repose is, to first order,
+proportional to (I_x p / (m d)) · C_Lα / C_Mα along the flight (axial
+moment of inertia, spin, mass, diameter, and the lift force and
+overturning moment coefficients; McCoy, *Modern Exterior Ballistics*,
+(9.57) and (9.59)). Windages determine one factor on that combination and
+nothing finer. They cannot tell an error of C_Lα from an error of C_Mα,
+of the position of the centre of gravity (which moves C_Mα), of the axial
+moment of inertia, of the twist rate or of the spin damping. A common
+factor on both tables changes no trajectory with the classical yaw of
+repose, and changes the windage by about one part in 10⁴ with the other
+two.
+
+**The carrier is your choice.** The fit therefore offers one correction,
+on one table that you name: `LiftMomentCorrection::LiftForceScale` (a
+factor on the lift force table), `OverturningMomentScale` (a factor on
+the overturning moment table) or `CenterOfGravityShift { normal_force }`
+(C_Mα + Δ C_Nα with a fitted shift Δ in calibres, the same transfer as
+`transfer_moment_coefficient`). Two cannot be selected together. All
+three fit the same windages equally well; which table carries the
+correction is your statement of what is believed to be in error, not an
+identified cause, and it decides what the corrected projectile predicts
+where one table is read alone (the gyroscopic stability factor, for
+example). The cant, the twist, the moments of inertia, the spin damping
+and the Magnus coefficients are taken as given and not fitted: their
+errors go into the fitted number. A corrected table reproduces the
+observed drift better; it is not for that reason a better coefficient.
+
+**How weak the data are.** The numbers below are computed by the
+`trued_spin_drift` example for an illustrative .308 inch, 175 grain
+bullet at 2300 ft/s from a 12 inch twist with borrowed coefficients, in
+the standard atmosphere, with the Lieske–Reiter yaw of repose; they are
+that example's, not general constants.
+
+| At 800 m | |
+|---|---|
+| Spin drift in still air, without earth rotation | 167 mm |
+| Deflection by a uniform crosswind of 1 m/s | 500 mm: the whole drift equals a crosswind of 0.33 m/s |
+| Horizontal Coriolis deflection at latitude 45°, firing north | 60 mm, 36 % of the drift |
+| One degree of cant with the sights set for 800 m | 183 mm |
+
+| Eight windages, 100 to 800 m, each good to 20 mm | Standard error of the factor |
+|---|---|
+| Crosswind and zero known exactly | 8.7 % |
+| Crosswind known exactly, zero offset fitted | 28 % |
+| Mean crosswind known to 0.2 m/s, zero known exactly | 61 % |
+| Mean crosswind known to 0.2 m/s, zero offset fitted | 64 % |
+
+The wind's share does not shrink with more ranges in one string; only
+strings fired in independent wind average it down.
+`Truing::expected_precision`
+computes such numbers for your own shot, distances and uncertainties
+before a shot is fired: it reads the kinds, distances and uncertainties
+of the observations and ignores their values.
+
+**What the fit does about the rest.**
+
+- *Crosswind.* A crosswind is never fitted freely. With
+  `with_crosswind_uncertainty(configuration, σ_w)` a uniform crosswind is
+  fitted for that configuration together with the observation "0 ± σ_w";
+  this is generalised least squares with an error common to the windages
+  of the string. Without it the wind of the shot is taken as exact and the
+  reported standard errors contain no wind error at all. A wind that
+  varies along the range is not represented.
+- *Windage zero.* `with_windage_offset(true)` fits one angle shared by
+  all configurations. It is told from the drift only by the curvature
+  over a span of distances, at the cost shown above.
+- *Earth rotation.* Required on every shot of the fit
+  (`Shot::with_earth_rotation`), unless
+  `with_earth_rotation_required(false)` says that the data do not contain
+  the deflection.
+- *Muzzle velocity and drag* can be fitted in the same fit from heights,
+  velocities or times of flight; the windage then uses the fitted flight.
+
+**What is refused.** The fit returns `ParametersNotIdentifiable`, and no
+flagged result, when the confidence interval of the correction reaches a
+coefficient of zero (the data do not establish the sign of the effect at
+the stated level); when the estimate is driven to the edge of what the
+tables or the gyroscopic stability of the projectile allow, which is
+where windages of the wrong sign end (check the hand of the twist and
+the sign of windage, positive to the right); and, as for every fit, when
+parameters cannot be told apart, such as a correction and a zero offset
+from windages at one distance. There is no prior on the correction.
+
+**The corrected projectile.** `TruingResult::corrected_spin_properties`
+returns the spin properties with the corrected table, which keeps its
+origin and gains a second mark: a borrowed table is still borrowed, an
+estimated one still estimated, and `is_fitted()` is true in addition.
+Every `TrajectoryPoint`, `MonteCarloResult` and `ErrorBudget` computed
+with it lists the coefficient under `coefficient_origins.fitted()`.
+`TruingResult::coefficient_uncertainties` gives the fit's uncertainty of
+the correction as a term of an uncertainty analysis, in place of a term
+you had for how well the whole table fits the projectile. An error common
+to both tables does not move the drift and is not determined; keep it as
+a term shared by the two. The correction is one number for the whole
+table, although the windages probe only the Mach numbers flown, and
+nothing is extended beyond the Mach range of the tables.
+
+```rust
+use openballistics::truing::{LiftMomentCorrection, Truing};
+use openballistics::units::Velocity;
+
+// One correction, carried by the lift force table; a windage zero offset
+// shared by all configurations; the mean crosswind of the first
+// configuration known to 0.2 m/s.
+let truing = Truing::new()
+    .with_lift_moment_correction(LiftMomentCorrection::LiftForceScale)
+    .with_windage_offset(true)
+    .with_crosswind_uncertainty(0, Velocity::from_meters_per_second(0.2));
+// truing.expected_precision(&configurations)?   what the design can give
+// truing.fit(&configurations)?                  the fit, or a refusal
+// fit.lift_force_scale()                        the factor with its interval
+// fit.corrected_spin_properties(&spin)?         the table, marked as fitted
+// fit.coefficient_uncertainties()?              its uncertainty, for an analysis
+```
+
+The `trued_spin_drift` example is the complete program, with synthetic
+observations.
 
 ### Atmosphere
 
@@ -1528,6 +1663,7 @@ cargo run --example moore72_coefficients
 cargo run -p openballistics-data --example reference_data
 cargo run -p openballistics-data --example spin_drift_band
 cargo run -p openballistics-data --example borrowed_coefficients
+cargo run -p openballistics-data --example trued_spin_drift
 ```
 
 TypeScript examples are in [`examples/typescript`](examples/typescript),
@@ -1546,7 +1682,13 @@ TypeScript) borrows the coefficients of the closest 7.62 mm reference for an ill
 warnings, the record on the results and a spin drift band.
 `spin-drift-band` (in Rust and in TypeScript) gives the spin drift of a
 measured bullet as a band, with the share of each coefficient's
-uncertainty, and says where each figure comes from. The last command bundles `browser.ts` for the browser with esbuild,
+uncertainty, and says where each figure comes from.
+`trued_spin_drift`
+fits a correction of the lift-to-moment ratio of that illustrative bullet
+to synthetic windages: it prints what the windage at 800 m is made of,
+the precision that a set of observations can give, a fit that is refused
+and why, a fit with its intervals, and the band of the windage before and
+after. The last command bundles `browser.ts` for the browser with esbuild,
 emitting the WebAssembly file as an asset, and checks that the bundle runs;
 serve `examples/typescript` and open `browser.html` to run it in a browser.
 
@@ -1596,7 +1738,19 @@ serve `examples/typescript` and open `browser.html` to run it in a browser.
 - Truing recovers known parameters from noise-free synthetic data to
   1e-8 relative, and over 400 seeded noisy datasets its 95 % confidence
   intervals cover the truth at a rate inside the exact binomial 99.9 %
-  acceptance band. Monte Carlo moments and hit probabilities match exact
+  acceptance band. The truing of the lift-to-moment ratio is checked
+  against a closed form for the spin drift in flat fire with constant
+  coefficients (which the model's windage matches to within the stated
+  second-order terms, a few parts in 10⁴), against windages computed by an
+  independent integration of the same equations (the factor behind them
+  is returned to 10⁻⁸), by the statement that a common factor on both
+  tables changes no trajectory with the classical yaw of repose, and by
+  the coverage of its intervals over seeded noisy data sets with an
+  uncertain crosswind and a zero offset. The drift printed for three
+  twists in McCoy's Example 9.1 asks for no correction of the book's
+  coefficients (a factor within 2 % of one); this is a weak check, since
+  the printed values resolve about 1 % and come from a different model
+  tier. Monte Carlo moments and hit probabilities match exact
   values from independent quadrature (vacuum and straight-line cases)
   within their statistical error; the statistical functions are checked
   against closed forms and numerical integration.
@@ -1731,6 +1885,18 @@ serve `examples/typescript` and open `browser.html` to run it in a browser.
   standard 78 % relative humidity. The speed of sound in humid air uses the
   ideal-gas mixture formulation of the standard atmospheres, which omits
   effects of a few parts in 10⁴.
+- Truing of the spin drift determines one factor on
+  (I_x p / (m d)) · C_Lα / C_Mα and cannot say which of the lift force
+  coefficient, the overturning moment coefficient, the centre of gravity,
+  the axial moment of inertia, the twist rate or the spin damping is in
+  error; the corrected table is the caller's attribution. The correction
+  is one number for the whole table: there is none that depends on the
+  Mach number, none of the spin damping or Magnus coefficients, and no
+  fit of the cant, the twist or the moments of inertia, whose errors go
+  into the fitted number. A crosswind is fitted only with a stated
+  uncertainty and as uniform along the range; an error of the latitude or
+  azimuth is not modelled. The standard error is conditional on all of
+  that being exact, and with realistic windages it is large.
 - Truing and uncertainty analysis use linearised (first-order) confidence
   intervals and error budgets; they are accurate when the uncertainties
   are small enough that the impact is nearly linear in the inputs. Monte

@@ -689,3 +689,255 @@ fn an_analysis_reports_the_origins_of_its_shot() {
     let analysis = UncertaintyAnalysis::new(&plain, target, UncertainInputs::new());
     assert!(analysis.coefficient_origins().is_all_given());
 }
+
+/// The fitted mark is a second mark, independent of the origin: marking a
+/// table changes neither its numbers nor where they come from, for each of
+/// the three origins, and marking it with an origin afterwards keeps it.
+#[test]
+fn the_fitted_mark_is_independent_of_the_origin() {
+    use openballistics::stability::EstimationMethod;
+    let estimated = CoefficientOrigin::Estimated {
+        method: EstimationMethod::Spin73,
+    };
+    for (table, origin) in [
+        (moment(), CoefficientOrigin::Given),
+        (
+            moment().marked_estimated(EstimationMethod::Spin73),
+            estimated.clone(),
+        ),
+        (
+            moment().marked_borrowed("Reference A"),
+            borrowed("Reference A"),
+        ),
+    ] {
+        assert!(!table.is_fitted());
+        let fitted = table.clone().marked_fitted();
+        assert!(fitted.is_fitted());
+        assert_eq!(*fitted.origin(), origin);
+        assert_eq!(points(&fitted), points(&table));
+        assert_eq!(fitted.interpolation(), table.interpolation());
+        // The mark is part of the table.
+        assert_ne!(fitted, table);
+        assert_eq!(fitted.clone(), fitted);
+        assert_eq!(fitted.clone().marked_fitted(), fitted);
+        // A new origin mark replaces the origin and keeps the fitted mark.
+        let again = fitted.clone().marked_borrowed("Reference B");
+        assert!(again.is_fitted());
+        assert_eq!(*again.origin(), borrowed("Reference B"));
+        assert!(
+            fitted
+                .clone()
+                .marked_estimated(EstimationMethod::Moore72)
+                .is_fitted()
+        );
+        // A table built again from the points holds the caller's numbers.
+        let rebuilt = CoefficientTable::with_interpolation(&points(&fitted), LINEAR).unwrap();
+        assert!(!rebuilt.is_fitted());
+        assert_eq!(*rebuilt.origin(), CoefficientOrigin::Given);
+    }
+}
+
+/// A table formed from two tables is fitted if either is, whichever of the
+/// two it takes its origin from.
+#[test]
+fn a_table_formed_from_two_tables_is_fitted_if_either_is() {
+    use openballistics::stability::{
+        CenterOfGravityShift, normal_force_table, transfer_moment_coefficient,
+    };
+    let force = || linear(&[(0.5, 2.5), (2.5, 2.75)]);
+    let shift = CenterOfGravityShift::from_calibers(0.1).unwrap();
+    for (moment_fitted, force_fitted) in
+        [(false, false), (true, false), (false, true), (true, true)]
+    {
+        let mut m = moment().marked_borrowed("Reference A");
+        if moment_fitted {
+            m = m.marked_fitted();
+        }
+        let mut f = force();
+        if force_fitted {
+            f = f.marked_fitted();
+        }
+        let moved = transfer_moment_coefficient(&m, &f, shift, LINEAR).unwrap();
+        assert_eq!(moved.is_fitted(), moment_fitted || force_fitted);
+        assert_eq!(*moved.origin(), borrowed("Reference A"));
+        let sum = normal_force_table(&m, &f, LINEAR).unwrap();
+        assert_eq!(sum.is_fitted(), moment_fitted || force_fitted);
+    }
+}
+
+/// The record of a projectile lists the fitted tables in a third set,
+/// next to the origin each table keeps; trajectory rows, a Monte Carlo
+/// result (whose samples perturb the fitted table) and an error budget
+/// carry it, and no number changes with the mark.
+#[test]
+fn rows_and_analyses_carry_the_fitted_mark() {
+    use openballistics::stability::EstimationMethod;
+    let constant = |value: f64| linear(&[(0.0, value), (5.0, value)]);
+    let plain = closed_form_spin(constant(2.0), constant(3.0));
+    assert_eq!(plain.coefficient_origins().fitted().count(), 0);
+    let marked = closed_form_spin(
+        constant(2.0).marked_borrowed("Reference A").marked_fitted(),
+        constant(3.0).marked_estimated(EstimationMethod::Moore72),
+    );
+    let origins = marked.coefficient_origins();
+    assert_eq!(
+        origins.fitted().collect::<Vec<_>>(),
+        [CoefficientKind::LiftForce]
+    );
+    assert!(origins.is_fitted(CoefficientKind::LiftForce));
+    assert!(!origins.is_fitted(CoefficientKind::OverturningMoment));
+    // The origins are what they were.
+    assert_eq!(
+        origins.borrowed().collect::<Vec<_>>(),
+        [CoefficientKind::LiftForce]
+    );
+    assert_eq!(
+        origins.estimated().collect::<Vec<_>>(),
+        [CoefficientKind::OverturningMoment]
+    );
+    assert_eq!(
+        marked.coefficient_origin(CoefficientKind::LiftForce),
+        Some(&borrowed("Reference A"))
+    );
+    // A fitted table of the caller's own numbers is no longer "all given".
+    let given_fitted = closed_form_spin(constant(2.0).marked_fitted(), constant(3.0));
+    let record = given_fitted.coefficient_origins();
+    assert_eq!(record.borrowed().count() + record.estimated().count(), 0);
+    assert!(!record.is_all_given());
+    assert_ne!(record, CoefficientOrigins::default());
+    assert!(CoefficientOrigins::default().fitted().next().is_none());
+
+    let ranges = [Length::from_meters(50.0), Length::from_meters(100.0)];
+    for model in [Model::PointMass, CLASSICAL] {
+        let shot = closed_form_shot(given_fitted.clone(), model);
+        assert_eq!(shot.coefficient_origins(), record);
+        let rows = shot.trajectory(&ranges).unwrap();
+        let plain_rows = closed_form_shot(plain.clone(), model)
+            .trajectory(&ranges)
+            .unwrap();
+        for (row, plain_row) in rows.iter().zip(&plain_rows) {
+            assert_eq!(row.coefficient_origins, record);
+            assert!(
+                row.coefficient_origins
+                    .is_fitted(CoefficientKind::LiftForce)
+            );
+            // The mark changes no number: the rows differ in it alone.
+            let mut same = *plain_row;
+            same.coefficient_origins = row.coefficient_origins;
+            assert_eq!(same, *row);
+        }
+    }
+
+    let shot = closed_form_shot(marked, CLASSICAL);
+    let target = Target::new(
+        Length::from_meters(100.0),
+        TargetShape::Circle {
+            radius: Length::from_meters(10.0),
+        },
+    );
+    let terms = CoefficientUncertainties::new().with(
+        CoefficientKind::LiftForce,
+        CoefficientUncertainty::relative(0.05),
+    );
+    let analysis = UncertaintyAnalysis::new(&shot, target, UncertainInputs::new())
+        .with_coefficient_uncertainties(terms);
+    assert_eq!(analysis.coefficient_origins(), origins);
+    let mut generator = ChaCha20Rng::seed_from_u64(7);
+    let result = analysis
+        .monte_carlo(16, &mut || generator.next_u64())
+        .unwrap();
+    assert_eq!(result.coefficient_origins, origins);
+    // The samples did differ (the fitted table was perturbed).
+    assert!(result.covariance[1][1].square_meters() > 0.0);
+    assert_eq!(
+        analysis.error_budget().unwrap().coefficient_origins,
+        origins
+    );
+}
+
+#[cfg(feature = "serde")]
+mod fitted_serialization {
+    use super::*;
+    use openballistics::trajectory::TrajectoryPoint;
+
+    /// The mark is written as `fitted: true`, read back, and left out of
+    /// the serialized form of a table that is not fitted, which is
+    /// therefore what it was before the mark existed; a serialized table
+    /// without the key is not fitted.
+    #[test]
+    fn a_table_keeps_the_fitted_mark_through_serialization() {
+        let plain = moment().marked_borrowed("Reference A");
+        let fitted = plain.clone().marked_fitted();
+        let value = serde_json::to_value(&fitted).unwrap();
+        assert_eq!(value["fitted"], true);
+        assert_eq!(
+            value["origin"],
+            serde_json::json!({"Borrowed": {"reference": "Reference A"}})
+        );
+        let back: CoefficientTable = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(back, fitted);
+        assert!(back.is_fitted());
+        assert_eq!(*back.origin(), borrowed("Reference A"));
+
+        let plain_value = serde_json::to_value(&plain).unwrap();
+        assert!(plain_value.get("fitted").is_none());
+        // The two forms differ in that key alone.
+        let mut without = value;
+        without.as_object_mut().unwrap().remove("fitted");
+        assert_eq!(without, plain_value);
+        let old: CoefficientTable = serde_json::from_value(without).unwrap();
+        assert!(!old.is_fitted());
+        assert_eq!(old, plain);
+        let explicit: CoefficientTable = serde_json::from_str(
+            r#"{"points":[[0.5,1.0],[1.5,2.0]],"interpolation":"Linear","fitted":false}"#,
+        )
+        .unwrap();
+        assert!(!explicit.is_fitted());
+    }
+
+    /// The record lists the fitted coefficients in a third list, written
+    /// only when it is not empty; a record without the list has none.
+    #[test]
+    fn the_record_keeps_the_fitted_set_through_serialization() {
+        let constant = |value: f64| linear(&[(0.0, value), (5.0, value)]);
+        let spin = closed_form_spin(
+            constant(2.0).marked_borrowed("Reference A"),
+            constant(3.0).marked_borrowed("Reference A").marked_fitted(),
+        );
+        let back: SpinProperties =
+            serde_json::from_str(&serde_json::to_string(&spin).unwrap()).unwrap();
+        assert_eq!(back.coefficient_origins(), spin.coefficient_origins());
+        assert!(back.overturning_moment().unwrap().is_fitted());
+        assert!(!back.lift_force().unwrap().is_fitted());
+
+        let shot = closed_form_shot(spin, CLASSICAL);
+        let row = shot.trajectory(&[Length::from_meters(50.0)]).unwrap()[0];
+        let mut value = serde_json::to_value(row).unwrap();
+        assert_eq!(
+            value["coefficient_origins"],
+            serde_json::json!({
+                "borrowed": ["OverturningMoment", "LiftForce"],
+                "estimated": [],
+                "fitted": ["OverturningMoment"]
+            })
+        );
+        let back: TrajectoryPoint = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(back, row);
+        // A record written before the set existed has no fitted table.
+        value["coefficient_origins"]
+            .as_object_mut()
+            .unwrap()
+            .remove("fitted");
+        let old: TrajectoryPoint = serde_json::from_value(value).unwrap();
+        assert_eq!(old.coefficient_origins.fitted().count(), 0);
+        assert_eq!(
+            old.coefficient_origins.borrowed().collect::<Vec<_>>(),
+            row.coefficient_origins.borrowed().collect::<Vec<_>>()
+        );
+        let origins = CoefficientOrigins::default();
+        assert_eq!(
+            serde_json::to_value(origins).unwrap(),
+            serde_json::json!({"borrowed": [], "estimated": []})
+        );
+    }
+}

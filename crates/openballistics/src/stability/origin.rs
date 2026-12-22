@@ -124,8 +124,12 @@ const KINDS: [CoefficientKind; 9] = [
 
 /// Which coefficient tables of a projectile are not the caller's own
 /// numbers: the coefficients with a
-/// [borrowed](CoefficientOrigin::Borrowed) table and those with an
-/// [estimated](CoefficientOrigin::Estimated) one.
+/// [borrowed](CoefficientOrigin::Borrowed) table, those with an
+/// [estimated](CoefficientOrigin::Estimated) one, and those whose table a
+/// fit has corrected against observations
+/// ([fitted](super::CoefficientTable::is_fitted)). The third set is
+/// independent of the other two: a fit leaves the origin of a table as it
+/// was, so a coefficient can be listed as borrowed and as fitted.
 ///
 /// Three results carry this record of the projectile they were computed
 /// for: every row of a trajectory
@@ -149,8 +153,9 @@ const KINDS: [CoefficientKind; 9] = [
 /// For [`CoefficientKind::MagnusMoment`] the zero-yaw table and the
 /// yaw-dependent table are both looked at.
 ///
-/// With the `serde` feature it is serialized as two lists of coefficients,
-/// `borrowed` and `estimated`.
+/// With the `serde` feature it is serialized as the lists of coefficients
+/// `borrowed` and `estimated`, and `fitted` when that one is not empty; a
+/// list missing from a serialized form is read as empty.
 ///
 /// **Experimental.**
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -162,6 +167,7 @@ const KINDS: [CoefficientKind; 9] = [
 pub struct CoefficientOrigins {
     borrowed: u16,
     estimated: u16,
+    fitted: u16,
 }
 
 impl CoefficientOrigins {
@@ -172,6 +178,11 @@ impl CoefficientOrigins {
             CoefficientOrigin::Estimated { .. } => self.estimated |= bit(kind),
             CoefficientOrigin::Borrowed { .. } => self.borrowed |= bit(kind),
         }
+    }
+
+    /// Records that the table of `kind` is fitted.
+    pub(crate) fn record_fitted(&mut self, kind: CoefficientKind) {
+        self.fitted |= bit(kind);
     }
 
     /// The coefficients with a borrowed table, in the order of
@@ -188,6 +199,21 @@ impl CoefficientOrigins {
         KINDS.into_iter().filter(move |&kind| set & bit(kind) != 0)
     }
 
+    /// The coefficients whose table a fit has corrected
+    /// ([`CoefficientTable::is_fitted`](super::CoefficientTable::is_fitted)),
+    /// in the order of [`CoefficientKind`]. A coefficient listed here is
+    /// also listed as borrowed or estimated if its table was.
+    pub fn fitted(&self) -> impl Iterator<Item = CoefficientKind> + '_ {
+        let set = self.fitted;
+        KINDS.into_iter().filter(move |&kind| set & bit(kind) != 0)
+    }
+
+    /// Whether the table of `kind` was corrected by a fit.
+    #[must_use]
+    pub fn is_fitted(&self, kind: CoefficientKind) -> bool {
+        self.fitted & bit(kind) != 0
+    }
+
     /// Whether the table of `kind` is borrowed.
     #[must_use]
     pub fn is_borrowed(&self, kind: CoefficientKind) -> bool {
@@ -200,12 +226,12 @@ impl CoefficientOrigins {
         self.estimated & bit(kind) != 0
     }
 
-    /// Whether no table is borrowed or estimated: every coefficient table
-    /// of the projectile holds the caller's own numbers (or there is
-    /// none).
+    /// Whether no table is borrowed, estimated or fitted: every
+    /// coefficient table of the projectile holds the caller's own numbers
+    /// (or there is none).
     #[must_use]
     pub fn is_all_given(&self) -> bool {
-        self.borrowed == 0 && self.estimated == 0
+        self.borrowed == 0 && self.estimated == 0 && self.fitted == 0
     }
 }
 
@@ -218,6 +244,11 @@ struct CoefficientOriginsData {
     borrowed: Vec<CoefficientKind>,
     #[serde(default)]
     estimated: Vec<CoefficientKind>,
+    /// Written only when not empty, so that the record of a projectile
+    /// without a fitted table keeps the serialized form it had before the
+    /// set existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    fitted: Vec<CoefficientKind>,
 }
 
 #[cfg(feature = "serde")]
@@ -227,6 +258,7 @@ impl From<CoefficientOriginsData> for CoefficientOrigins {
         Self {
             borrowed: set(&data.borrowed),
             estimated: set(&data.estimated),
+            fitted: set(&data.fitted),
         }
     }
 }
@@ -237,6 +269,7 @@ impl From<CoefficientOrigins> for CoefficientOriginsData {
         Self {
             borrowed: origins.borrowed().collect(),
             estimated: origins.estimated().collect(),
+            fitted: origins.fitted().collect(),
         }
     }
 }

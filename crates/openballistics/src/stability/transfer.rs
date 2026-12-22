@@ -49,7 +49,8 @@
 //!
 //! The result takes the stronger [origin](CoefficientOrigin) of its two
 //! inputs: borrowed before estimated before given (the first input's, when
-//! both rank the same).
+//! both rank the same). It is marked
+//! [fitted](CoefficientTable::is_fitted) if either input is.
 
 use alloc::vec::Vec;
 
@@ -251,9 +252,12 @@ fn combined(
         })
         .collect::<Result<Vec<(f64, f64)>, Error>>()?;
     Ok(
-        CoefficientTable::with_interpolation(&points, interpolation)?.with_origin(
-            CoefficientOrigin::strongest(first.origin(), second.origin()),
-        ),
+        CoefficientTable::with_interpolation(&points, interpolation)?
+            .with_origin(CoefficientOrigin::strongest(
+                first.origin(),
+                second.origin(),
+            ))
+            .with_fitted(first.is_fitted() || second.is_fitted()),
     )
 }
 
@@ -336,7 +340,8 @@ pub fn normal_force_table(
 ///
 /// The result takes the stronger [origin](CoefficientOrigin) of the two
 /// tables: borrowed before estimated before given (that of `moment`, when
-/// both rank the same).
+/// both rank the same). It is marked [fitted](CoefficientTable::is_fitted)
+/// if either table is.
 ///
 /// Each node value is one product and one sum, so its rounding error is at
 /// most one unit in the last place of the larger of |C_M|, |Δ C_N| and the
@@ -382,6 +387,24 @@ pub fn transfer_moment_coefficient(
     combined(moment, force, interpolation, |moment, force| {
         moment + delta * force
     })
+}
+
+/// The overturning moment table C_Mα + Δ C_Nα of a fitted or trial shift
+/// of Δ calibres toward the tail: [`transfer_moment_coefficient`] with the
+/// interpolation of the moment table. The fits of [`crate::truing`] form
+/// every trial table and the corrected table through this one function, so
+/// that the corrected projectile reproduces the fitted trajectory.
+pub(crate) fn shifted_overturning_moment(
+    moment: &CoefficientTable,
+    normal_force: &CoefficientTable,
+    calibers: f64,
+) -> Result<CoefficientTable, Error> {
+    transfer_moment_coefficient(
+        moment,
+        normal_force,
+        CenterOfGravityShift::from_calibers(calibers)?,
+        moment.interpolation(),
+    )
 }
 
 /// The uncertainty of a transferred moment coefficient that comes from an

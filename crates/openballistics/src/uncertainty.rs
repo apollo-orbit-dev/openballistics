@@ -1057,7 +1057,8 @@ pub struct MonteCarloResult {
     pub dynamically_unstable_samples: Option<usize>,
     /// Which aerodynamic coefficient tables of the shot's projectile are
     /// borrowed from another projectile or estimated by a method of this
-    /// library ([`Shot::coefficient_origins`]). The samples perturb the
+    /// library, and which a fit has corrected
+    /// ([`Shot::coefficient_origins`]). The samples perturb the
     /// values of the tables, not their origins, so this holds for every
     /// sample.
     ///
@@ -1282,7 +1283,8 @@ pub struct ErrorBudget {
     pub windage_variance: Area,
     /// Which aerodynamic coefficient tables of the shot's projectile are
     /// borrowed from another projectile or estimated by a method of this
-    /// library ([`Shot::coefficient_origins`]).
+    /// library, and which a fit has corrected
+    /// ([`Shot::coefficient_origins`]).
     ///
     /// **Experimental.**
     #[cfg_attr(feature = "serde", serde(default))]
@@ -1519,7 +1521,8 @@ impl<'s, D: DragModel, A: Atmosphere, W: WindModel> UncertaintyAnalysis<'s, D, A
 
     /// Which aerodynamic coefficient tables of the shot's projectile are
     /// borrowed from another projectile or estimated by a method of this
-    /// library ([`Shot::coefficient_origins`]). It is the record that a
+    /// library, and which a fit has corrected
+    /// ([`Shot::coefficient_origins`]). It is the record that a
     /// [`MonteCarloResult`] and an [`ErrorBudget`] of this analysis carry,
     /// and the one to read for the results that are plain numbers and
     /// carry none: [`nominal_impact`](Self::nominal_impact) and

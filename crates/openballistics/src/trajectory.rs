@@ -1025,8 +1025,9 @@ pub struct TrajectoryPoint {
     #[cfg(feature = "six-dof")]
     pub axis_length_error: Option<f64>,
     /// Which aerodynamic coefficient tables of the projectile are borrowed
-    /// from another projectile or estimated by a method of this library
-    /// ([`Shot::coefficient_origins`]): the same in every row of a
+    /// from another projectile or estimated by a method of this library,
+    /// and which a fit has corrected ([`Shot::coefficient_origins`]): the
+    /// same in every row of a
     /// trajectory. A row computed with such a table is a result of that
     /// approximation, whichever of its numbers the table reaches. Empty
     /// (all given) for a projectile whose tables are the caller's own and
@@ -1357,7 +1358,8 @@ impl<D: DragModel, A: Atmosphere, W: WindModel> Shot<D, A, W> {
     }
 
     /// Which aerodynamic coefficient tables of the projectile are borrowed
-    /// from another projectile or estimated by a method of this library
+    /// from another projectile or estimated by a method of this library,
+    /// and which a fit has corrected
     /// ([`SpinProperties::coefficient_origins`]); nothing for a projectile
     /// without spin properties. Every row of a trajectory of this shot
     /// ([`TrajectoryPoint::coefficient_origins`]) and the Monte Carlo

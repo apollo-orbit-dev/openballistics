@@ -966,6 +966,15 @@ pub(crate) struct NodePerturbation {
 }
 
 impl NodePerturbation {
+    /// The perturbation that multiplies every node value by
+    /// 1 + `relative`, the same at every Mach number.
+    pub(crate) fn relative_constant(relative: f64) -> Self {
+        Self {
+            relative: alloc::vec![MachProfile::constant(relative)],
+            absolute: Vec::new(),
+        }
+    }
+
     /// The sums Σ w(M) of the relative and of the absolute parts at a node's
     /// Mach number, each added in the order of the terms.
     ///

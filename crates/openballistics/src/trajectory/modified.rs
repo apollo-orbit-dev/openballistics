@@ -837,4 +837,101 @@ mod tests {
         ));
         assert!(check_data(Some(&with_force), YawOfRepose::Bradley).is_ok());
     }
+
+    /// The acceleration due to the yaw of repose, in terms of three
+    /// dimensionless ratios. With the yaw drag and the yaw term of C_Mα
+    /// zero, substituting the solution α⃗_R = [P R⃗′ − Q (i × R⃗′)]/(P² + Q²)
+    /// and b⃗ = i × α⃗_R = [P (i × R⃗′) + Q R⃗′]/(P² + Q²) of the module
+    /// documentation into the lift and Magnus force of McCoy (9.59),
+    /// a⃗ = L α⃗_R + N v b⃗, and dividing by M₀ = ρ v² S d C_Mα gives, with
+    /// R⃗′ = −k₁ (i × G⃗) and i × R⃗′ = k₁ G⃗_⊥ (G⃗_⊥ the part of G⃗ normal to
+    /// i),
+    ///
+    /// a⃗ = {−(h_L + h_M h_P)(i × G⃗) + [h_M (1 − h_M) − h_L (h_P + h_L)] G⃗_⊥}
+    ///     / [(1 − h_M)² + (h_P + h_L)²],
+    ///
+    /// h_L = k₁ L/M₀ = (I_x/(m d²))(C_Lα/C_Mα)(p_I d/v),
+    /// h_M = k₁ N v/M₀ = (I_x/(m d²))(C_Npα/C_Mα)(p_I d/v)(p d/v),
+    /// h_P = (C_Mpα/C_Mα)(p d/v),
+    ///
+    /// with h_M = h_P = 0 for the classical form and h_P = 0 for Bradley's.
+    /// The coefficient tables therefore enter the acceleration through the
+    /// three ratios to C_Mα only, and the sideways part (along −i × G⃗)
+    /// through h_L to first order. The test evaluates this form from the
+    /// inputs and compares it with the solver's acceleration (illustrative
+    /// coefficients; only the algebra is under test). The inertial spin is
+    /// given a value different from the spin so that the two are told
+    /// apart.
+    #[test]
+    fn acceleration_depends_on_the_tables_through_three_ratios() {
+        let (cl, cm, cnp, cmp) = (2.0, 3.0, 0.3, -0.5);
+        let spin = bullet(cnp, cmp)
+            .with_overturning_moment_yaw_term(constant(0.0))
+            .with_yaw_drag(constant(0.0));
+        let mut x = inputs();
+        x.gyroscopic_spin = x.spin * (1.0 + 1e-3);
+        let d = spin.diameter().meters();
+        let m = spin.mass().kilograms();
+        let ix = spin.axial_moment_of_inertia().kilogram_square_meters();
+        let v = norm(&x.air_velocity);
+        let i = scaled(1.0 / v, &x.air_velocity);
+        let i_cross_g = cross(&i, &x.forcing);
+        let g_normal = sum(&x.forcing, &scaled(-dot(&i, &x.forcing), &i));
+        let inertia = ix / (m * d * d);
+        for (variant, with_force, with_moment) in [
+            (YawOfRepose::Classical, false, false),
+            (YawOfRepose::Bradley, true, false),
+            (YawOfRepose::LieskeReiter, true, true),
+        ] {
+            let h_l = inertia * (cl / cm) * (x.gyroscopic_spin * d / v);
+            let h_m = if with_force {
+                inertia * (cnp / cm) * (x.gyroscopic_spin * d / v) * (x.spin * d / v)
+            } else {
+                0.0
+            };
+            let h_p = if with_moment {
+                (cmp / cm) * (x.spin * d / v)
+            } else {
+                0.0
+            };
+            let denominator = (1.0 - h_m) * (1.0 - h_m) + (h_p + h_l) * (h_p + h_l);
+            let expected = sum(
+                &scaled(-(h_l + h_m * h_p) / denominator, &i_cross_g),
+                &scaled(
+                    (h_m * (1.0 - h_m) - h_l * (h_p + h_l)) / denominator,
+                    &g_normal,
+                ),
+            );
+            let got = yaw_of_repose(&spin, variant, &x)
+                .unwrap()
+                .unwrap()
+                .acceleration;
+            let size = norm(&expected);
+            assert!(size > 0.0);
+            for k in 0..3 {
+                assert!(
+                    (got[k] - expected[k]).abs() <= 1e-13 * size,
+                    "{variant:?}, component {k}: {} against {}",
+                    got[k],
+                    expected[k]
+                );
+            }
+            // A common factor on C_Lα and C_Mα leaves h_L unchanged: in the
+            // classical form, where the tables enter through h_L alone,
+            // the acceleration is the same to rounding.
+            if variant == YawOfRepose::Classical {
+                let scaled_spin = spin
+                    .clone()
+                    .with_lift_force(constant(1.3 * cl))
+                    .with_overturning_moment(constant(1.3 * cm));
+                let same = yaw_of_repose(&scaled_spin, variant, &x)
+                    .unwrap()
+                    .unwrap()
+                    .acceleration;
+                for k in 0..3 {
+                    assert!((same[k] - got[k]).abs() <= 1e-13 * size);
+                }
+            }
+        }
+    }
 }
