@@ -3011,3 +3011,120 @@ mod serialization {
         }
     }
 }
+
+/// The text of a refusal for a drift of the other sign states what least
+/// squares asks for, and neither a property of the raw windages nor that
+/// nothing fits them.
+fn assert_states_only_where_the_estimate_is(reason: &str, case: &str) {
+    assert!(!reason.contains("reproduce"), "{case}: {reason}");
+    assert!(
+        !reason.contains("the observed windages have the sign"),
+        "{case}: {reason}"
+    );
+    assert!(
+        reason.contains("a drift of the sign opposite to that of the model, or for none"),
+        "{case}: {reason}"
+    );
+    assert!(
+        reason.contains("after any fitted zero offset and crosswind"),
+        "{case}: {reason}"
+    );
+    assert!(
+        reason.contains("their uncertainty is comparable to the drift itself"),
+        "{case}: {reason}"
+    );
+    assert!(reason.contains("hand of the twist"), "{case}: {reason}");
+}
+
+/// Windages whose uncertainty is larger than the drift can ask for a
+/// drift of the other sign by chance although the model without a
+/// correction fits them. The data are chosen by hand: of both signs, with
+/// a standard uncertainty of 50 mm against a drift of the model of some
+/// millimetres to a few centimetres. Two things are checked of them
+/// before the fit: the uncorrected model is not rejected (its χ² is below
+/// 12.59, the upper 5 % point of χ² with 6 degrees of freedom), and the
+/// least-squares factor on the drift of the model, Σ y z / Σ z² for equal
+/// uncertainties, is negative. The refusal must then not say that no
+/// correction fits, and must name the uncertainty.
+#[test]
+fn noise_larger_than_the_drift_is_not_called_a_mirrored_drift() {
+    let shot = test_shot(test_spin(), CLASSICAL);
+    let model = windages(&shot, &RANGES);
+    let data = [0.071, 0.010, -0.048, 0.012, 0.027, -0.067];
+    let sigma = 0.05;
+    let chi2: f64 = data
+        .iter()
+        .zip(&model)
+        .map(|(y, z)| ((y - z) / sigma).powi(2))
+        .sum();
+    assert!(chi2 < 12.59, "{chi2}");
+    let factor = data.iter().zip(&model).map(|(y, z)| y * z).sum::<f64>()
+        / model.iter().map(|z| z * z).sum::<f64>();
+    assert!(factor < 0.0, "{factor}");
+    let observations = observe(&RANGES, &data, sigma);
+    let configurations = [Configuration::new(&shot, &observations)];
+    for correction in [
+        LiftMomentCorrection::LiftForceScale,
+        LiftMomentCorrection::OverturningMomentScale,
+        shift_carrier(),
+    ] {
+        let (parameter, reason) = refused(truing(correction).fit(&configurations));
+        assert_states_only_where_the_estimate_is(reason, parameter);
+    }
+}
+
+/// With a zero offset or a crosswind fitted, observations that ask for a
+/// drift of the other sign need not be of the other sign themselves. Two
+/// data sets, every windage of which is to the right like the drift of
+/// the model (checked): a zero offset of 1 mrad to the right less the
+/// drift of the model, with the offset fitted; and the windages of a
+/// crosswind of 2 m/s less twice the drift of the model (the mirrored
+/// drift on top of the wind), with the crosswind fitted under a standard
+/// uncertainty of 3 m/s. The refusal must not state the sign of the
+/// observed windages.
+#[test]
+fn a_drift_of_the_other_sign_is_not_said_of_windages_that_are_not() {
+    let shot = test_shot(test_spin(), CLASSICAL);
+    let model = windages(&shot, &RANGES);
+    assert!(model.iter().all(|&z| z > 0.0));
+    let offset: Vec<f64> = RANGES
+        .iter()
+        .zip(&model)
+        .map(|(x, z)| 1e-3 * x - z)
+        .collect();
+    let windy = shot.clone().with_wind(Wind::new(
+        Velocity::from_meters_per_second(0.0),
+        Velocity::from_meters_per_second(0.0),
+        Velocity::from_meters_per_second(2.0),
+    ));
+    let wind: Vec<f64> = windages(&windy, &RANGES)
+        .iter()
+        .zip(&model)
+        .map(|(w, z)| w - 2.0 * z)
+        .collect();
+    for correction in [
+        LiftMomentCorrection::LiftForceScale,
+        LiftMomentCorrection::OverturningMomentScale,
+        shift_carrier(),
+    ] {
+        for (label, data, settings) in [
+            (
+                "offset",
+                &offset,
+                truing(correction.clone()).with_windage_offset(true),
+            ),
+            (
+                "crosswind",
+                &wind,
+                truing(correction.clone())
+                    .with_crosswind_uncertainty(0, Velocity::from_meters_per_second(3.0)),
+            ),
+        ] {
+            assert!(data.iter().all(|&z| z > 0.0), "{label}: {data:?}");
+            let observations = observe(&RANGES, data, 1e-3);
+            let configurations = [Configuration::new(&shot, &observations)];
+            let (parameter, reason) = refused(settings.fit(&configurations));
+            assert_states_only_where_the_estimate_is(reason, &format!("{label}, {parameter}"));
+        }
+    }
+}

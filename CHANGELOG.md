@@ -37,9 +37,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Truing::with_earth_rotation_required(false)` says otherwise. It is
   refused with `Error::ParametersNotIdentifiable`, each with its own
   reason, when the confidence interval of the correction reaches a
-  coefficient of zero; when no correction of the table reproduces the
-  observations (windages of the sign opposite to the model's drift: the
-  reason names the hand of the twist and the sign convention); and when
+  coefficient of zero; when the best-fitting correction is at or beyond
+  a coefficient of zero (least squares asks for a drift of the opposite
+  sign or for none, as with mirrored windages, for which the reason
+  names the hand of the twist and the sign convention, and as can
+  happen with windages whose uncertainty is comparable to the drift);
+  when its estimate grows beyond any bound; and when
   a correction of the overturning moment makes the projectile
   gyroscopically unstable at the step that stops the fit while it is
   stable there without the correction (the reason adds that the lift
@@ -49,8 +52,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as well is reported as `Error::GyroscopicallyUnstable`.
 - `Error::CorrectionLimitedByTable` (kind `CorrectionLimitedByTable` in
   JavaScript): a fitted shift of the centre of gravity is stopped by a
-  value of the overturning moment table at a Mach number outside those
-  of the shots at the muzzle and at the observation distances. The shift
+  value of the overturning moment table at a Mach number outside those,
+  at the muzzle and at the observation distances, of the shots that use
+  that table. The shift
   and its confidence interval must leave every value of the table with
   its sign; the error gives the Mach number of the value that reaches
   zero first, and whether the iteration or the interval reached it

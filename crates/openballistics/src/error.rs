@@ -346,8 +346,9 @@ pub enum Error {
     /// A fit of a shift of the centre of gravity
     /// ([`crate::truing::LiftMomentCorrection::CenterOfGravityShift`]) was
     /// stopped by a value of the overturning moment table at a Mach number
-    /// other than those of the shots at the muzzle and at the observation
-    /// distances: the shift that the observations ask for, or an end of
+    /// outside the interval spanned by those of the shots that use this
+    /// table, at the muzzle and at the observation distances (a shot with
+    /// another table may fly it): the shift that the observations ask for, or an end of
     /// its confidence interval, takes that value to zero or through it.
     /// The shift, with its interval, must leave every value of the table
     /// with its sign, over the whole table and not only over the Mach
@@ -499,11 +500,11 @@ impl fmt::Display for Error {
                 let what = if *interval {
                     "an end of the confidence interval of the fitted shift of the centre of gravity takes"
                 } else {
-                    "the shift of the centre of gravity that they ask for takes"
+                    "the shift of the centre of gravity that the observations ask for takes"
                 };
                 write!(
                     f,
-                    "the fit of parameter {index} ({parameter}) is stopped by a value of the overturning moment table: {what} the overturning moment coefficient to zero or through it at Mach {mach}, a Mach number outside the interval spanned by those of the shots at the muzzle and at the observation distances; the shift and its confidence interval must leave every value of the overturning moment table with its sign, over the whole table and not only over the Mach numbers flown"
+                    "the fit of parameter {index} ({parameter}) is stopped by a value of the overturning moment table: {what} the overturning moment coefficient to zero or through it at Mach {mach}, a Mach number outside the interval spanned by those of the shots that use this table at the muzzle and at the observation distances; the shift and its confidence interval must leave every value of the overturning moment table with its sign, over the whole table and not only over the Mach numbers flown"
                 )
             }
             Self::FitNotConverged {

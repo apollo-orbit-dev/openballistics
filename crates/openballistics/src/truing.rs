@@ -327,29 +327,36 @@
 //!   shortened like those that leave the domain of any model. A
 //!   shortened step is ordinary on the way to a good fit and is no reason
 //!   for a refusal: one is given only when the estimate has itself
-//!   arrived at an end of the domain, when no step from the estimate
-//!   that stays inside the domain can be accepted, or when a difference
-//!   step of the Jacobian about the estimate leaves the domain. A fit
-//!   that only reaches the iteration limit returns
-//!   [`Error::FitNotConverged`], so with a limit below the default the
-//!   cases below can end that way first. The reason given in the error
-//!   is one of these:
-//!   - no correction of the table reproduces the observations: a scale
-//!     factor has arrived at zero (10⁻¹⁰ or below), or no step inside the
-//!     domain can be accepted and the steps are stopped at a coefficient
-//!     of zero; or, with a reason of its own, a correction has grown
-//!     beyond any bound (10¹⁰). Observed
-//!     windages of the sign opposite to the drift of the model end at
-//!     zero with a factor on the lift force table. With a correction of the
-//!     overturning moment they end at the limit of stability instead (a
-//!     larger moment coefficient makes the drift smaller, never
-//!     negative), and are recognised there by one linear step for the
-//!     factor on the drift that they ask for, which is not positive. In
-//!     both cases the reason names the hand of the twist and the sign of
-//!     windage (positive to the right), the first things to check (the
-//!     reason of a correction beyond any bound does not);
+//!   arrived at an end of the domain, or when a difference step of the
+//!   Jacobian about the estimate makes the projectile unstable (the
+//!   commonest case). A fit that only reaches the iteration limit, or
+//!   from whose estimate no step can be taken, returns
+//!   [`Error::FitNotConverged`] (or the error of the last trial), so
+//!   with a limit below the default the cases below can end that way
+//!   first. The reason given in the error is one of these, and each
+//!   states where the least-squares estimate is and no more:
+//!   - the estimate is at a coefficient of zero: a factor on the lift
+//!     force table has arrived at zero (10⁻¹⁰ or below). Least squares
+//!     then asks for a drift of the sign opposite to the model's, or for
+//!     none, after any fitted zero offset and crosswind. Mirrored
+//!     windages end here, and the reason names the hand of the twist and
+//!     the sign of windage (positive to the right), the first things to
+//!     check; but windages whose uncertainty is comparable to the drift
+//!     itself can end here too, by chance, although the model without a
+//!     correction fits them, and the reason says that as well. With a
+//!     correction of the overturning moment such observations end at the
+//!     limit of stability instead (a larger moment coefficient makes the
+//!     drift smaller, never negative), and are recognised there by one
+//!     linear step for the factor on the drift that they ask for, which
+//!     is not positive; the reason says the same two things;
+//!   - the estimate of a correction of the overturning moment is where a
+//!     value of the corrected table is zero (a factor of 10⁻¹⁰ or below,
+//!     or a shift that takes a value to within 10⁻¹⁰ of zero), or the
+//!     estimate of any correction has grown beyond any bound (10¹⁰):
+//!     each with a reason that states just that;
 //!   - the correction makes the projectile gyroscopically unstable
-//!     ([`Error::GyroscopicallyUnstable`] in a trial step). The drift goes
+//!     ([`Error::GyroscopicallyUnstable`] in a difference step of the
+//!     Jacobian about the estimate). The drift goes
 //!     as 1/C_Mα and so does the gyroscopic stability factor S_g, so a
 //!     drift below the fraction 1/S_g of the model's (with the smallest
 //!     S_g along the flight) cannot be put on the overturning moment
@@ -403,20 +410,22 @@
 //! end of the confidence interval of the fitted shift, is stopped by such
 //! a value while the shifted table keeps its sign over the Mach numbers
 //! flown; it gives the Mach number of the value that reaches zero first
-//! and says which of the two reached it. The Mach numbers flown are taken
-//! as the interval spanned by the Mach numbers of each shot at the muzzle
-//! and at the observation distances, with the parameters of the estimate.
+//! and says which of the two reached it. The Mach numbers flown are taken,
+//! for each shot and the table of that shot, as the interval spanned by
+//! the Mach numbers of the shot at the muzzle and at the observation
+//! distances, with the parameters of the estimate: a value named in the
+//! error is outside that interval for every shot whose table it stops,
+//! and a shot with another table may fly that Mach number.
 //! A Mach number that a projectile has only between two of those points
 //! and outside the interval they span (past the apex of a high-angle
 //! shot) is not counted as flown. A scale factor has no condition on
 //! values of its table that are not flown.
 //!
 //! A shift driven toward a zero of a value that a shot does fly is
-//! refused too, in one of two ways: with the first reason above if the
-//! estimate arrives at that zero (the shifted value within 10⁻¹⁰ of the
-//! value itself) or no step inside the domain can be accepted, and
-//! otherwise, when the iteration limit is reached first, with
-//! [`Error::FitNotConverged`].
+//! refused too, in one of two ways: with the reason of a value of the
+//! corrected table at zero if the estimate arrives there (the shifted
+//! value within 10⁻¹⁰ of the value itself), and otherwise, when the
+//! iteration limit is reached first, with [`Error::FitNotConverged`].
 //!
 //! A correction and a zero offset fitted to windages at one distance are
 //! refused by the condition number, as are any parameters the data cannot
@@ -1250,7 +1259,8 @@ impl Truing {
     /// [`Error::CorrectionLimitedByTable`] if a shift of the centre of
     /// gravity, or an end of its confidence interval, is stopped by a
     /// value of the overturning moment table at a Mach number outside
-    /// those of the shots at the muzzle and at the observation distances,
+    /// those, at the muzzle and at the observation distances, of the
+    /// shots that use that table,
     /// [`Error::FitNotConverged`] if the iteration does not converge, and any
     /// error of the trajectories at the starting point.
     pub fn fit<D: DragModel, A: Atmosphere, W: WindModel>(

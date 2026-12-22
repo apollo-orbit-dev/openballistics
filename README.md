@@ -1474,15 +1474,22 @@ flagged result, in four cases, each with its own reason in the error:
 - the confidence interval of the correction reaches a coefficient of
   zero: the data do not establish the sign of the effect at the stated
   level;
-- no correction of the table reproduces the observations: the factor is
-  driven to zero, or the correction grows beyond any bound (which has a
-  reason of its own). Windages of the sign opposite to the model's drift
+- the best-fitting correction is at or beyond a coefficient of zero:
+  least squares asks for a drift of the sign opposite to the model's, or
+  for none, after any fitted zero offset and crosswind. Mirrored windages
   end here with any carrier, and the reason says to check the hand of
-  the twist and the sign of windage (positive to the right). Such a
-  reason is given only when the estimate has itself arrived at the end
-  of its domain or no further step can be taken; a fit that merely
-  reaches the iteration limit, as it can with a limit below the default,
-  returns `FitNotConverged`;
+  the twist and the sign of windage (positive to the right). Windages
+  whose uncertainty is comparable to the drift itself can end here too,
+  by chance, although the model without a correction fits them; the
+  reason says so, and states only where the estimate is. A correction
+  of the overturning moment that arrives where a value of the corrected
+  table is zero, and a correction that grows beyond any bound, have
+  reasons of their own that state just that. A reason is given only
+  when the estimate has itself arrived at an end of its domain or when a
+  difference step of the Jacobian about the estimate makes the
+  projectile unstable (the commonest case); a fit that merely reaches
+  the iteration limit, as it can with a limit below the default, or from
+  whose estimate no step can be taken, returns `FitNotConverged`;
 - a correction of the overturning moment makes the projectile
   gyroscopically unstable (a drift below 1/S_g of the model's, for
   example). The observations may determine the factor well; it is the
@@ -1503,13 +1510,13 @@ A shift of the centre of gravity must leave every value of the
 overturning moment table with its sign, over the whole table and not only
 where the shots fly. When the shift that the observations ask for, or an
 end of its confidence interval, is stopped by a value at a Mach number
-outside those of the shots at the muzzle and at the observation
-distances, the fit is refused with `CorrectionLimitedByTable`, which
+outside those, at the muzzle and at the observation distances, of the
+shots that use that table, the fit is refused with `CorrectionLimitedByTable`, which
 gives that Mach number and says whether the estimate or its interval
 reached it. A scale factor has no condition on values of its table that
 are not flown. A shift driven toward a zero of a value that is flown is
-refused as well: with the second reason above if the estimate arrives at
-that zero, or as `FitNotConverged` if the iteration limit comes first.
+refused as well: with the reason of a value at zero if the estimate
+arrives there, or as `FitNotConverged` if the iteration limit comes first.
 Windages larger than a factor on the lift force table can reach give a
 result with a very large χ² or `FitNotConverged`.
 

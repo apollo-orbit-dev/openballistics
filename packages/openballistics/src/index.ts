@@ -942,9 +942,11 @@ export function aerodynamicJump(spin: SpinProperties, conditions: MuzzleConditio
  * `ParametersNotIdentifiable`, when the windages cannot separate the
  * correction from the zero offset (windages at one distance), when the
  * confidence interval of the correction reaches a coefficient of zero,
- * when no correction of the table reproduces the windages (windages of
- * the sign opposite to the model's drift: the message names the hand of
- * the twist and the sign of windage, positive to the right), and when a
+ * when the best-fitting correction is at or beyond a coefficient of zero
+ * (least squares asks for a drift of the sign opposite to the model's or
+ * for none: mirrored windages, for which the message names the hand of
+ * the twist and the sign of windage, positive to the right, or windages
+ * whose uncertainty is comparable to the drift itself), and when a
  * correction of the overturning moment makes the projectile
  * gyroscopically unstable at the step that stops the fit while it is
  * stable there without the correction (the message adds that the lift
@@ -956,8 +958,8 @@ export function aerodynamicJump(spin: SpinProperties, conditions: MuzzleConditio
  * reported as `GyroscopicallyUnstable` instead). A shift of the centre
  * of gravity that is stopped, itself or at an end of its confidence
  * interval (`interval`), by a value of the overturning moment table at
- * a Mach number outside those of the shots at the muzzle and at the
- * observation distances is refused with kind `CorrectionLimitedByTable`,
+ * a Mach number outside those, at the muzzle and at the observation
+ * distances, of the shots that use that table is refused with kind `CorrectionLimitedByTable`,
  * which gives that Mach number. The cant, the twist, the moments of inertia, the spin
  * damping and the Magnus coefficients are taken as given.
  *
