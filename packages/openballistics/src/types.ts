@@ -1017,8 +1017,8 @@ export type CoefficientName =
 /**
  * The distribution of the random deviate u of a coefficient term:
  * standard normal (the profile is then a standard deviation), or uniform
- * on [low, high] (the profile is then the size of one unit of the
- * deviate). With `{ kind: "uniform", low: 0, high: 1 }` and a bound as
+ * on [low, high] (finite, low < high, and high − low finite too; the
+ * profile is then the size of one unit of the deviate). With `{ kind: "uniform", low: 0, high: 1 }` and a bound as
  * the profile, the coefficient lies between its tabulated value and that
  * value changed by the bound, every value in between equally likely: that
  * it is uniform is the caller's assumption, and the centre of the
@@ -1036,19 +1036,24 @@ export type CoefficientDeviate =
  * C (1 + w(M)) for `"relative"` and C + w(M) for `"absolute"`.
  *
  * The factor 1 + w of a relative term is not restricted. A normal deviate
- * of this library is at most √(2 × 53 ln 2) = 8.57 in magnitude (the
- * Box–Muller transform of a uniform deviate of 53 bits), so with a normal
- * deviate and a relative profile of 1/8.57 = 0.117 or more the factor can
+ * of this library is at most √(2 × 53 ln 2) = 8.5717 (about 8.57) in
+ * magnitude (the Box–Muller transform of a uniform deviate of 53 bits),
+ * so with a normal deviate and a relative profile of 1/8.5717 = 0.1167
+ * (about 0.117) or more the factor can
  * reach zero or reverse the sign of the coefficient in a sample; both
  * figures depend on that generator of deviates and on nothing else. What
  * happens to such a sample is decided by the trajectory model alone,
  * like any other sample.
  *
- * In a table with the shape-preserving cubic interpolation, a term that
- * moves one node against a neighbour of equal value changes the slope of
+ * In a table with the shape-preserving cubic interpolation, the slope of
+ * the curve at a node follows rules that switch (at a node equal to a
+ * neighbour, and at an end node where the slope of the parabola through
+ * the three end nodes is zero or three times the end secant). A term
+ * that moves nodes relative to one another across such a switch changes
  * the curve differently on the two sides: the impact then has no single
  * derivative with respect to that deviate (see the difference checks of
- * {@link Sensitivity}).
+ * {@link Sensitivity}, which show it only if the switch lies at the
+ * mean).
  */
 export interface CoefficientUncertainty {
   /** A fraction of the coefficient (0.1 is ten percent), or coefficient units. */
@@ -1207,12 +1212,17 @@ export interface MonteCarloResult {
    * and at the target only: a sample that is unstable only between the
    * two is not flagged. A criterion that cannot be formed is `false`
    * here without having been evaluated; the two counts below make the
-   * distinction. A bullet whose zero-yaw coefficients give a dynamic
-   * stability factor outside the stable band, and which flies with a
-   * small limit-cycle yaw because its Magnus moment grows with yaw (R. L.
-   * McCoy, Modern Exterior Ballistics, §9.5, Example 9.1, for the .308 in
-   * 168 grain match bullet; §13.7), is flagged in essentially every
-   * sample.
+   * distinction. A bullet whose zero-yaw coefficients fail the dynamic
+   * criterion is flagged in essentially every sample although it flies:
+   * the .308 in, 168 grain match bullet of R. L. McCoy, Modern Exterior
+   * Ballistics, has a gyroscopic stability factor of 1.70 where its
+   * dynamic stability factor of 0.1147 asks for more than 4.6 (§10.11),
+   * and its slow mode grows to a limit cycle that McCoy attributes to
+   * the nonlinear Magnus moment (§9.5, Example 9.1).
+   *
+   * With the modified point-mass model `gyroscopicallyUnstable` is never
+   * `true`: that model rejects such a sample, which is then a failure
+   * and not a flag.
    */
   readonly stabilityFlags: readonly {
     readonly index: number;
@@ -1222,13 +1232,19 @@ export interface MonteCarloResult {
   /**
    * The number of successful samples whose gyroscopic stability factor
    * is from 0 to 1 at the muzzle or at the target; absent if the
-   * criterion was not evaluated: no `coefficientUncertainties`, or in
-   * some successful sample the factor could not be formed at both points
-   * (no spin rate because the spin description has no spin damping table
-   * and the model is not the six-degree-of-freedom one; no overturning
-   * moment table, or one that does not cover the Mach number). `0` says
-   * it was formed everywhere and never failed; an absent count says
-   * nothing about stability.
+   * criterion was not evaluated: no `coefficientUncertainties`, or some
+   * successful sample has a point at which the factor could not be
+   * formed and no point at which it fails (no spin rate because the spin
+   * description has no spin damping table and the model is not the
+   * six-degree-of-freedom one; no overturning moment table, or one that
+   * does not cover the Mach number or is zero there). `0` says it was
+   * formed at both points of every successful sample and never failed;
+   * an absent count says nothing about stability.
+   *
+   * With the modified point-mass model the count is `0` by construction
+   * (or absent), since that model rejects a factor of 1 or less and the
+   * sample is a failure: only the point-mass and six-degree-of-freedom
+   * models can give a positive count.
    */
   readonly gyroscopicallyUnstableSamples?: number;
   /**
@@ -1271,8 +1287,15 @@ export interface Sensitivity {
    * the input, or it has no derivative there: at a kink with one-sided
    * derivatives s₊ and s₋ the value is σ(s₊ + s₋)/2 and this check
    * σ|s₊ − s₋|/2. A coefficient table with the shape-preserving cubic
-   * interpolation has such a kink where two neighbouring nodes are equal
-   * and a term moves one against the other.
+   * interpolation has such a kink wherever a rule for the slope at a
+   * node switches: at an interior node equal to a neighbour (a zero
+   * secant); at an end node equal to its neighbour, or where the slope
+   * of the parabola through the three end nodes is zero at the end; and
+   * at an end node whose two secants differ in sign, where that slope
+   * equals three times the end secant. Any term that moves nodes
+   * relative to one another can meet one. The check sees only the step
+   * of the difference, ±10⁻³ σ: a kink farther from the mean than that,
+   * even well within one σ, does not show in it.
    */
   readonly heightDifferenceCheck: number;
   /** The same for `windagePerStandardDeviation`, m. */

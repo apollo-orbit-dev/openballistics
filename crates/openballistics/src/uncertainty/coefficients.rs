@@ -71,7 +71,7 @@ pub enum MachCorrelation {
 /// **Experimental.**
 ///
 /// With the `serde` feature, deserialization refuses a uniform deviate
-/// whose bounds are not finite with low < high.
+/// whose bounds are not finite with low < high and a finite width.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(
     feature = "serde",
@@ -84,7 +84,8 @@ pub enum Deviate {
     /// profile is then a standard deviation. The Box–Muller deviates of
     /// [`crate::statistics`] do not exceed about 8.57 in magnitude.
     Normal,
-    /// A deviate uniform on [low, high] (finite, low < high): the profile
+    /// A deviate uniform on [low, high] (finite, low < high, with a finite
+    /// width high − low): the profile
     /// is then the size of one unit of the deviate. With low = 0 and
     /// high = 1 and a bound as the profile, the coefficient lies between
     /// its tabulated value and that value changed by the bound, every
@@ -128,13 +129,17 @@ impl Deviate {
         match *self {
             Self::Normal => Ok(()),
             Self::Uniform { low, high } => {
-                if low.is_finite() && high.is_finite() && low < high {
+                // The width must be finite too: it scales the uniform
+                // deviate, and its square root of twelfth is the standard
+                // deviation.
+                if low.is_finite() && high.is_finite() && low < high && (high - low).is_finite() {
                     Ok(())
                 } else {
                     Err(Error::InvalidParameter {
                         parameter: "coefficient uncertainty deviate",
                         value: low,
-                        expected: "a uniform deviate with finite bounds, low < high",
+                        expected: "a uniform deviate with finite bounds, low < high, and a \
+                                   finite width high − low",
                     })
                 }
             }
@@ -417,10 +422,10 @@ impl MachProfile {
 /// interpolated curve by the same factor or offset, not only the nodes.
 ///
 /// The factor 1 + w of a relative term is not restricted. A normal
-/// deviate of [`crate::statistics`] is at most √(2 × 53 ln 2) = 8.57 in
-/// magnitude (the Box–Muller transform of a uniform deviate of 53 bits),
-/// so with a normal deviate and a relative profile of 1/8.57 = 0.117 or
-/// more the factor can reach zero or reverse the sign of the coefficient
+/// deviate of [`crate::statistics`] is at most √(2 × 53 ln 2) = 8.5717
+/// (about 8.57) in magnitude (the Box–Muller transform of a uniform
+/// deviate of 53 bits), so with a normal deviate and a relative profile
+/// of 1/8.5717 = 0.1167 (about 0.117) or more the factor can reach zero or reverse the sign of the coefficient
 /// in a sample; both figures depend on that generator of deviates and on
 /// nothing else (a caller's [`RandomSource`] supplies the integers, not
 /// the transform). What happens to such a sample is decided by the
@@ -1357,12 +1362,24 @@ mod tests {
             (2.0, 1.0),
             (f64::NEG_INFINITY, 1.0),
             (0.0, f64::NAN),
+            // Finite bounds whose difference is not: 3.4e308 exceeds the
+            // largest double, 1.797…e308.
+            (-1.7e308, 1.7e308),
+            (-f64::MAX, f64::MAX),
         ] {
             let terms = lift(
                 CoefficientUncertainty::relative(0.1).with_deviate(Deviate::Uniform { low, high }),
             );
             assert_eq!(invalid(&terms).0, DEVIATE);
         }
+        // The widest bounds with a finite difference are accepted.
+        let widest = lift(
+            CoefficientUncertainty::relative(0.1).with_deviate(Deviate::Uniform {
+                low: -0.5 * f64::MAX,
+                high: 0.5 * f64::MAX,
+            }),
+        );
+        assert!(widest.check(Some(&spin())).is_ok());
         // Shared terms: empty, an independent member, differing deviates.
         assert_eq!(
             invalid(&CoefficientUncertainties::new().with_shared(&[])).0,

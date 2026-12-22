@@ -153,14 +153,16 @@ for (const [label, acrossMach] of cases) {
   const result = monteCarlo(analysis, 2000, 2024, [0.05, 0.5, 0.95]);
   const quantiles = result.percentiles.map((p) => cm(p.windage)).join(", ");
   console.log(`  5 %, 50 %, 95 % of ${result.samples} samples: ${quantiles} cm`);
-  // The linear criteria at the muzzle and at the target. No pitch damping
-  // table is given here, so the dynamic criterion cannot be formed: it is
-  // reported as not evaluated, which is not the same as none flagged.
+  // The modified point-mass model rejects a sample whose gyroscopic
+  // stability factor is 1 or less, so such samples are among the rejected
+  // ones and the gyroscopic count of the flags is zero by construction: it
+  // is not printed. No pitch damping table is given here, so the dynamic
+  // criterion cannot be formed: it is reported as not evaluated, which is
+  // not the same as none flagged.
   const count = (flagged: number | undefined): string => (flagged === undefined ? "not evaluated" : String(flagged));
-  console.log(`  samples the model rejected: ${result.failures.length}`);
+  console.log(`  samples the model rejected, gyroscopically unstable ones included: ${result.failures.length}`);
   console.log(
-    `  linear theory, samples flagged: gyroscopic ${count(result.gyroscopicallyUnstableSamples)}; ` +
-      `dynamic ${count(result.dynamicallyUnstableSamples)}`,
+    `  dynamic stability criterion of the linear theory, samples flagged: ${count(result.dynamicallyUnstableSamples)}`,
   );
   const budget = errorBudget(analysis);
   console.log("  share of the linearised variance of the drift:");

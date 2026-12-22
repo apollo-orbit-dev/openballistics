@@ -1031,7 +1031,8 @@ pub struct MonteCarloOutput {
     /// Successful samples that the linear theory calls unstable.
     pub stability_flags: Vec<StabilityFlagOutput>,
     /// How many successful samples fail the gyroscopic criterion; absent
-    /// when it was not evaluated.
+    /// when it was not evaluated. Zero by construction with the modified
+    /// point-mass model, which rejects such a sample.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gyroscopically_unstable_samples: Option<usize>,
     /// How many successful samples fail the dynamic criterion; absent

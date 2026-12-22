@@ -34,7 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   target. `gyroscopically_unstable_samples` and
   `dynamically_unstable_samples` give the counts, and are `None` where a
   criterion could not be formed (for example without a pitch damping
-  table): not evaluated is reported apart from none flagged.
+  table): not evaluated is reported apart from none flagged. The modified
+  point-mass model rejects a gyroscopically unstable sample, which is
+  then a failure, so only the point-mass and six-degree-of-freedom models
+  can give a positive gyroscopic count.
 - With the `serde` feature, `CoefficientUncertainties`, `CoefficientTerm`,
   `CoefficientUncertainty`, `MachProfile`, `CoefficientScale`,
   `MachCorrelation` and `Deviate` are serializable; deserialization

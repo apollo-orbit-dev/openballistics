@@ -85,17 +85,43 @@
 //! A sensitivity is a derivative, and the impact is not differentiable in
 //! every input everywhere. The case that arises here: a table with the
 //! shape-preserving cubic interpolation
-//! ([`crate::drag::Interpolation::MonotoneCubic`]) takes its slope at a
-//! node from the two secants beside it, and sets it to zero where they
-//! differ in sign. Where a term moves one node against its neighbour (an
-//! independent term, a profile that is not constant, an absolute term) and
-//! two neighbouring nodes are equal at the centre, so that a secant
-//! changes sign there, the interpolated curve has different slopes with
-//! respect to the node value on the two sides. The central difference
-//! then gives the mean of the two one-sided derivatives, and the
+//! ([`crate::drag::Interpolation::MonotoneCubic`]) computes the slope of
+//! the curve at each node from the node values by rules that switch, and
+//! wherever a rule switches the interpolated curve is continuous in the
+//! node values but has different derivatives with respect to them on the
+//! two sides. With δ the secants (differences of neighbouring node values
+//! over the differences of their Mach numbers) and h the widths of the
+//! intervals, the switches are:
+//!
+//! - at an interior node, where one of its two secants is zero (the node
+//!   equals a neighbour): the slope is the weighted harmonic mean of the
+//!   two secants where they agree in sign and zero otherwise;
+//! - at an end node, where the end secant is zero (the two end nodes are
+//!   equal), and where the slope of the parabola through the three end
+//!   nodes is zero at the end, (2h₀ + h₁) δ₀ = h₀ δ₁: the end slope is that
+//!   of the parabola, and is set to zero when its sign differs from the
+//!   end secant's;
+//! - at an end node whose two secants differ in sign, where the parabola's
+//!   slope equals three times the end secant, to which it is limited.
+//!
+//! None of these needs equal nodes except the first two; a table of
+//! distinct, monotone values can sit exactly on the third. A term moves
+//! the nodes relative to one another, and so can change which rule
+//! applies, unless it is a fully correlated relative term with a constant
+//! profile (which scales every secant alike). The slope of a node enters
+//! the curve in the two intervals beside it.
+//!
+//! Where the centre of the analysis lies on a switch, the central
+//! difference gives the mean of the two one-sided derivatives, and the
 //! indication above is half their difference: it is as large as the
 //! asymmetry, and says that no single derivative exists. The error budget
-//! built from such a row is correspondingly unreliable. A table with
+//! built from such a row is correspondingly unreliable. **The indication
+//! sees only the step of the difference**, 10⁻³ of a standard deviation on
+//! each side of the centre: a switch that lies within a standard
+//! deviation or so of the centre but outside that step is not shown by
+//! it, although samples of a Monte Carlo analysis cross it; the
+//! comparison of the error budget with a Monte Carlo variance
+//! ([`ErrorBudget::variance_ratio`]) is then the check. A table with
 //! linear interpolation has no such points.
 //!
 //! # Uncertain coefficient tables
@@ -199,15 +225,26 @@
 //! dynamic criterion needs the pitch damping and Magnus moment tables as
 //! well as the lift force and overturning moment.
 //!
-//! A flag reports the linear criterion, not a failed trajectory. A
-//! projectile whose measured zero-yaw coefficients put its dynamic
-//! stability factor outside the stable band has every sample flagged, or
-//! nearly: such a bullet flies with a small limit-cycle yaw set by the
-//! growth of the Magnus moment with yaw, which the zero-yaw criterion
-//! does not contain. McCoy's .308 in, 168 grain match bullet is the
-//! example (*Modern Exterior Ballistics*, §9.5, Example 9.1: a slow-mode
-//! growth from the nonlinear Magnus moment, not a gyroscopic
-//! instability; §13.7 treats the limit cycle).
+//! A flag reports the linear criterion, not a failed trajectory, and a
+//! projectile can fail the criterion in every sample and still fly. In
+//! McCoy's worked example of the .308 in, 168 grain match bullet
+//! (*Modern Exterior Ballistics*, §10.11) the gyroscopic stability factor
+//! is 1.70 and the dynamic stability factor 0.1147, for which the
+//! criterion (10.114) asks for a gyroscopic stability factor above 4.6:
+//! the zero-yaw coefficients call the bullet dynamically unstable. Its
+//! six-degree-of-freedom trajectory (§9.5, Example 9.1) shows the slow
+//! mode growing, from a coning amplitude of 1.7° at 200 yd to 5.0° at
+//! 900 yd, which McCoy attributes to the nonlinear Magnus moment (a limit
+//! cycle) and not to gyroscopic instability. With such coefficients
+//! every sample, or nearly every one, is flagged.
+//!
+//! The gyroscopic count can be positive only with the point-mass and
+//! six-degree-of-freedom models. The modified point-mass model itself
+//! rejects a state with a gyroscopic stability factor of 1 or less, so
+//! such a sample fails (and is counted as a failure, or ends the
+//! analysis) instead of being flagged: with that model
+//! [`MonteCarloResult::gyroscopically_unstable_samples`] is `Some(0)` by
+//! construction, or `None`, and is not a finding.
 
 use alloc::vec::Vec;
 
@@ -908,11 +945,14 @@ pub struct SampleFailure {
 /// The criteria use the zero-yaw coefficients of the sample's (perturbed)
 /// tables at two points only, the muzzle and the target. A sample that is
 /// unstable only between them is not flagged. A projectile whose
-/// zero-yaw coefficients give a dynamic stability factor outside the
-/// stable band, and which in fact flies with a small limit-cycle yaw
-/// because its Magnus moment grows with yaw (McCoy §9.5, Example 9.1, for
-/// the .308 in, 168 grain match bullet; §13.7), is flagged in essentially
-/// every sample.
+/// zero-yaw coefficients fail the dynamic criterion is flagged in
+/// essentially every sample although it flies: McCoy's .308 in, 168 grain
+/// match bullet has S_g = 1.70 where its S_d = 0.1147 asks for more than
+/// 4.6 (§10.11, with (10.114)), and its slow mode grows to a limit cycle
+/// that McCoy attributes to the nonlinear Magnus moment (§9.5,
+/// Example 9.1). With the modified point-mass model the gyroscopic field
+/// is never `true`: that model rejects such a sample, which is then a
+/// failure and not a flag.
 ///
 /// A field is `true` only where its criterion was formed and fails. Where
 /// a criterion cannot be formed (see
@@ -984,21 +1024,32 @@ pub struct MonteCarloResult {
     pub stability_flags: Vec<StabilityFlag>,
     /// The number of successful samples whose gyroscopic stability factor
     /// is positive and at most 1 at the muzzle or at the target, or `None`
-    /// if the criterion was **not evaluated**: the analysis has no
-    /// uncertain coefficient table, or in some successful sample the
-    /// factor could not be formed at both points (no spin rate, because
-    /// the projectile has no spin damping table and the model is not the
-    /// six-degree-of-freedom one; no overturning moment table, or one that
-    /// does not cover the Mach number or is zero there; no air density).
+    /// if the criterion was **not evaluated**.
+    ///
+    /// A sample counts as evaluated when the factor was formed at both
+    /// points, or was formed at one of them and is at most 1 there (the
+    /// sample is then flagged whatever the other point would have said).
+    /// The count is `Some` when every successful sample was evaluated in
+    /// that sense, and `None` otherwise: when the analysis has no
+    /// uncertain coefficient table (the criteria are then not formed at
+    /// all), or when some successful sample has a point at which the
+    /// factor could not be formed and no point at which it fails. The
+    /// factor cannot be formed without a spin rate (the projectile has no
+    /// spin damping table and the model is not the six-degree-of-freedom
+    /// one), without an overturning moment table covering the Mach
+    /// number, where that coefficient is zero, or without air density.
+    ///
     /// `Some(0)` says that the factor was formed at both points of every
-    /// successful sample and exceeded 1 (or was negative) each time.
+    /// successful sample and exceeded 1 (or was negative) each time. With
+    /// the modified point-mass model that is so by construction, since
+    /// the model rejects a factor of 1 or less: only the point-mass and
+    /// six-degree-of-freedom models can give a positive count.
     #[cfg_attr(feature = "serde", serde(default))]
     pub gyroscopically_unstable_samples: Option<usize>,
     /// The number of successful samples in which the dynamic stability
     /// criterion fails at the muzzle or at the target, or `None` if it was
-    /// **not evaluated**: the analysis has no uncertain coefficient table,
-    /// or in some successful sample the criterion could not be formed at
-    /// both points. Besides what the gyroscopic factor needs, it needs the
+    /// **not evaluated**, in the same sense as for the gyroscopic count.
+    /// Besides what the gyroscopic factor needs, the criterion needs the
     /// lift force, pitch damping and Magnus moment tables, covering the
     /// Mach number; without any one of them it is never formed.
     #[cfg_attr(feature = "serde", serde(default))]
@@ -1168,7 +1219,10 @@ pub struct Sensitivity {
     /// the input, or that it has no derivative there: at a kink, with
     /// one-sided derivatives s₊ and s₋, the value is σ(s₊ + s₋)/2 and this
     /// check σ|s₊ − s₋|/2 (see the module documentation for where a table
-    /// with shape-preserving cubic interpolation has one).
+    /// with shape-preserving cubic interpolation has one). The check sees
+    /// only the step of the difference, ±10⁻³ σ about the mean: a kink
+    /// farther from the mean than that, even well within one σ, does not
+    /// show in it.
     #[cfg_attr(feature = "serde", serde(default = "zero_length"))]
     pub height_difference_check: Length,
     /// The same indication for `windage_per_standard_deviation`.

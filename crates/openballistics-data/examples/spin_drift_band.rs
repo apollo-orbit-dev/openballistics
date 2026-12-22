@@ -202,17 +202,21 @@ fn main() -> Result<(), openballistics_data::Error> {
             cm(0.5)?,
             cm(0.95)?
         );
-        // The linear criteria at the muzzle and at the target. No pitch
-        // damping table is given here, so the dynamic criterion cannot be
-        // formed: it is reported as not evaluated, which is not the same
-        // as none flagged.
+        // The modified point-mass model rejects a sample whose gyroscopic
+        // stability factor is 1 or less, so such samples are among the
+        // rejected ones and the gyroscopic count of the flags is zero by
+        // construction: it is not printed. No pitch damping table is
+        // given here, so the dynamic criterion cannot be formed: it is
+        // reported as not evaluated, which is not the same as none flagged.
         let count = |flagged: Option<usize>| {
             flagged.map_or_else(|| "not evaluated".to_string(), |n| n.to_string())
         };
-        println!("  samples the model rejected: {}", result.failures.len());
         println!(
-            "  linear theory, samples flagged: gyroscopic {}; dynamic {}",
-            count(result.gyroscopically_unstable_samples),
+            "  samples the model rejected, gyroscopically unstable ones included: {}",
+            result.failures.len()
+        );
+        println!(
+            "  dynamic stability criterion of the linear theory, samples flagged: {}",
             count(result.dynamically_unstable_samples)
         );
         let budget = analysis.error_budget()?;

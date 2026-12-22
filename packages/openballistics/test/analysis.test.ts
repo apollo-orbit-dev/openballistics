@@ -354,6 +354,10 @@ describe("uncertain coefficient tables", () => {
     expect(bad({ scale: "relative", profile: 0.1, deviate: { kind: "uniform", low: 1, high: 1 } })).toThrow(
       InvalidInputError,
     );
+    // Finite bounds whose difference is not (3.4e308).
+    expect(
+      bad({ scale: "relative", profile: 0.1, deviate: { kind: "uniform", low: -1.7e308, high: 1.7e308 } }),
+    ).toThrow(InvalidInputError);
     // A table the spin description does not have.
     expect(() =>
       nominalImpact(analysis([{ members: [{ coefficient: "pitchDamping", uncertainty: { scale: "absolute", profile: 1 } }] }])),

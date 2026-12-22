@@ -735,7 +735,10 @@ there. That holds for this form only. With the Lieske–Reiter or Bradley
 yaw of repose and a Magnus force or Magnus moment table (which enter
 those forms beside the overturning moment), with a yaw-dependent table,
 or in the six-degree-of-freedom model, the path does not depend on the
-ratio alone, and a common factor changes it.
+ratio alone, and a common factor changes it. Even where the path is
+unchanged, a common factor changes the overturning moment coefficient and
+with it the gyroscopic stability factor, hence which samples the model
+rejects and which are flagged.
 
 Sources of figures the library offers, each with its assumptions in its
 documentation:
@@ -797,12 +800,17 @@ the two is not flagged. A criterion that cannot be formed is reported as
 not evaluated, not as passed: `gyroscopically_unstable_samples` and
 `dynamically_unstable_samples` are `None` (absent in JavaScript) then, and
 the dynamic criterion needs pitch damping and Magnus moment tables, which
-measured data often lack. A flag reports the linear criterion, not a
-failed trajectory: for a bullet whose measured zero-yaw coefficients put
-the dynamic stability factor outside the stable band, and which flies
-with a small limit-cycle yaw (as McCoy describes for the .308 in, 168
-grain match bullet, *Modern Exterior Ballistics*, §9.5, Example 9.1),
-essentially every sample is flagged.
+measured data often lack. The modified point-mass model itself rejects a
+gyroscopic stability factor of 1 or less, so there such a sample is a
+failure and the gyroscopic count is zero by construction (or not
+evaluated); only the point-mass and six-degree-of-freedom models can
+give a positive one. A flag reports the linear criterion, not a failed
+trajectory, and a bullet can fail it in every sample and still fly: in
+McCoy's example of the .308 in, 168 grain match bullet (*Modern Exterior
+Ballistics*, §10.11) the gyroscopic stability factor is 1.70 where the
+dynamic stability factor of 0.1147 asks for more than 4.6, and the slow
+mode of its six-degree-of-freedom trajectory grows to a limit cycle that
+McCoy attributes to the nonlinear Magnus moment (§9.5, Example 9.1).
 
 Sensitivities to a coefficient term are the change of the impact per
 standard deviation of the term's random deviate (1 for a normal deviate,
@@ -1155,15 +1163,26 @@ serve `examples/typescript` and open `browser.html` to run it in a browser.
   ballistic-coefficient scale is. The stability flags of an analysis look
   at the muzzle and the target only, with zero-yaw coefficients.
 - A sensitivity is a derivative, and a table with the shape-preserving
-  cubic interpolation has points without one: where two neighbouring
-  nodes are equal and a term moves one against the other (an independent,
-  non-constant or absolute term), the slope of the curve responds
-  differently on the two sides. The central difference there is the mean
-  of the two one-sided derivatives, the sensitivity's difference check is
-  half their difference (as large as the asymmetry, where at a smooth
-  point it is about a millionth of the second-order variation), and the
-  error budget row built from it is unreliable. Tables with linear
-  interpolation have no such points.
+  cubic interpolation has points without one: wherever a rule for the
+  slope of the curve at a node switches, the curve responds differently
+  to a node value on the two sides. That happens at an interior node
+  equal to a neighbour (a zero secant; the slope is zero unless the two
+  secants agree in sign); at an end node equal to its neighbour, or where
+  the slope of the parabola through the three end nodes is zero at the
+  end (the end slope is set to zero when its sign differs from the end
+  secant's); and at an end node whose two secants differ in sign, where
+  that slope equals three times the end secant (its limit). Only the
+  first two need equal nodes, and any term that moves nodes relative to
+  one another (an independent, non-constant or absolute term) can meet
+  one. The central difference there is the mean of the two one-sided
+  derivatives, the sensitivity's difference check is half their
+  difference (as large as the asymmetry, where at a smooth point it is
+  (h/2)|y″|σ², 5 × 10⁻⁴ of the second-order variation for the step
+  h = 10⁻³), and the error budget row built from it is unreliable. The
+  check sees only the step of the difference, ±10⁻³ σ: a switch farther
+  from the centre than that, even well within one σ, is not shown by it,
+  and the comparison of the error budget with a Monte Carlo variance is
+  then the check. Tables with linear interpolation have no such points.
 - The reference projectile data are spark-range measurements at the Mach
   numbers and yaw levels that were fired, with round-to-round scatter and
   mostly one round per node; tables are not extrapolated beyond the

@@ -291,7 +291,8 @@ fn normal_moments(y: &dyn Fn(f64) -> f64) -> (f64, f64, f64) {
 /// approximation, for n = 2000 the upper bound 1 + 5.5 √(2/1999) = 1.174
 /// lies 5.22 standard deviations out (tail 9 × 10⁻⁸) and the lower bound
 /// 5.84 (3 × 10⁻⁹). Each call therefore fails a correct implementation
-/// with probability below 2 × 10⁻⁷.
+/// with probability below 2 × 10⁻⁷. A caller whose values are not of that
+/// kind states its own figure.
 fn check_moments(name: &str, mean: f64, var: f64, exact: (f64, f64, f64), n: usize) {
     let (mu, v, m4) = exact;
     let se_mean = (v / n as f64).sqrt();
@@ -790,6 +791,11 @@ fn a_spin_damping_scale_gives_the_closed_form() {
     //
     // ∂z/∂f = (g/V²) ∫₀ᴿ (R − s) K s h (1 − h²)/(1 + h²)² ds.
     //
+    // and, differentiating once more (d/dh [h (1 − h²)/(1 + h²)²] =
+    // (1 − 6h² + h⁴)/(1 + h²)³),
+    //
+    // ∂²z/∂f² = (g/V²) ∫₀ᴿ (R − s) (K s)² h (1 − 6h² + h⁴)/(1 + h²)³ ds.
+    //
     // No power of h is neglected. Neglected: (g R/V²)² = 2.3e-6 (file
     // header), and the change of the air density over the drop (7e-6 of
     // ρ, hence at most 7e-6 of K and of the derivative): 1e-5 together.
@@ -811,11 +817,16 @@ fn a_spin_damping_scale_gives_the_closed_form() {
     // |K| h₀ R³/6 = 0.48 (3e-11 relative). The test also checks 64 panels
     // against 128, at 1e-10.
     let r = 100.0;
+    // The term's scale sets the step of the difference and nothing else
+    // here (no sample is drawn): a relative scale of 10 makes the two
+    // outer impacts those of f = 1 ± 10⁻³ × 10 = 1 ± 0.01. It is chosen
+    // for the error budget below, not as a plausible uncertainty.
+    let scale = 10.0;
     let spin = test_spin().with_spin_damping(constant_table(-0.01));
     let shot = test_shot(spin, YawOfRepose::Classical);
     let terms = CoefficientUncertainties::new().with(
         CoefficientKind::SpinDamping,
-        CoefficientUncertainty::relative(0.10),
+        CoefficientUncertainty::relative(scale),
     );
     let analysis = UncertaintyAnalysis::new(&shot, target(r), UncertainInputs::new())
         .with_coefficient_uncertainties(terms);
@@ -833,10 +844,17 @@ fn a_spin_damping_scale_gives_the_closed_form() {
         let h = h(s);
         (r - s) * k * s * h * (1.0 - h * h) / ((1.0 + h * h) * (1.0 + h * h))
     };
+    let curvature = |s: f64| {
+        let h = h(s);
+        let q = 1.0 + h * h;
+        (r - s) * (k * s) * (k * s) * h * (1.0 - 6.0 * h * h + h.powi(4)) / (q * q * q)
+    };
     let z = G / (V * V) * simpson_fixed(&path, 0.0, r, 64);
     let dz = G / (V * V) * simpson_fixed(&slope, 0.0, r, 64);
+    let d2z = G / (V * V) * simpson_fixed(&curvature, 0.0, r, 64);
     assert!((G / (V * V) * simpson_fixed(&path, 0.0, r, 128) / z - 1.0).abs() <= 1e-10);
     assert!((G / (V * V) * simpson_fixed(&slope, 0.0, r, 128) / dz - 1.0).abs() <= 1e-10);
+    assert!((G / (V * V) * simpson_fixed(&curvature, 0.0, r, 128) / d2z - 1.0).abs() <= 1e-8);
     let nominal = analysis.nominal_impact().unwrap();
     eprintln!(
         "spin damping: K = {k:e}, K R = {:e}; windage {:e} vs {z:e} (rel {:.2e})",
@@ -847,28 +865,46 @@ fn a_spin_damping_scale_gives_the_closed_form() {
     // The closed form is good to 1e-5 (above); the trajectory to far less.
     assert!((nominal.windage.meters() / z - 1.0).abs() <= 1e-5);
     let s = analysis.sensitivities().unwrap();
-    let expected = 0.10 * dz;
+    let expected = scale * dz;
+    let expected_check = 0.5e-3 * scale * scale * d2z.abs();
     let got = s[0].windage_per_standard_deviation.meters();
     let check = s[0].windage_difference_check.meters();
     eprintln!(
         "spin damping: windage per σ {got:e} vs {expected:e} (rel {:.2e}); difference check \
-         {check:e} (rel {:.2e})",
+         {check:e} vs {expected_check:e} (difference {:.2e} of the value; check/value {:.2e})",
         got / expected - 1.0,
+        (check - expected_check) / got.abs(),
         check / got.abs()
     );
-    assert!(expected < 0.0 && expected.abs() < 1e-6);
-    // A weak effect: the two impacts of the central difference are
-    // 2 × 10⁻³ × 7.4e-7 m = 1.5e-9 m apart. An error ε in each impact is an
-    // error of up to 2ε/1.5e-9 in the derivative, and of up to 4ε/1.5e-9
-    // in the module's difference check, which is the second difference
-    // of the same three impacts over the same step (the true second
-    // difference is 10⁻⁶ of the curvature term and negligible). The
-    // check is therefore asserted first, at 1e-4 of the value (ε below
-    // 3.7e-14 m, a twenty-fifth of the position tolerance of 1e-12 m,
-    // which bounds each step and not the whole path), and the value is
-    // then held to the same 1e-4, ten times the closed form's own 1e-5.
-    assert!(check <= 1e-4 * got.abs());
-    assert!((got / expected - 1.0).abs() <= 1e-4);
+    assert!(expected < 0.0 && expected.abs() < 1e-4);
+    // Error budget. The two outer impacts are 2 × 10⁻³ × 7.3e-5 m =
+    // 1.5e-7 m apart (with the scale of 0.1 that a plausible uncertainty
+    // would have, they would be 1.5e-9 m apart, and the derivative limited
+    // by integration error near 3e-5 of itself).
+    //
+    // - Integration error ε in each impact: up to 2ε/1.5e-7 of the
+    //   derivative, and up to 4ε/1.5e-7 of the derivative in the module's
+    //   difference check, which is the second difference of the same
+    //   three impacts over the same step. ε is not known beforehand (the
+    //   position tolerance of 1e-12 m bounds each step and not the whole
+    //   path), so it is measured: the check must equal its own closed
+    //   form, (h/2) |∂²z/∂f²| σ² with the half-step h = 10⁻³ and σ the
+    //   scale, which is 5 × 10⁻⁴ × σ |∂²z/∂f²|/|∂z/∂f| = 6.2e-5 of the value
+    //   (not 10⁻⁶ of anything: 10⁻⁶ is h², the order of the truncation
+    //   error below). Asserted to 1e-5 of the value: ε ≤ 3.7e-13 m, and
+    //   the derivative then has at most 5e-6 from this cause.
+    // - Truncation of the central difference: (hσ)²/6 × |∂³z/∂f³|/|∂z/∂f|
+    //   ≤ (0.01)²/6 × (K R)² = 1e-8.
+    // - The closed form itself: 1e-5 (above).
+    //
+    // Together 1.5e-5; asserted at 2e-5.
+    assert!(
+        (check / expected_check - 1.0).abs() <= 0.1,
+        "{check} {expected_check}"
+    );
+    assert!((expected_check / expected.abs() - 6.2e-5).abs() <= 1e-6);
+    assert!((check - expected_check).abs() <= 1e-5 * got.abs());
+    assert!((got / expected - 1.0).abs() <= 2e-5);
 }
 
 #[test]
@@ -2039,14 +2075,20 @@ fn full_and_independent_correlation_are_told_apart() {
     // variance ratio with n − 1 degrees of freedom each is close to
     // normal with standard deviation e = √(2/(n−1) + 2/(n−1)) = 0.03163.
     //
-    // False failure: accepted within 5.5 e = 0.1740 (two-sided normal tail
-    // 3.8 × 10⁻⁸; the distribution of the logarithm of an F ratio with
-    // equal degrees of freedom is symmetric).
+    // False failure: accepted within 5.5 e = 0.1739 (two-sided normal tail
+    // 3.80 × 10⁻⁸; by the F distribution with 3999 and 3999 degrees of
+    // freedom itself, which the ratio of two sample variances of normal
+    // parents has exactly, 3.88 × 10⁻⁸; the distribution of the logarithm
+    // of an F ratio with equal degrees of freedom is symmetric).
     //
-    // Power: the test accepts ratios from ρ e^(−0.174) = 0.4217 to
-    // ρ e^(0.174) = 0.5972. A ratio wrong by a factor of
-    // e^(0.174 + 3.09 × 0.03163) = e^0.2717 = 1.31 either way is rejected
-    // with probability 0.999. The two confusions this is for are far
+    // Power: the test accepts ratios from ρ e^(−0.1739) = 0.4217 to
+    // ρ e^(0.1739) = 0.5971. By the normal approximation a ratio wrong by
+    // a factor of e^(0.1739 + 3.09 × 0.03163) = e^0.2717 = 1.3122 either
+    // way is rejected with probability 0.999; by the F distribution the
+    // factor is 1.3122 too (the probabilities for the factors 1.31, 1.312
+    // and 1.313 are 0.99881, 0.99898 and 0.99906; computed from the
+    // regularised incomplete beta function). The claim made is the factor
+    // 1.313. The two confusions this is for are far
     // outside: a ratio of 1 (independent treated as full, or the reverse)
     // is ln(1/ρ) = 0.690 away, (0.690 − 0.174)/0.03163 = 16 standard
     // deviations beyond the band; a ratio of 0.25 (the two deviates
@@ -2091,7 +2133,7 @@ fn full_and_independent_correlation_are_told_apart() {
     // The stated separations.
     assert!(((1.0 / rho).ln() - 5.5 * e) / e > 16.0);
     assert!(((rho / 0.25).ln() - 5.5 * e) / e > 16.0);
-    assert!(5.5 * e + 3.09 * e <= 1.31_f64.ln() + 2e-3);
+    assert!(5.5 * e + 3.09 * e <= 1.313_f64.ln());
 }
 
 /// Mean, variance and fourth central moment of y(U₁, U₂) for independent
@@ -2131,8 +2173,28 @@ fn a_shared_deviate_is_drawn_once_and_separate_terms_twice() {
     // the integrand is analytic and Gaussian-damped, and the result is
     // checked here against step 0.1 to 10⁻⁹; 1 + 0.05u₂ ≥ 0.57 over the
     // range). The sample variance of n = 2000 windages is accepted within
-    // 5.5 standard errors e = √((μ₄ − σ⁴)/n)/σ² (`check_moments`: false
-    // failure below 2 × 10⁻⁷). With e = 0.032 the band is ±17.6 %, and a
+    // 5.5 standard errors e = √((μ₄ − σ⁴)/n)/σ² (`check_moments`).
+    //
+    // False failure. This parent is not normal (a ratio of two normal
+    // variables: skewness 0.216, kurtosis 3.110, standardised sixth
+    // central moment 17.20, all from the quadrature and asserted below),
+    // so the figure of `check_moments` does not apply as it stands. The
+    // sample variance is, to the order 1/n = 5e-4 of itself, the mean of
+    // the n values Y = (z − μ)²/σ², which have the variance κ − 1 = 2.110
+    // and the third central moment m₆ − 3κ + 2 = 9.873: its skewness is
+    // 9.873/(2.110^1.5 √2000) = 0.07205 (a normal parent gives √(8/n) =
+    // 0.0632). A χ² variable with ν degrees of freedom has the skewness
+    // √(8/ν); the one matched in skewness, ν = 8/0.07205² = 1540.9
+    // (rounded down to 1540, the more skewed side), puts 1.1 × 10⁻⁷ outside ±5.5 of its standard deviations
+    // (computed below by quadrature; nearly all of it above). The mean
+    // has the skewness 0.216/√2000 = 0.0048 and 3.8 × 10⁻⁸ outside its
+    // band (the same matching gives 2.2 × 10⁻⁸ above and 1.7 × 10⁻⁸
+    // below). Together about 1.5 × 10⁻⁷. That is an approximation matched
+    // in three moments, not a bound; the claim made is that the false
+    // failure probability is below 10⁻⁶, which leaves a factor of six for
+    // the error of the approximation.
+    //
+    // Power. With e = 0.032 the band is ±17.9 %, and a
     // defect of the variance by the factor 1 + δ is detected with
     // probability 0.999 for |δ| ≥ 5.5 e + 3.09 (1 + δ) e, that is for
     // δ ≥ 8.59 e/(1 − 3.09 e) = 0.31 or δ ≤ −8.59 e/(1 + 3.09 e) = −0.25
@@ -2185,6 +2247,40 @@ fn a_shared_deviate_is_drawn_once_and_separate_terms_twice() {
     let e = ((exact.2 - exact.1 * exact.1) / n as f64).sqrt() / exact.1;
     assert!((e - 0.032).abs() <= 1e-3, "{e}");
     eprintln!("power (iii): e = {e:.5}");
+    // The moments of the false-failure figure above.
+    let phi = |u: f64| (-0.5 * u * u).exp() / (2.0 * PI).sqrt();
+    let central = |power: i32| {
+        simpson_fixed(
+            &|v| {
+                phi(v)
+                    * simpson_fixed(
+                        &|u| (z(u, v) - exact.0).powi(power) * phi(u),
+                        -8.5,
+                        8.5,
+                        340,
+                    )
+            },
+            -8.5,
+            8.5,
+            340,
+        )
+    };
+    let sd = exact.1.sqrt();
+    let skewness = central(3) / sd.powi(3);
+    let kurtosis = exact.2 / (exact.1 * exact.1);
+    let sixth = central(6) / sd.powi(6);
+    assert!((skewness - 0.216).abs() <= 1e-3, "{skewness}");
+    assert!((kurtosis - 3.110).abs() <= 1e-3, "{kurtosis}");
+    assert!((sixth - 17.20).abs() <= 1e-2, "{sixth}");
+    let skewness_of_variance =
+        (sixth - 3.0 * kurtosis + 2.0) / ((kurtosis - 1.0).powf(1.5) * (n as f64).sqrt());
+    assert!((skewness_of_variance - 0.0720).abs() <= 1e-4);
+    let nu = (8.0 / (skewness_of_variance * skewness_of_variance)).floor();
+    assert_eq!(nu, 1540.0);
+    let half_band = 5.5 * (2.0 * nu).sqrt();
+    let outside = chi_square_outside(nu as u32, nu - half_band, nu + half_band);
+    eprintln!("power (iii): matched chi-square, {nu} degrees of freedom, outside {outside:.3e}");
+    assert!(outside > 1.0e-7 && outside < 1.2e-7, "{outside}");
     assert!(0.32 >= 5.5 * e + 3.09 * 1.32 * e && 0.26 >= 5.5 * e + 3.09 * 0.74 * e);
     let started = std::time::Instant::now();
     let mc = monte_carlo(&separate, n, 305).unwrap();
@@ -2202,7 +2298,8 @@ fn a_kink_of_the_cubic_interpolation_shows_in_the_difference_check() {
     // The shape-preserving cubic interpolation takes its slope at a node
     // from the secants on its two sides: their weighted harmonic mean when
     // they agree in sign, zero when they do not (the library's documented
-    // rule, after Fritsch and Carlson). The lift table here has two equal
+    // rule: the slope formula of Fritsch and Butland, 1984, which meets
+    // the monotonicity condition of Fritsch and Carlson, 1980). The lift table here has two equal
     // neighbouring nodes, at Mach 1.8 and 2.0, so the secant between them
     // is zero at the centre. Raising the node at Mach 2.0 makes that
     // secant positive, like the next one: the slope at Mach 2.0 is then a
@@ -2218,7 +2315,8 @@ fn a_kink_of_the_cubic_interpolation_shows_in_the_difference_check() {
     // central difference gives (s₊ + s₋)/2, and the second difference of
     // the same three impacts gives |s₊ − s₋|/2: the module's difference
     // check is then of the size of the value itself and not, as at a
-    // smooth point, 10⁻⁶ of it.
+    // smooth point, (h/2)|y″|σ² with h = 10⁻³: 5 × 10⁻⁴ of the second-order
+    // variation |y″|σ².
     //
     // Expected values: the three impacts are computed here directly, from
     // tables built with the node at Mach 2.0 changed by hand by
@@ -2314,6 +2412,150 @@ fn a_kink_of_the_cubic_interpolation_shows_in_the_difference_check() {
     assert!(check <= 1e-3 * value.abs());
 }
 
+/// The shape-preserving cubic of a four-node table in its first interval,
+/// written here from the published rule (the library's documentation of
+/// its monotone-cubic interpolation, after Fritsch and Butland, 1984, and
+/// Fritsch and Carlson, 1980) and not taken from the library:
+///
+/// - secants δᵢ = (yᵢ₊₁ − yᵢ)/hᵢ with hᵢ = xᵢ₊₁ − xᵢ;
+/// - end slope: that of the parabola through the first three nodes,
+///   d₀ = ((2h₀ + h₁) δ₀ − h₀ δ₁)/(h₀ + h₁); zero if its sign differs
+///   from δ₀'s (or either is zero); limited to 3δ₀ if δ₀ and δ₁ differ in
+///   sign and |d₀| > 3|δ₀|;
+/// - interior slope at the second node: zero if δ₀ δ₁ ≤ 0, otherwise the
+///   weighted harmonic mean (w₁ + w₂)/(w₁/δ₀ + w₂/δ₁) with w₁ = 2h₁ + h₀
+///   and w₂ = h₁ + 2h₀;
+/// - the cubic Hermite polynomial on [x₀, x₁] with those two slopes.
+fn first_interval_of_the_monotone_cubic(nodes: &[(f64, f64); 4], x: f64) -> f64 {
+    let (h0, h1) = (nodes[1].0 - nodes[0].0, nodes[2].0 - nodes[1].0);
+    let (s0, s1) = (
+        (nodes[1].1 - nodes[0].1) / h0,
+        (nodes[2].1 - nodes[1].1) / h1,
+    );
+    let mut d0 = ((2.0 * h0 + h1) * s0 - h0 * s1) / (h0 + h1);
+    if d0 * s0 <= 0.0 {
+        d0 = 0.0;
+    } else if s0 * s1 < 0.0 && d0.abs() > 3.0 * s0.abs() {
+        d0 = 3.0 * s0;
+    }
+    let d1 = if s0 * s1 <= 0.0 {
+        0.0
+    } else {
+        let (w1, w2) = (2.0 * h1 + h0, h1 + 2.0 * h0);
+        (w1 + w2) / (w1 / s0 + w2 / s1)
+    };
+    let t = (x - nodes[0].0) / h0;
+    assert!((0.0..=1.0).contains(&t));
+    let (t2, t3) = (t * t, t * t * t);
+    (2.0 * t3 - 3.0 * t2 + 1.0) * nodes[0].1
+        + (t3 - 2.0 * t2 + t) * h0 * d0
+        + (-2.0 * t3 + 3.0 * t2) * nodes[1].1
+        + (t3 - t2) * h0 * d1
+}
+
+#[test]
+fn a_kink_of_an_end_slope_shows_without_equal_nodes() {
+    // A lift table of four distinct, increasing nodes,
+    // (0, 2), (4, 2.25), (8, 3), (12, 3.25): secants δ₀ = 1/16 and
+    // δ₁ = 3/16, all widths 4. The end slope of the shape-preserving cubic
+    // is that of the parabola through the first three nodes,
+    // ((2h₀ + h₁) δ₀ − h₀ δ₁)/(h₀ + h₁) = (12/16 − 12/16)/8 = 0 here, and it
+    // is set to zero when its sign differs from δ₀'s. Lowering the third
+    // node by Δ lowers δ₁ and gives the slope +Δ/8; raising it would give
+    // −Δ/8, which is replaced by zero. The flight is in the first
+    // interval (Mach 2.35, constant without drag), where the curve also
+    // depends on the third node through the slope at the second node
+    // (the harmonic mean 2 δ₀ δ₁/(δ₀ + δ₁) for equal widths, whose
+    // derivative in the node is (1/4) × 2 (δ₀/(δ₀ + δ₁))² = 1/32). With
+    // the Hermite basis functions t(1 − t)² and −t²(1 − t) of the two
+    // slopes, times the width 4, at t = 2.351/4 = 0.588 (0.0999 and
+    // −0.1424): the derivative of C_Lα in the third node is
+    // 4 × (0.0999 × (−1/8) − 0.1424/32) = −0.0677 below and
+    // 4 × (−0.1424/32) = −0.0178 above, a ratio of 3.8. (At t = 1/2 the
+    // two are −5/64 and −1/64.) No two nodes are equal.
+    //
+    // Expected values: C_Lα at the flight Mach number from the function
+    // above, for the third node at 3 and at 3 ± 10⁻³ (the module's step
+    // of 10⁻³ standard deviations of the deviate times the profile, 1
+    // here: the profile only sets the step, and is not meant as a
+    // plausible uncertainty); the windage from the closed form of the
+    // file header, [x/(1 + x²)] D with x proportional to C_Lα; and the
+    // documented formulas σ(y₊ − y₋)/(x₊ − x₋) and
+    // σ|y₊ − 2y₀ + y₋|/(x₊ − x₋) with σ = 1 and x₊ − x₋ = 2 × 10⁻³.
+    //
+    // Error budget, relative to the value: the closed form, (g R/V²)² =
+    // 2.1e-5 at 300 m; integration error ε in impacts 3.4e-7 m apart
+    // (C_Lα changes by (0.0677 + 0.0178) × 10⁻³ = 8.6e-5 between the outer
+    // two, and the windage by h₀ D/2 = 0.01166 × 0.6895/2 = 4.02e-3 m per
+    // unit of C_Lα, the table value of the header's h₀ being 2), 2ε/3.4e-7
+    // in the value and 4ε/3.4e-7 in the check, 5.9e-6 and 1.2e-5 for
+    // ε = 1e-12 m. Together below 3.3e-5; asserted at 5e-5.
+    let r = 300.0;
+    let nodes = [(0.0, 2.0), (4.0, 2.25), (8.0, 3.0), (12.0, 3.25)];
+    let a0 = StandardAtmosphere::new()
+        .air_at(Length::from_meters(0.0))
+        .unwrap()
+        .speed_of_sound
+        .meters_per_second();
+    let mach = V / a0;
+    assert!(mach > 2.3 && mach < 2.4);
+    let impact = |change: f64| {
+        let mut changed = nodes;
+        changed[2].1 += change;
+        windage(
+            h0(
+                first_interval_of_the_monotone_cubic(&changed, mach),
+                OVERTURNING,
+            ),
+            r,
+        )
+    };
+    let step = 1e-3;
+    let (plus, centre, minus) = (impact(step), impact(0.0), impact(-step));
+    let expected_value = (plus - minus) / 2e-3;
+    let expected_check = (plus - 2.0 * centre + minus).abs() / 2e-3;
+    let one_sided_ratio = (centre - minus) / (plus - centre);
+    // The figures of the comment, from the same evaluation.
+    assert!((plus - minus).abs() > 3.3e-7 && (plus - minus).abs() < 3.6e-7);
+    assert!((one_sided_ratio - 3.8).abs() <= 0.05, "{one_sided_ratio}");
+
+    let lift = CoefficientTable::with_interpolation(&nodes, Interpolation::MonotoneCubic).unwrap();
+    let shot = test_shot(test_spin().with_lift_force(lift), YawOfRepose::Classical);
+    let knots: Vec<(f64, f64)> = nodes.iter().map(|&(mach, _)| (mach, 1.0)).collect();
+    let analysis = UncertaintyAnalysis::new(&shot, target(r), UncertainInputs::new())
+        .with_coefficient_uncertainties(CoefficientUncertainties::new().with(
+            CoefficientKind::LiftForce,
+            CoefficientUncertainty::absolute_profile(
+                MachProfile::knots(&knots),
+                MachCorrelation::Independent,
+            ),
+        ));
+    let s = analysis.sensitivities().unwrap();
+    assert_eq!(s.len(), 4);
+    assert_eq!(
+        s[2].input,
+        Input::CoefficientTerm {
+            term: 0,
+            knot: Some(2)
+        }
+    );
+    let value = s[2].windage_per_standard_deviation.meters();
+    let check = s[2].windage_difference_check.meters();
+    eprintln!(
+        "end kink: value {value:e} vs {expected_value:e} (rel {:.2e}), check {check:e} vs \
+         {expected_check:e} (difference {:.2e} of the value); check/value {:.3}; one-sided \
+         slopes in the ratio {one_sided_ratio:.3}",
+        value / expected_value - 1.0,
+        (check - expected_check) / value.abs(),
+        check / value.abs()
+    );
+    assert!(expected_value < 0.0);
+    assert!((value / expected_value - 1.0).abs() <= 5e-5);
+    assert!((check - expected_check).abs() <= 5e-5 * value.abs());
+    // (3.8 − 1)/(3.8 + 1) = 0.58 of the value: no single derivative.
+    assert!(check >= 0.5 * value.abs());
+}
+
 // ---------------------------------------------------------------------
 // Serialization.
 // ---------------------------------------------------------------------
@@ -2406,6 +2648,15 @@ fn coefficient_uncertainties_serialize_and_validate_on_deserialization() {
             r#"{"Uniform":{"low":1.0,"high":1.0}}"#,
         ),
         "low < high",
+    );
+    // Finite bounds whose difference overflows (3.4e308).
+    refused(
+        uncertainty(
+            r#"{"Constant":0.05}"#,
+            "Full",
+            r#"{"Uniform":{"low":-1.7e308,"high":1.7e308}}"#,
+        ),
+        "finite width",
     );
     // Terms: no member; a shared member independent across Mach number;
     // members with different deviates.
