@@ -113,6 +113,13 @@ source and every numerical step under error control.
   (`openballistics::estimation::spin73`, experimental): a partial port of
   SPIN-73 (Picatinny Arsenal Technical Report 4588, 1973), as a separately
   named option that nothing uses by default.
+- Empirical estimates of the lift force and overturning moment
+  coefficients below Mach 1.2 from geometry
+  (`openballistics::estimation::moore72`, experimental): a partial port of
+  the normal-force routine of F. G. Moore's NWL Technical Report TR-2796
+  (1972), for bodies with a meplat, a cylinder and a conical boattail, as
+  a separately named option that nothing uses by default. A rough estimate
+  for small arms.
 - Reference projectile data (the separate crate `openballistics-data`):
   the spark-range measurements of ten 7.62 mm, caliber .50 and 5.56 mm
   projectiles (one of them, the APIT M20, in two tracer states) from
@@ -565,6 +572,135 @@ console.log(estimate.nodes[0], estimate.availableMachRanges.pitchDamping);
 const spinDamping = spin73CoefficientTable(geometry, "spinDamping");
 ```
 
+### Lift and overturning moment estimates below Mach 1.2 (Moore 1972)
+
+`estimation::moore72::estimate_coefficients` (experimental) estimates, at
+zero yaw and from Mach 0 to 1.18, the normal-force coefficient slope of a
+body, its centre of pressure and the pitching moment slope about the nose,
+and from them the two tables this library's spin-dependent models use: the
+overturning moment coefficient about the centre of gravity and the lift
+force coefficient. It is a partial port of the empirical normal-force
+routine (`NORMFO`) of the program listed in F. G. Moore, *Body Alone
+Aerodynamics of Guided and Unguided Projectiles at Subsonic, Transonic and
+Supersonic Mach Numbers*, NWL Technical Report TR-2796, U.S. Naval Weapons
+Laboratory (November 1972).
+
+**This is an empirical fit to artillery shells published in 1972, not a
+physical model**: a fitted nose term, and afterbody and boattail terms read
+from tables drawn through data for a few shells of 5 inch to 175 mm.
+Nothing in the library uses it by default; it acts only where you call it
+and pass its tables on. Results are approximate and must be verified before
+any real-world use.
+
+What is offered, and what is not. The estimator is offered for one class
+of body: a nose that starts at a flat meplat and rises to the cylinder, one
+cylindrical afterbody (at most 8 calibres), and one conical boattail. That
+is the class of the one sample case the report prints, against which the
+port is checked. A `Moore72Geometry` is built from an exact `Profile`
+(`from_profile`), from the drag estimator's `ProjectileGeometry`
+(`from_geometry`), from a table of points (`from_points`), or from the
+numbers the method reads (`new`). Any other body is refused with
+`Error::Moore72GeometryWithheld`, which names what was found: a
+sharp-pointed nose, a rounded nose cap, a nose of more than one segment, no
+boattail, no cylinder, a flare, a boattail that is not one cone or is
+shallower than one degree, a rotating band or any other step. Nothing is
+estimated in their place. Also not given: anything above Mach 1.18, the
+drag, any dependence on yaw, and every coefficient that depends on spin or
+pitching rate.
+
+The two conversions from the report's output are exact. The overturning
+moment about the centre of gravity is the moment about the nose plus the
+normal force times the distance of the centre of gravity from the nose.
+The lift force slope at zero yaw is C_Lα = C_Nα − C_D0, with C_D0 from
+**your own drag model**, which `lift_force_table` takes as an argument and
+which must cover Mach 0 to 1.18. The drag coefficient is 10 to 30 % of the
+normal-force slope, so a lift table depends on the drag model to that
+extent.
+
+Two deliberate departures from the printed listing, both documented with
+their size in the module:
+
+- One table entry is printed without its decimal point (`115`, between 0
+  and 0.16). The library uses 0.115, which fits the neighbouring entries
+  and the report's figure. The report's own sample output is reproduced
+  only if the program ran with that entry acting as about zero, so for an
+  afterbody shorter than 1.5 calibres the library differs from the program
+  as it ran: by at most 0.0005 in the normal-force slope for the report's
+  sample body, and by up to 0.115 (about 7 %) at Mach 0.8 for an afterbody
+  of half a calibre or less.
+- The nose volume and the slope at the end of the nose are exact, instead
+  of coming from the program's grid of body points, so the result has no
+  mesh parameter. For the report's sample body the pitching moment slope
+  differs by 0.0001 to 0.0011.
+
+A rule of the method to know: it takes one degree off the boattail angle
+and limits the result to five degrees. A boattail steeper than about six
+degrees, which is every usual small-arms boattail, is computed as one of
+five whatever its angle, and the estimate carries a
+`BoattailAngleLimited` warning.
+
+Accuracy. The report gives no error statistics for this routine. In words
+it claims force coefficients to about ninety percent or better for most
+configurations (pp. 23 and 26) and calls the agreement for its 5 inch
+shells fair (p. 24); those are statements about artillery shells. Compared
+for this library with the spark-range measurements of six small-arms
+bullets in `openballistics-data` (three 7.62 mm, three caliber .50), with
+bodies taken from the reports' sketches, the estimate relative to the
+measurement is:
+
+| Coefficient | Mach | Points | Mean | Rms | Range |
+|---|---|---|---|---|---|
+| Lift force slope | 0.55 to 1.05 | 12 | 0 % | 14 % | −33 % to +20 % |
+| Lift force slope | 1.05 to 1.16 | 7 | −19 % | 21 % | −36 % to −7 % |
+| Overturning moment slope | 0.55 to 1.05 | 16 | +6 % | 11 % | −7 % to +27 % |
+| Overturning moment slope | 1.05 to 1.16 | 7 | +23 % | 24 % | +13 % to +36 % |
+
+So for small arms this is a **rough estimate**: within about 10 to 15 %
+below Mach 1.05, and biased above it, where the overturning moment is too
+high (which makes a computed gyroscopic stability factor too low by the
+same proportion) and the lift too low. Six bullets are a small sample and
+these figures are not a calibrated error distribution. Every estimate
+carries an `AboveSampleMachSpan` warning, because above Mach 1.05 no
+printed result of the report checks the port either. **Where measured
+coefficients exist, use them.**
+
+```rust
+use openballistics::drag::{G7Drag, Interpolation};
+use openballistics::estimation::moore72::{Moore72Geometry, estimate_coefficients};
+use openballistics::estimation::{Curvature, Profile};
+use openballistics::units::Length;
+
+fn main() -> Result<(), openballistics::Error> {
+    // A secant-ogive nose from a meplat, a cylinder and a boattail.
+    let d = Length::from_millimeters(7.82);
+    let profile = Profile::builder(0.0 * d, 0.09 * d)
+        .arc_to(2.16 * d, 0.5 * d, 7.0 * d, Curvature::Convex)
+        .line_to(3.45 * d, 0.5 * d)
+        .line_to(4.19 * d, 0.3762 * d)
+        .build()?;
+    // Centre of gravity 2.39 calibres aft of the meplat.
+    let geometry = Moore72Geometry::from_profile(&profile, 2.39 * d)?;
+    let estimate = estimate_coefficients(&geometry);
+    let overturning_moment = estimate.overturning_moment_table(Interpolation::Linear)?;
+    // The lift needs the drag model of the trajectory.
+    let lift_force = estimate.lift_force_table(&G7Drag::new(), Interpolation::Linear)?;
+    println!("{} {}", overturning_moment.coefficient(0.9)?, lift_force.coefficient(0.9)?);
+    Ok(())
+}
+```
+
+The tables cover Mach 0 to 1.18 and are never extrapolated: a trajectory
+that needs them above Mach 1.18 fails with an out-of-range error unless
+you join them with tables from another source there. Between the Mach
+numbers of the estimate (`moore72::MACH_NUMBERS`, every 0.0025 and closer
+near Mach 1) a table gives this library's interpolation, within 0.001 of
+the method itself; `coefficients_at` evaluates the method at any Mach
+number. `Moore72Estimate::apply_to` puts the tables into a
+`SpinProperties`, only the ones you name. With the SPIN-73 estimates this
+covers the tables of the modified point-mass model for a flight that stays
+below Mach 1.18; the `moore72_coefficients` example shows the combination
+and lists what is still lacking.
+
 ### Reference projectile data
 
 The crate `openballistics-data` holds the measurements of three reports by
@@ -963,6 +1099,7 @@ cargo run --example hit_probability
 cargo run --example drag_estimate
 cargo run --example mass_properties
 cargo run --example spin73_coefficients
+cargo run --example moore72_coefficients
 cargo run -p openballistics-data --example reference_data
 cargo run -p openballistics-data --example spin_drift_band
 ```
@@ -1059,6 +1196,23 @@ serve `examples/typescript` and open `browser.html` to run it in a browser.
   are checked against the tables of the NIST Digital Library of
   Mathematical Functions, and doubling the number of nodes or panels
   changes nothing beyond rounding.
+- The Moore 1972 estimates are checked against the one sample case with
+  normal-force output that NWL TR-2796 prints (Appendix B, pp. B-52 and
+  B-53: thirty values at six Mach numbers from 0.5 to 1.05), to half a
+  unit of the last printed digit, in three separate groups. Ten values
+  depend on neither departure from the listing and are reproduced by the
+  public functions. Thirteen depend on the program's grid of body points
+  and are reproduced by a replica of that grid kept in the tests. Seven
+  are reproduced only with the table entry that is printed without its
+  decimal point set to zero, as the program evidently ran; the tests
+  reproduce them under that condition and record that the value the
+  library uses misses them by up to 0.0017. The estimates are also
+  checked against hand calculation where every table lookup falls on a
+  tabulated value, the geometry against closed forms for cones and
+  ogives, and the tables against the method evaluated between their Mach
+  numbers. The comparison with measured small-arms coefficients given
+  above is kept as a test in `openballistics-data`; its bounds record the
+  disagreement found and are not a statement of accuracy.
 - The SPIN-73 estimates are checked against the sample outputs printed in
   Picatinny Arsenal TR 4588 (its Tables 4 to 14), to the three printed
   decimals. Many digits of the inputs echoed on those printouts are
@@ -1190,6 +1344,17 @@ serve `examples/typescript` and open `browser.html` to run it in a browser.
   reports are given as illegible, and the caliber .50 nodes are not
   reduced to zero yaw. They do not include a drag model, spin damping,
   Magnus force or pitch damping tables.
+- The Moore 1972 estimates (`estimation::moore72`) are an empirical fit of
+  1972 to a few artillery shells, with no error statistics in the report.
+  They exist only from Mach 0 to 1.18, at zero yaw, and only for a body
+  with a meplat, one cylinder and one conical boattail without a rotating
+  band or step; every other body is refused. Against measurements of six
+  small-arms bullets they were within about 10 to 15 % below Mach 1.05,
+  and from Mach 1.05 to 1.16 the lift was about 19 % low and the
+  overturning moment about 23 % high on average. A boattail steeper than
+  about six degrees is computed as one of five degrees. The lift table
+  depends on the drag model you supply. They do not make a supersonic
+  spin-dependent trajectory possible from geometry alone.
 - The SPIN-73 estimates (`estimation::spin73`) are an empirical fit of
   1973 to firing-range data, with the probable errors its report states
   and no comparison case below 20 mm. They give no Magnus moment for bodies

@@ -10,6 +10,11 @@
 //! named option: nothing in this module or elsewhere uses it unless
 //! called.
 //!
+//! The submodule [`moore72`] (experimental) adds empirical estimates of
+//! the normal-force slope, its centre of pressure, and the lift force and
+//! overturning moment slopes below Mach 1.2. It too is a separately named
+//! option that nothing uses unless called.
+//!
 //! # Mass properties
 //!
 //! [`Body`] computes the mass, centre of gravity and axial and transverse
@@ -107,6 +112,7 @@
 //! any real-world use.
 
 mod mass_properties;
+pub mod moore72;
 pub mod spin73;
 
 use alloc::vec::Vec;

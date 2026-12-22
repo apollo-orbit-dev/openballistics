@@ -1,0 +1,1289 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::float_cmp,
+    clippy::cast_precision_loss
+)]
+
+//! The Moore 1972 normal-force estimator through its public interface.
+//!
+//! Expected values come from three places, each named where it is used:
+//!
+//! - the sample output printed in F. G. Moore, *Body Alone Aerodynamics
+//!   of Guided and Unguided Projectiles at Subsonic, Transonic and
+//!   Supersonic Mach Numbers*, NWL Technical Report TR-2796 (1972),
+//!   Appendix B (input p. B-52, output p. B-53): the Improved 5"/54
+//!   projectile at an angle of attack of 0.5 degree;
+//! - arithmetic done by hand from the listing's statements and tabulated
+//!   values, for a body and Mach numbers at which every table lookup
+//!   falls on a tabulated value;
+//! - closed forms of elementary geometry.
+//!
+//! The cells of the sample output that need the report's own grid of
+//! body points, or its as-executed value of one constant, are tested in
+//! the unit tests of the module, which hold a replica of that grid.
+
+use openballistics::Error;
+use openballistics::drag::{ConstantDrag, DragModel, DragTable, Interpolation};
+use openballistics::estimation::moore72::{
+    MACH_NUMBERS, MACH_RANGE, Moore72Coefficient, Moore72Geometry, Moore72Warning,
+    SAMPLE_MACH_SPAN, coefficients_at, estimate_coefficients,
+};
+use openballistics::estimation::{BoundaryLayer, Curvature, Profile, ProjectileGeometry};
+use openballistics::stability::{CoefficientTable, SpinProperties, Twist};
+use openballistics::units::{Length, Mass, MomentOfInertia};
+
+/// One calibre of the bodies built here.
+const CALIBRE: f64 = 0.1;
+
+fn calibres(value: f64) -> Length {
+    Length::from_meters(value * CALIBRE)
+}
+
+fn diameter() -> Length {
+    calibres(1.0)
+}
+
+// ---------------------------------------------------------------------
+// The report's sample case
+// ---------------------------------------------------------------------
+
+/// The ten body points of the sample input (TR-2796, p. B-52, cards 6 to
+/// 15), calibres: eight along the nose, the end of the cylinder, the
+/// base.
+const SAMPLE_POINTS: [(f64, f64); 10] = [
+    (0.0, 0.0828),
+    (0.3950, 0.1711),
+    (0.7900, 0.2498),
+    (1.1849, 0.3188),
+    (1.5800, 0.3784),
+    (1.9749, 0.4287),
+    (2.3700, 0.4698),
+    (2.7499, 0.5000),
+    (4.1997, 0.5000),
+    (5.2000, 0.3683),
+];
+
+/// The angle of attack of the sample, 0.5 degree, in radians as the
+/// program converts it.
+const SAMPLE_ALPHA: f64 = 0.5 / 57.2958;
+
+fn sample() -> Moore72Geometry {
+    Moore72Geometry::from_points(Length::from_millimeters(127.0), &SAMPLE_POINTS, 8, 2.9).unwrap()
+}
+
+/// Half a unit of the last printed digit, with an allowance for the
+/// `f64` evaluation.
+fn half_unit(decimals: i32) -> f64 {
+    0.5 * 10f64.powi(-decimals) * (1.0 + 1e-6)
+}
+
+#[test]
+fn sample_geometry_is_read_as_the_report_prints_it() {
+    let g = sample();
+    assert!((g.nose_length() - 2.7499).abs() < 1e-15);
+    assert!((g.afterbody_length() - (4.1997 - 2.7499)).abs() < 1e-15);
+    assert!((g.boattail_length() - (5.2 - 4.1997)).abs() < 1e-15);
+    assert!((g.total_length() - 5.2).abs() < 1e-14);
+    assert!((g.base_diameter() - 0.7366).abs() < 1e-15);
+    assert_eq!(g.meplat_diameter(), Some(0.1656));
+    // The boattail of the sample is 7.5 degrees: (0.3683 − 0.5)/1.0003 =
+    // −0.13166; less one degree it is beyond the limit, so −0.0872 is
+    // used, and the effective base radius is 0.5 − 0.0872 × 1.0003 =
+    // 0.41277 (the report's program prints the base radius it replaced
+    // as .4128 in its BODY table).
+    assert!((g.boattail_slope() - -0.131_66).abs() < 5e-6);
+    assert_eq!(g.effective_boattail_slope(), -0.0872);
+    assert!((g.effective_base_diameter() - 2.0 * 0.412_77).abs() < 2e-5);
+}
+
+#[test]
+fn sample_cells_that_depend_on_neither_grid_nor_doubtful_constant() {
+    // TR-2796, p. B-53, FORCE COEFFICIENTS, columns CN and CNAL. The
+    // normal force does not depend on the program's grid of body points.
+    // CN at all six Mach numbers and CNAL at four of them also do not
+    // depend on the second value of the Mach 0.8 afterbody table (whose
+    // decimal point this port restores), at the printed precision.
+    let g = sample();
+    // (Mach, CN, CNAL where it is in this class.)
+    let cells: [(f64, f64, Option<f64>); 6] = [
+        (1.05, 0.0126, Some(1.448)),
+        (1.0, 0.0120, Some(1.372)),
+        (0.95, 0.0116, None),
+        (0.9, 0.0118, None),
+        (0.7, 0.0119, Some(1.366)),
+        (0.5, 0.0120, Some(1.376)),
+    ];
+    for (mach, cn, cnal) in cells {
+        let node = coefficients_at(&g, mach).unwrap();
+        // The program prints CN = CNAL × α.
+        assert!(
+            (node.normal_force_slope * SAMPLE_ALPHA - cn).abs() <= half_unit(4),
+            "CN at Mach {mach}"
+        );
+        if let Some(cnal) = cnal {
+            assert!(
+                (node.normal_force_slope - cnal).abs() <= half_unit(3),
+                "CNAL at Mach {mach}: {}",
+                node.normal_force_slope
+            );
+        }
+        assert!(node.within_sample_mach_span);
+    }
+}
+
+#[test]
+fn sample_moment_and_centre_of_pressure_within_the_two_stated_departures() {
+    // The printed CMAL and XCP/D depend on the program's grid (through
+    // the nose volume) and, at Mach 0.9 and 0.95, on the constant the
+    // program ran with as zero. The public path uses the exact volume of
+    // the report's interpolant of the points and the constant with its
+    // decimal point, so it differs from the print by the known size of
+    // those two departures: at most 0.0016 in the moment slope and 0.0014
+    // calibre in the centre of pressure, to which half a unit of the
+    // printed digit is added (0.0005 and 0.00005).
+    let g = sample();
+    // (Mach, CMAL, XCP/D), p. B-53. The program prints −CM/CN as XCP/D.
+    // Four of these cells have a digit that is not clearly legible in
+    // the available copy (XCP/D at Mach 1.0, 0.9 and 0.7, CMAL at Mach
+    // 0.5); the readings below are those of two independent readers.
+    let cells: [(f64, f64, f64); 6] = [
+        (1.05, 0.494, -0.3409),
+        (1.0, 0.978, -0.7128),
+        (0.95, 1.301, -0.9772),
+        (0.9, 1.168, -0.8610),
+        (0.7, -0.222, 0.1627),
+        (0.5, -0.526, 0.3822),
+    ];
+    for (mach, cmal, xcp) in cells {
+        let node = coefficients_at(&g, mach).unwrap();
+        assert!(
+            (node.pitching_moment_slope_about_nose - cmal).abs() <= 0.0016 + 0.0005,
+            "CMAL at Mach {mach}: {}",
+            node.pitching_moment_slope_about_nose
+        );
+        // XCP/D is negative where the centre of pressure is ahead of
+        // the nose.
+        assert!(
+            (node.center_of_pressure - xcp).abs() <= 0.0014 + 0.000_05,
+            "XCP/D at Mach {mach}: {}",
+            node.center_of_pressure
+        );
+    }
+}
+
+// ---------------------------------------------------------------------
+// Hand calculation
+// ---------------------------------------------------------------------
+
+/// A cone frustum nose from radius 0.1 to 0.5 over 2.5 calibres, a
+/// 2-calibre cylinder, a 0.5-calibre boattail to a base diameter of 0.9,
+/// centre of gravity 2.9 calibres aft of the meplat.
+fn frustum_body() -> Moore72Geometry {
+    let profile = Profile::builder(calibres(0.0), calibres(0.1))
+        .line_to(calibres(2.5), calibres(0.5))
+        .line_to(calibres(4.5), calibres(0.5))
+        .line_to(calibres(5.0), calibres(0.45))
+        .build()
+        .unwrap();
+    Moore72Geometry::from_profile(&profile, calibres(2.9)).unwrap()
+}
+
+#[test]
+fn hand_calculation_through_the_public_path() {
+    // At Mach 0.8 every lookup of the routine falls on a tabulated value
+    // for this body. By hand, from the listing (NORMFO) and its DATA
+    // statements:
+    //   nose-end slope (0.5 − 0.1)/2.5 = 0.16;
+    //   nose volume π × 2.5 × (0.1² + 0.1 × 0.5 + 0.5²)/3 = 0.8115781;
+    //   boattail slope −0.05/0.5 + 1/57.293 = −0.0825459 (not limited);
+    //   effective base radius 0.5 − 0.5 × 0.0825459 = 0.4587271;
+    //   nose term A2(0.8) − A1(0.8) × 0.16 = 2.15 − 2.6 × 0.16 = 1.734;
+    //   afterbody term, Mach 0.8 table at 2 calibres = 0.207;
+    //   boattail term −G1(√(1 − 0.64) = 0.6) × (1 − 4 × 0.4587271²)
+    //     = −2.6 × 0.1582779 = −0.4115225;
+    //   nose centre 2.5 − 0.8115781/(3.14159 × 0.25) = 1.4666658;
+    //   afterbody centre 2.5 + 0.29 × 2 = 3.08;
+    //   boattail centre 0.5 × (1 − 3.14159 × (0.25 − 0.5 × 0.5 × 0.0825459
+    //     + 0.25 × 0.0825459²/3)) + 4.5 = 4.6388250;
+    //   C_Nα = 1.734 + 0.207 − 0.4115225 = 1.5294775;
+    //   C_Mα about the nose = −(1.734 × 1.4666658 + 0.207 × 3.08
+    //     − 0.4115225 × 4.6388250) = −1.2717774;
+    //   centre of pressure 1.2717774/1.5294775 = 0.8315110;
+    //   C_Mα about the centre of gravity = −1.2717774 + 1.5294775 × 2.9
+    //     = 3.1637074.
+    let g = frustum_body();
+    assert!((g.nose_end_slope() - 0.16).abs() < 1e-15);
+    assert!((g.nose_volume() - 0.811_578_1).abs() < 5e-8);
+    assert!((g.effective_boattail_slope() - -0.082_545_9).abs() < 5e-8);
+    assert!((g.effective_base_diameter() - 2.0 * 0.458_727_1).abs() < 1e-7);
+    let node = coefficients_at(&g, 0.8).unwrap();
+    assert!((node.nose_normal_force_slope - 1.734).abs() < 1e-12);
+    assert!((node.afterbody_normal_force_slope - 0.207).abs() < 1e-12);
+    assert!((node.boattail_normal_force_slope - -0.411_522_5).abs() < 5e-8);
+    assert!((node.normal_force_slope - 1.529_477_5).abs() < 5e-8);
+    assert!((node.pitching_moment_slope_about_nose - -1.271_777_4).abs() < 1e-7);
+    assert!((node.center_of_pressure - 0.831_511_0).abs() < 1e-7);
+    // The rounding of the two hand numbers adds up to 0.5e-7 × 2.9 +
+    // 1e-7 = 2.5e-7.
+    assert!((node.overturning_moment_slope - 3.163_707_4).abs() < 3e-7);
+
+    // At Mach 0: nose 1.8 − 1.75 × 0.16 = 1.52; no afterbody term below
+    // Mach 0.4; boattail −G1(1) × 0.1582779 = −1.28 × 0.1582779 =
+    // −0.2025957; C_Nα = 1.3174043; C_Mα about the nose
+    // = −(1.52 × 1.4666658 − 0.2025957 × 4.6388250) = −1.2895259.
+    let node = coefficients_at(&g, 0.0).unwrap();
+    assert!((node.nose_normal_force_slope - 1.52).abs() < 1e-12);
+    assert_eq!(node.afterbody_normal_force_slope, 0.0);
+    assert!((node.normal_force_slope - 1.317_404_3).abs() < 5e-8);
+    assert!((node.pitching_moment_slope_about_nose - -1.289_525_9).abs() < 1e-7);
+    assert!(!node.within_sample_mach_span);
+}
+
+// ---------------------------------------------------------------------
+// Geometry from a profile and from points
+// ---------------------------------------------------------------------
+
+#[test]
+fn cone_frustum_nose_has_its_closed_form_slope_and_volume() {
+    // A frustum of height h between radii r₁ and r₂: slope (r₂ − r₁)/h,
+    // volume π h (r₁² + r₁ r₂ + r₂²)/3.
+    for (meplat_radius, nose_length) in [(0.1, 2.5), (0.05, 1.7), (0.3, 3.2)] {
+        let profile = Profile::builder(calibres(0.0), calibres(meplat_radius))
+            .line_to(calibres(nose_length), calibres(0.5))
+            .line_to(calibres(nose_length + 1.5), calibres(0.5))
+            .line_to(calibres(nose_length + 2.0), calibres(0.42))
+            .build()
+            .unwrap();
+        let g = Moore72Geometry::from_profile(&profile, calibres(0.5 * nose_length + 1.0)).unwrap();
+        let slope = (0.5 - meplat_radius) / nose_length;
+        let volume = core::f64::consts::PI
+            * nose_length
+            * (meplat_radius * meplat_radius + meplat_radius * 0.5 + 0.25)
+            / 3.0;
+        assert!((g.nose_end_slope() - slope).abs() < 1e-14);
+        assert!((g.nose_volume() - volume).abs() < 1e-13);
+        assert!((g.nose_length() - nose_length).abs() < 1e-14);
+        assert!((g.afterbody_length() - 1.5).abs() < 1e-14);
+        assert!((g.boattail_length() - 0.5).abs() < 1e-14);
+        assert!((g.base_diameter() - 0.84).abs() < 1e-14);
+        assert!((g.center_of_gravity() - (0.5 * nose_length + 1.0)).abs() < 1e-14);
+        assert!((g.meplat_diameter().unwrap() - 2.0 * meplat_radius).abs() < 1e-15);
+        assert_eq!(g.reference_diameter(), diameter());
+    }
+}
+
+#[test]
+fn truncated_tangent_ogive_has_its_closed_form_slope_and_volume() {
+    // A circular arc of radius R that meets the cylinder tangentially at
+    // x = L and starts at the meplat radius r₀ at x = 0. With h = 0.5 −
+    // r₀, R = (L² + h²)/(2h). Its centre is at (L, 0.5 − R), so with
+    // u = L − x and c = 0.5 − R the radius is r = c + √(R² − u²), and
+    //   ∫₀ᴸ r² du = c² L + 2c [u √(R² − u²)/2 + R² asin(u/R)/2]₀ᴸ
+    //               + R² L − L³/3.
+    // The slope at the cylinder is 0. Here L = 2.4 and r₀ = 0.1: h = 0.4,
+    // R = (5.76 + 0.16)/0.8 = 7.4, √(R² − L²) = 7 exactly, c = −6.9.
+    let (length, radius, c): (f64, f64, f64) = (2.4, 7.4, -6.9);
+    let integral = c * c * length
+        + 2.0 * c * (0.5 * length * 7.0 + 0.5 * radius * radius * (length / radius).asin())
+        + radius * radius * length
+        - length * length * length / 3.0;
+    let volume = core::f64::consts::PI * integral;
+    // The volume lies between those of the inscribed frustum and of the
+    // cylinder of the same length.
+    let frustum = core::f64::consts::PI * length * (0.01 + 0.05 + 0.25) / 3.0;
+    assert!(volume > frustum && volume < core::f64::consts::FRAC_PI_4 * length);
+
+    let profile = Profile::builder(calibres(0.0), calibres(0.1))
+        .tangent_ogive_to(calibres(length), calibres(0.5))
+        .line_to(calibres(4.0), calibres(0.5))
+        .line_to(calibres(4.6), calibres(0.42))
+        .build()
+        .unwrap();
+    let g = Moore72Geometry::from_profile(&profile, calibres(2.6)).unwrap();
+    assert_eq!(g.nose_end_slope(), 0.0);
+    // The integral is a difference of terms near 130, so its rounding
+    // error is of the order of 1e-13.
+    assert!(
+        (g.nose_volume() - volume).abs() < 2e-12,
+        "{}",
+        g.nose_volume() - volume
+    );
+
+    // The same arc stated by its radius.
+    let stated = Profile::builder(calibres(0.0), calibres(0.1))
+        .arc_to(
+            calibres(length),
+            calibres(0.5),
+            calibres(radius),
+            Curvature::Convex,
+        )
+        .line_to(calibres(4.0), calibres(0.5))
+        .line_to(calibres(4.6), calibres(0.42))
+        .build()
+        .unwrap();
+    let h = Moore72Geometry::from_profile(&stated, calibres(2.6)).unwrap();
+    assert!(h.nose_end_slope().abs() < 1e-12);
+    assert!((h.nose_volume() - volume).abs() < 2e-12);
+}
+
+#[test]
+fn secant_ogive_slope_is_that_of_its_circle() {
+    // An arc of radius R from (0, r₀) to (L, 0.5), convex. The centre
+    // lies on the perpendicular bisector of the chord, on the side of
+    // the axis: with chord c, half-way point (L/2, (r₀ + 0.5)/2) and
+    // distance √(R² − c²/4) from it, the centre is at
+    //   x_c = L/2 + √(R² − c²/4) (0.5 − r₀)/c,
+    // and the slope of the circle at x = L is (x_c − L)/√(R² − (L − x_c)²).
+    let (length, r0, radius): (f64, f64, f64) = (2.16, 0.09, 7.0);
+    let chord = length.hypot(0.5 - r0);
+    let offset = (radius * radius - 0.25 * chord * chord).sqrt();
+    let center_x = 0.5 * length + offset * (0.5 - r0) / chord;
+    let slope = (center_x - length) / (radius * radius - (length - center_x).powi(2)).sqrt();
+    assert!(slope > 0.0 && slope < (0.5 - r0) / length);
+    let profile = Profile::builder(calibres(0.0), calibres(r0))
+        .arc_to(
+            calibres(length),
+            calibres(0.5),
+            calibres(radius),
+            Curvature::Convex,
+        )
+        .line_to(calibres(3.45), calibres(0.5))
+        .line_to(calibres(4.19), calibres(0.38))
+        .build()
+        .unwrap();
+    let g = Moore72Geometry::from_profile(&profile, calibres(2.39)).unwrap();
+    assert!((g.nose_end_slope() - slope).abs() < 1e-13);
+}
+
+#[test]
+fn projectile_geometry_gives_the_same_body_as_its_profile() {
+    let described =
+        ProjectileGeometry::new(diameter(), 5.0, 2.5, 0.0, BoundaryLayer::TurbulentTurbulent)
+            .unwrap()
+            .with_boattail(0.5, 0.9)
+            .unwrap()
+            .with_meplat_diameter(0.2)
+            .unwrap();
+    let g = Moore72Geometry::from_geometry(&described, 2.9).unwrap();
+    let h = frustum_body();
+    assert_eq!(g.reference_diameter(), h.reference_diameter());
+    assert!((g.nose_end_slope() - h.nose_end_slope()).abs() < 1e-14);
+    assert!((g.nose_volume() - h.nose_volume()).abs() < 1e-13);
+    assert!((g.afterbody_length() - 2.0).abs() < 1e-14);
+    assert!((g.base_diameter() - 0.9).abs() < 1e-14);
+    assert!((g.center_of_gravity() - 2.9).abs() < 1e-15);
+    assert!((g.meplat_diameter().unwrap() - 0.2).abs() < 1e-15);
+}
+
+#[test]
+fn points_of_a_quartic_nose_give_its_exact_slope_and_volume() {
+    // The report's five-point formulas are exact for a polynomial of
+    // degree 4. Nose radius, with u the distance ahead of the cylinder:
+    //   r(u) = 0.5 − 0.1 u − 0.02 u² − 0.001 u⁴, nose length 2.
+    // Slope at the cylinder: dr/dx = −dr/du at u = 0, which is 0.1.
+    // Volume: π ∫₀² r² du, with r² = Σ aᵢ aⱼ u^(i+j) integrated term by
+    // term.
+    let a: [f64; 5] = [0.5, -0.1, -0.02, 0.0, -0.001];
+    let radius = |u: f64| a.iter().rev().fold(0.0, |sum, &c| sum * u + c);
+    let nose_length: f64 = 2.0;
+    let mut integral = 0.0;
+    for (i, ai) in a.iter().enumerate() {
+        for (j, aj) in a.iter().enumerate() {
+            let power = (i + j + 1) as i32;
+            integral += ai * aj * nose_length.powi(power) / f64::from(power);
+        }
+    }
+    let volume = core::f64::consts::PI * integral;
+
+    let mut points: Vec<(f64, f64)> = [0.0, 0.3, 0.7, 1.0, 1.4, 1.7, 2.0]
+        .iter()
+        .map(|&x| (x, radius(nose_length - x)))
+        .collect();
+    assert_eq!(points[6], (2.0, 0.5));
+    assert!((points[0].1 - 0.204).abs() < 1e-15);
+    points.push((3.5, 0.5));
+    points.push((4.2, 0.42));
+    let g = Moore72Geometry::from_points(diameter(), &points, 7, 2.0).unwrap();
+    assert!((g.nose_end_slope() - 0.1).abs() < 1e-13);
+    assert!((g.nose_volume() - volume).abs() < 1e-13);
+    assert!((g.nose_length() - 2.0).abs() < 1e-15);
+    assert!((g.afterbody_length() - 1.5).abs() < 1e-15);
+    assert!((g.boattail_length() - 0.7).abs() < 1e-14);
+    assert!((g.base_diameter() - 0.84).abs() < 1e-15);
+    assert!((g.meplat_diameter().unwrap() - 0.408).abs() < 1e-15);
+
+    // The origin of x is free: the same table shifted gives the same body.
+    let shifted: Vec<(f64, f64)> = points.iter().map(|&(x, r)| (x + 1.0, r)).collect();
+    let h = Moore72Geometry::from_points(diameter(), &shifted, 7, 2.0).unwrap();
+    assert!((h.nose_end_slope() - g.nose_end_slope()).abs() < 1e-13);
+    assert!((h.nose_volume() - g.nose_volume()).abs() < 1e-13);
+}
+
+#[test]
+fn point_tables_are_validated() {
+    let good = SAMPLE_POINTS;
+    let d = diameter();
+    let invalid = |points: &[(f64, f64)], nose: usize, cg: f64| {
+        matches!(
+            Moore72Geometry::from_points(d, points, nose, cg),
+            Err(Error::InvalidParameter { .. })
+        )
+    };
+    assert!(Moore72Geometry::from_points(d, &good, 8, 2.9).is_ok());
+    // Fewer than five nose points; a count that does not leave two more.
+    assert!(invalid(&good[4..], 4, 1.0));
+    assert!(invalid(&good, 7, 2.9));
+    assert!(invalid(&good, 9, 2.9));
+    assert!(invalid(&good[..9], 8, 2.9));
+    let altered = |index: usize, point: (f64, f64)| {
+        let mut points = good;
+        points[index] = point;
+        points
+    };
+    // x that does not increase; values that are not finite.
+    assert!(invalid(&altered(3, (0.79, 0.3188)), 8, 2.9));
+    assert!(invalid(&altered(3, (f64::NAN, 0.3188)), 8, 2.9));
+    assert!(invalid(&altered(3, (1.1849, f64::INFINITY)), 8, 2.9));
+    // A nose radius that decreases, is zero, or exceeds the cylinder's.
+    assert!(invalid(&altered(3, (1.1849, 0.24)), 8, 2.9));
+    assert!(invalid(&altered(0, (0.0, 0.0)), 8, 2.9));
+    assert!(invalid(&altered(6, (2.37, 0.51)), 8, 2.9));
+    // A nose or a cylinder that does not end at the reference radius.
+    assert!(invalid(&altered(7, (2.7499, 0.499)), 8, 2.9));
+    assert!(invalid(&altered(8, (4.1997, 0.501)), 8, 2.9));
+    // A centre of gravity outside the body.
+    assert!(invalid(&good, 8, 0.0));
+    assert!(invalid(&good, 8, 5.2));
+    // A flare is withheld.
+    assert!(matches!(
+        Moore72Geometry::from_points(d, &altered(9, (5.2, 0.55)), 8, 2.9),
+        Err(Error::Moore72GeometryWithheld { .. })
+    ));
+}
+
+// ---------------------------------------------------------------------
+// What is withheld
+// ---------------------------------------------------------------------
+
+fn withheld_feature(result: Result<Moore72Geometry, Error>) -> &'static str {
+    match result {
+        Err(Error::Moore72GeometryWithheld { feature, reason }) => {
+            assert!(!reason.is_empty());
+            feature
+        }
+        other => panic!("expected a withheld geometry, got {other:?}"),
+    }
+}
+
+/// A profile through the given points (calibres), all straight.
+fn polygon(points: &[(f64, f64)]) -> Profile {
+    let mut builder = Profile::builder(calibres(points[0].0), calibres(points[0].1));
+    for &(x, r) in &points[1..] {
+        builder = builder.line_to(calibres(x), calibres(r));
+    }
+    builder.build().unwrap()
+}
+
+#[test]
+fn profiles_outside_the_offered_class_are_withheld_by_name() {
+    let cg = calibres(2.5);
+    let from = |points: &[(f64, f64)]| Moore72Geometry::from_profile(&polygon(points), cg);
+    // The offered class.
+    assert!(from(&[(0.0, 0.1), (2.5, 0.5), (4.5, 0.5), (5.0, 0.45)]).is_ok());
+    // A pointed nose.
+    assert_eq!(
+        withheld_feature(from(&[(0.0, 0.0), (2.5, 0.5), (4.5, 0.5), (5.0, 0.45)])),
+        "a sharp-pointed nose"
+    );
+    // A rounded nose cap: a quarter circle from the axis.
+    let capped = Profile::builder(calibres(0.0), calibres(0.0))
+        .arc_to(
+            calibres(0.1),
+            calibres(0.1),
+            calibres(0.1),
+            Curvature::Convex,
+        )
+        .line_to(calibres(2.5), calibres(0.5))
+        .line_to(calibres(4.5), calibres(0.5))
+        .line_to(calibres(5.0), calibres(0.45))
+        .build()
+        .unwrap();
+    assert_eq!(
+        withheld_feature(Moore72Geometry::from_profile(&capped, cg)),
+        "a rounded or spherical nose cap"
+    );
+    // A rotating band: steps in radius.
+    assert_eq!(
+        withheld_feature(from(&[
+            (0.0, 0.1),
+            (2.5, 0.5),
+            (3.0, 0.5),
+            (3.0, 0.52),
+            (3.2, 0.52),
+            (3.2, 0.5),
+            (4.5, 0.5),
+            (5.0, 0.45)
+        ])),
+        "a step in the profile (a rotating band, a cannelure or a shoulder)"
+    );
+    // A nose of two cones.
+    assert_eq!(
+        withheld_feature(from(&[
+            (0.0, 0.1),
+            (1.0, 0.35),
+            (2.5, 0.5),
+            (4.5, 0.5),
+            (5.0, 0.45)
+        ])),
+        "a nose of more than one segment"
+    );
+    // No cylinder; no boattail.
+    assert_eq!(
+        withheld_feature(from(&[(0.0, 0.1), (2.5, 0.5), (5.0, 0.45)])),
+        "a body without a cylindrical afterbody"
+    );
+    assert_eq!(
+        withheld_feature(from(&[(0.0, 0.1), (2.5, 0.5), (5.0, 0.5)])),
+        "a body without a boattail"
+    );
+    // A boattail of two cones; a curved boattail.
+    assert_eq!(
+        withheld_feature(from(&[
+            (0.0, 0.1),
+            (2.5, 0.5),
+            (4.0, 0.5),
+            (4.5, 0.47),
+            (5.0, 0.4)
+        ])),
+        "a boattail that is not one cone"
+    );
+    let curved = Profile::builder(calibres(0.0), calibres(0.1))
+        .line_to(calibres(2.5), calibres(0.5))
+        .line_to(calibres(4.5), calibres(0.5))
+        .arc_to(
+            calibres(5.0),
+            calibres(0.45),
+            calibres(3.0),
+            Curvature::Convex,
+        )
+        .build()
+        .unwrap();
+    assert_eq!(
+        withheld_feature(Moore72Geometry::from_profile(&curved, cg)),
+        "a boattail that is not one cone"
+    );
+    // A flare.
+    assert_eq!(
+        withheld_feature(from(&[(0.0, 0.1), (2.5, 0.4), (4.5, 0.4), (5.0, 0.5)])),
+        "a flare (a base wider than the cylinder)"
+    );
+    // A bulge ahead of a narrower cylinder: the largest diameter is not
+    // the cylinder's.
+    assert!(matches!(
+        from(&[(0.0, 0.1), (2.0, 0.5), (2.5, 0.45), (4.5, 0.45), (5.0, 0.4)]),
+        Err(Error::Moore72GeometryWithheld { .. })
+    ));
+    // A boattail shallower than one degree (slope 0.005/0.5 = 0.01).
+    assert_eq!(
+        withheld_feature(from(&[(0.0, 0.1), (2.5, 0.5), (4.5, 0.5), (5.0, 0.495)])),
+        "a boattail shallower than one degree"
+    );
+    // An afterbody longer than 8 calibres.
+    assert_eq!(
+        withheld_feature(Moore72Geometry::from_profile(
+            &polygon(&[(0.0, 0.1), (2.5, 0.5), (10.6, 0.5), (11.1, 0.45)]),
+            calibres(5.0)
+        )),
+        "an afterbody longer than 8 calibres"
+    );
+    // A centre of gravity outside the body is an invalid parameter.
+    assert!(matches!(
+        Moore72Geometry::from_profile(
+            &polygon(&[(0.0, 0.1), (2.5, 0.5), (4.5, 0.5), (5.0, 0.45)]),
+            calibres(5.0)
+        ),
+        Err(Error::InvalidParameter { .. })
+    ));
+}
+
+#[test]
+fn stated_numbers_outside_the_offered_class_are_withheld_or_invalid() {
+    let d = diameter();
+    let new = |ln: f64, slope: f64, volume: f64, la: f64, lb: f64, base: f64, cg: f64| {
+        Moore72Geometry::new(d, ln, slope, volume, la, lb, base, cg)
+    };
+    assert!(new(2.5, 0.16, 0.81, 2.0, 0.5, 0.9, 2.9).is_ok());
+    // The limits of the listing: an afterbody of 0.01 calibre or less
+    // and a boattail shorter than 0.02 have no term.
+    assert_eq!(
+        withheld_feature(new(2.5, 0.16, 0.81, 0.01, 0.5, 0.9, 1.5)),
+        "a body without a cylindrical afterbody"
+    );
+    assert!(new(2.5, 0.16, 0.81, 0.011, 0.5, 0.9, 1.5).is_ok());
+    assert_eq!(
+        withheld_feature(new(2.5, 0.16, 0.81, 2.0, 0.019, 0.9985, 2.9)),
+        "a body without a boattail"
+    );
+    assert!(new(2.5, 0.16, 0.81, 2.0, 0.02, 0.9985, 2.9).is_ok());
+    assert_eq!(
+        withheld_feature(new(2.5, 0.16, 0.81, 8.001, 0.5, 0.9, 2.9)),
+        "an afterbody longer than 8 calibres"
+    );
+    assert!(new(2.5, 0.16, 0.81, 8.0, 0.5, 0.9, 2.9).is_ok());
+    assert_eq!(
+        withheld_feature(new(2.5, 0.16, 0.81, 2.0, 0.5, 1.1, 2.9)),
+        "a flare (a base wider than the cylinder)"
+    );
+    // One degree as the listing takes it: a slope of 1/57.293. A base
+    // diameter of 1 − 2 × 0.5/57.293 = 0.98254586 is exactly that.
+    assert_eq!(
+        withheld_feature(new(2.5, 0.16, 0.81, 2.0, 0.5, 0.9826, 2.9)),
+        "a boattail shallower than one degree"
+    );
+    assert!(new(2.5, 0.16, 0.81, 2.0, 0.5, 0.9825, 2.9).is_ok());
+    // A long, narrow boattail behind a short blunt nose: the boattail
+    // term outweighs the others and no centre of pressure exists.
+    assert_eq!(
+        withheld_feature(new(1.5, 0.3, 0.6, 0.3, 1.6, 0.5, 1.5)),
+        "a body whose estimated normal-force slope is zero or negative"
+    );
+    // Values that are not finite or outside their ranges.
+    for result in [
+        Moore72Geometry::new(
+            Length::from_meters(0.0),
+            2.5,
+            0.16,
+            0.81,
+            2.0,
+            0.5,
+            0.9,
+            2.9,
+        ),
+        Moore72Geometry::new(
+            Length::from_meters(f64::NAN),
+            2.5,
+            0.16,
+            0.81,
+            2.0,
+            0.5,
+            0.9,
+            2.9,
+        ),
+        new(0.0, 0.16, 0.81, 2.0, 0.5, 0.9, 2.9),
+        new(f64::INFINITY, 0.16, 0.81, 2.0, 0.5, 0.9, 2.9),
+        new(2.5, -0.01, 0.81, 2.0, 0.5, 0.9, 2.9),
+        new(2.5, f64::NAN, 0.81, 2.0, 0.5, 0.9, 2.9),
+        new(2.5, 0.16, 0.0, 2.0, 0.5, 0.9, 2.9),
+        // More than the cylinder of the nose's length, π/4 × 2.5 = 1.9635.
+        new(2.5, 0.16, 1.97, 2.0, 0.5, 0.9, 2.9),
+        new(2.5, 0.16, 0.81, -1.0, 0.5, 0.9, 2.9),
+        new(2.5, 0.16, 0.81, f64::NAN, 0.5, 0.9, 2.9),
+        new(2.5, 0.16, 0.81, 2.0, -0.5, 0.9, 2.9),
+        new(2.5, 0.16, 0.81, 2.0, 0.5, -0.1, 2.9),
+        new(2.5, 0.16, 0.81, 2.0, 0.5, f64::NAN, 2.9),
+        new(2.5, 0.16, 0.81, 2.0, 0.5, 0.9, 0.0),
+        new(2.5, 0.16, 0.81, 2.0, 0.5, 0.9, 5.0),
+        new(2.5, 0.16, 0.81, 2.0, 0.5, 0.9, f64::NAN),
+    ] {
+        assert!(
+            matches!(result, Err(Error::InvalidParameter { .. })),
+            "{result:?}"
+        );
+    }
+    let g = new(2.5, 0.16, 0.81, 2.0, 0.5, 0.9, 2.9).unwrap();
+    assert_eq!(g.meplat_diameter(), None);
+    for meplat in [0.0, 1.0, -0.2, f64::NAN] {
+        assert!(matches!(
+            g.with_meplat_diameter(meplat),
+            Err(Error::InvalidParameter { .. })
+        ));
+    }
+    assert_eq!(
+        g.with_meplat_diameter(0.2).unwrap().meplat_diameter(),
+        Some(0.2)
+    );
+}
+
+#[test]
+fn drag_estimator_geometry_outside_the_offered_class_is_withheld() {
+    let base =
+        ProjectileGeometry::new(diameter(), 5.0, 2.5, 0.5, BoundaryLayer::TurbulentTurbulent)
+            .unwrap();
+    let offered = base
+        .with_boattail(0.5, 0.9)
+        .unwrap()
+        .with_meplat_diameter(0.2)
+        .unwrap();
+    assert!(Moore72Geometry::from_geometry(&offered, 2.9).is_ok());
+    assert_eq!(
+        withheld_feature(Moore72Geometry::from_geometry(
+            &offered.with_band_diameter(1.02).unwrap(),
+            2.9
+        )),
+        "a step in the profile (a rotating band, a cannelure or a shoulder)"
+    );
+    assert_eq!(
+        withheld_feature(Moore72Geometry::from_geometry(
+            &base.with_boattail(0.5, 0.9).unwrap(),
+            2.9
+        )),
+        "a sharp-pointed nose"
+    );
+    assert_eq!(
+        withheld_feature(Moore72Geometry::from_geometry(
+            &base.with_meplat_diameter(0.2).unwrap(),
+            2.9
+        )),
+        "a body without a boattail"
+    );
+    assert_eq!(
+        withheld_feature(Moore72Geometry::from_geometry(
+            &base
+                .with_boattail(0.5, 1.1)
+                .unwrap()
+                .with_meplat_diameter(0.2)
+                .unwrap(),
+            2.9
+        )),
+        "a flare (a base wider than the cylinder)"
+    );
+}
+
+#[test]
+fn withheld_error_says_what_and_why() {
+    let error = Moore72Geometry::new(diameter(), 2.5, 0.16, 0.81, 9.0, 0.5, 0.9, 2.9).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the Moore 1972 normal-force estimator is not offered for an afterbody longer than 8 calibres: the afterbody tables of the listing end at 8 calibres and are not extrapolated"
+    );
+}
+
+// ---------------------------------------------------------------------
+// Warnings and Mach range
+// ---------------------------------------------------------------------
+
+#[test]
+fn warnings_name_each_condition_outside_the_report() {
+    let always = Moore72Warning::AboveSampleMachSpan {
+        above: 1.05,
+        to: 1.18,
+    };
+    // The hand-calculation body has a boattail within the limit, a nose
+    // longer than 1.5 calibres, a small meplat and a short afterbody.
+    let plain = estimate_coefficients(&frustum_body());
+    assert_eq!(plain.warnings(), &[always]);
+
+    let d = diameter();
+    // A boattail of slope −0.2: less one degree it is beyond −0.0872.
+    let steep = Moore72Geometry::new(d, 2.5, 0.16, 0.81, 2.0, 0.5, 0.8, 2.9).unwrap();
+    let warnings = estimate_coefficients(&steep).warnings().to_vec();
+    assert_eq!(warnings.len(), 2);
+    match warnings[0] {
+        Moore72Warning::BoattailAngleLimited {
+            given_slope,
+            used_slope,
+        } => {
+            assert!((given_slope - -0.2).abs() < 1e-15);
+            assert_eq!(used_slope, -0.0872);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(warnings[1], always);
+
+    let short_nose = Moore72Geometry::new(d, 1.2, 0.3, 0.5, 2.0, 0.5, 0.9, 2.0).unwrap();
+    assert_eq!(
+        estimate_coefficients(&short_nose).warnings(),
+        &[
+            Moore72Warning::NoseShorterThanFitted { nose_length: 1.2 },
+            always
+        ]
+    );
+    let at_limit = Moore72Geometry::new(d, 1.5, 0.3, 0.6, 2.0, 0.5, 0.9, 2.0).unwrap();
+    assert_eq!(estimate_coefficients(&at_limit).warnings(), &[always]);
+
+    let blunt = frustum_body().with_meplat_diameter(0.6).unwrap();
+    assert_eq!(
+        estimate_coefficients(&blunt).warnings(),
+        &[
+            Moore72Warning::MeplatLargerThanFitted {
+                meplat_diameter: 0.6
+            },
+            always
+        ]
+    );
+    let half = frustum_body().with_meplat_diameter(0.5).unwrap();
+    assert_eq!(estimate_coefficients(&half).warnings(), &[always]);
+
+    let long = Moore72Geometry::new(d, 2.5, 0.16, 0.81, 7.5, 0.5, 0.9, 5.0).unwrap();
+    assert_eq!(
+        estimate_coefficients(&long).warnings(),
+        &[
+            Moore72Warning::AfterbodyBeyondFigure {
+                afterbody_length: 7.5
+            },
+            always
+        ]
+    );
+    let seven = Moore72Geometry::new(d, 2.5, 0.16, 0.81, 7.0, 0.5, 0.9, 5.0).unwrap();
+    assert_eq!(estimate_coefficients(&seven).warnings(), &[always]);
+}
+
+#[test]
+fn mach_range_is_closed_and_not_extrapolated() {
+    assert_eq!(MACH_RANGE, (0.0, 1.18));
+    assert_eq!(SAMPLE_MACH_SPAN, (0.5, 1.05));
+    let g = frustum_body();
+    assert!(coefficients_at(&g, 0.0).is_ok());
+    assert!(coefficients_at(&g, 1.18).is_ok());
+    for mach in [-1e-9, 1.18 + 1e-9, 1.2, 2.0, f64::NAN, f64::INFINITY] {
+        match coefficients_at(&g, mach) {
+            Err(Error::MachOutOfRange { min, max, .. }) => {
+                assert_eq!((min, max), (0.0, 1.18));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    // The span of the report's sample output, marked at each node.
+    for (mach, within) in [
+        (0.0, false),
+        (0.499, false),
+        (0.5, true),
+        (0.8, true),
+        (1.05, true),
+        (1.0501, false),
+        (1.18, false),
+    ] {
+        assert_eq!(
+            coefficients_at(&g, mach).unwrap().within_sample_mach_span,
+            within
+        );
+    }
+}
+
+#[test]
+fn estimate_holds_the_routine_at_every_mach_number_of_the_grid() {
+    let g = sample();
+    let estimate = estimate_coefficients(&g);
+    assert_eq!(estimate.geometry(), &g);
+    assert_eq!(estimate.nodes().len(), MACH_NUMBERS.len());
+    assert_eq!(MACH_NUMBERS[0], 0.0);
+    assert_eq!(MACH_NUMBERS[MACH_NUMBERS.len() - 1], 1.18);
+    for (node, &mach) in estimate.nodes().iter().zip(&MACH_NUMBERS) {
+        assert_eq!(node.mach, mach);
+        assert_eq!(*node, coefficients_at(&g, mach).unwrap());
+    }
+    // The Mach numbers of the report's sample output are on the grid.
+    for mach in [0.5, 0.7, 0.9, 0.95, 1.0, 1.05] {
+        assert!(MACH_NUMBERS.contains(&mach));
+    }
+}
+
+// ---------------------------------------------------------------------
+// Structure of the result
+// ---------------------------------------------------------------------
+
+#[test]
+fn terms_sum_and_the_moment_transfers_exactly() {
+    for g in [sample(), frustum_body()] {
+        for &mach in &MACH_NUMBERS {
+            let node = coefficients_at(&g, mach).unwrap();
+            let sum = node.nose_normal_force_slope
+                + node.afterbody_normal_force_slope
+                + node.boattail_normal_force_slope;
+            assert!((node.normal_force_slope - sum).abs() < 1e-14);
+            assert!(node.boattail_normal_force_slope < 0.0);
+            if mach < 0.4 {
+                assert_eq!(node.afterbody_normal_force_slope, 0.0);
+            }
+            // Moment about the nose = −force × arm; about the centre of
+            // gravity = force × (distance of the centre of gravity aft of
+            // the centre of pressure).
+            assert!(
+                (node.pitching_moment_slope_about_nose
+                    + node.normal_force_slope * node.center_of_pressure)
+                    .abs()
+                    < 1e-13
+            );
+            let transferred =
+                node.normal_force_slope * (g.center_of_gravity() - node.center_of_pressure);
+            assert!((node.overturning_moment_slope - transferred).abs() < 1e-13);
+        }
+    }
+}
+
+#[test]
+fn centre_of_gravity_enters_only_the_overturning_moment() {
+    let d = diameter();
+    let fore = Moore72Geometry::new(d, 2.5, 0.16, 0.81, 2.0, 0.5, 0.9, 1.0).unwrap();
+    let aft = Moore72Geometry::new(d, 2.5, 0.16, 0.81, 2.0, 0.5, 0.9, 3.5).unwrap();
+    for mach in [0.0, 0.3, 0.75, 0.97, 1.1] {
+        let (a, b) = (
+            coefficients_at(&fore, mach).unwrap(),
+            coefficients_at(&aft, mach).unwrap(),
+        );
+        assert_eq!(a.normal_force_slope, b.normal_force_slope);
+        assert_eq!(a.center_of_pressure, b.center_of_pressure);
+        assert_eq!(
+            a.pitching_moment_slope_about_nose,
+            b.pitching_moment_slope_about_nose
+        );
+        // Moving the centre of gravity aft by 2.5 calibres adds 2.5 C_Nα.
+        assert!(
+            (b.overturning_moment_slope - a.overturning_moment_slope - 2.5 * a.normal_force_slope)
+                .abs()
+                < 1e-13
+        );
+    }
+}
+
+#[test]
+fn nose_volume_and_reference_diameter_do_not_enter_the_normal_force() {
+    let other_volume =
+        Moore72Geometry::new(diameter(), 2.5, 0.16, 0.95, 2.0, 0.5, 0.9, 2.9).unwrap();
+    let other_diameter = Moore72Geometry::new(
+        Length::from_millimeters(7.82),
+        2.5,
+        0.16,
+        0.81,
+        2.0,
+        0.5,
+        0.9,
+        2.9,
+    )
+    .unwrap();
+    let g = Moore72Geometry::new(diameter(), 2.5, 0.16, 0.81, 2.0, 0.5, 0.9, 2.9).unwrap();
+    for mach in [0.2, 0.8, 1.0, 1.15] {
+        let node = coefficients_at(&g, mach).unwrap();
+        let volume = coefficients_at(&other_volume, mach).unwrap();
+        assert_eq!(node.normal_force_slope, volume.normal_force_slope);
+        // A larger nose volume moves the nose's centre of pressure
+        // forward by ΔV/(3.14159 × 0.25): 0.14/0.7853975 = 0.178254.
+        let shift = (volume.pitching_moment_slope_about_nose
+            - node.pitching_moment_slope_about_nose)
+            / node.nose_normal_force_slope;
+        assert!((shift - 0.178_254).abs() < 1e-6);
+        assert_eq!(node, coefficients_at(&other_diameter, mach).unwrap());
+    }
+}
+
+#[test]
+fn boattail_steeper_than_the_limit_gives_the_same_estimate_whatever_its_angle() {
+    // The listing takes 1/57.293 off the slope and limits the result to
+    // −0.0872. The limit acts for a cone steeper than
+    // 0.0872 + 1/57.293 = 0.10465, which is 5.97 degrees.
+    let d = diameter();
+    let body = |degrees: f64| {
+        let base = 1.0 - 2.0 * 0.6 * degrees.to_radians().tan();
+        Moore72Geometry::new(d, 2.5, 0.16, 0.81, 2.0, 0.6, base, 2.9).unwrap()
+    };
+    let nodes = |degrees: f64| estimate_coefficients(&body(degrees)).nodes().to_vec();
+    let seven = nodes(7.0);
+    assert_eq!(nodes(9.0), seven);
+    assert_eq!(nodes(13.0), seven);
+    assert_eq!(body(13.0).effective_boattail_slope(), -0.0872);
+    assert!((body(13.0).effective_base_diameter() - (1.0 - 2.0 * 0.6 * 0.0872)).abs() < 1e-15);
+    // Below the limit the angle matters.
+    let five = nodes(5.0);
+    let four = nodes(4.0);
+    assert_ne!(five, seven);
+    assert_ne!(four, five);
+    assert!(
+        (body(5.0).effective_boattail_slope() - (-(5f64.to_radians().tan()) + 1.0 / 57.293)).abs()
+            < 1e-15
+    );
+    // A shallower boattail loses less normal force.
+    assert!(four[300].boattail_normal_force_slope > five[300].boattail_normal_force_slope);
+    assert!(five[300].boattail_normal_force_slope > seven[300].boattail_normal_force_slope);
+}
+
+#[test]
+fn boattail_term_vanishes_as_the_effective_base_reaches_the_cylinder() {
+    // A cone barely steeper than one degree: effective slope −1e-9.
+    let base = 1.0 - 2.0 * 0.5 * (1.0 / 57.293 + 1e-9);
+    let g = Moore72Geometry::new(diameter(), 2.5, 0.16, 0.81, 2.0, 0.5, base, 2.9).unwrap();
+    assert!((g.effective_base_diameter() - 1.0).abs() < 2e-9);
+    for mach in [0.0, 0.6, 1.0, 1.18] {
+        let node = coefficients_at(&g, mach).unwrap();
+        // −G (1 − d_b²) with G at most 3.65 and 1 − d_b² ≈ 2e-9.
+        assert!(node.boattail_normal_force_slope < 0.0);
+        assert!(node.boattail_normal_force_slope > -1e-8);
+    }
+}
+
+#[test]
+fn estimate_is_continuous_in_mach_number() {
+    // The routine changes statement at Mach 0.4, 0.6, 0.8 and 1.0. One
+    // rounding step below each, the estimate differs by the slope times
+    // that step, except at Mach 1 where the boattail term is a function
+    // of √|M² − 1| and the difference is of the order of 1e-7.
+    for g in [sample(), frustum_body()] {
+        for at in [0.4, 0.6, 0.8] {
+            let below = coefficients_at(&g, at * (1.0 - 2e-16)).unwrap();
+            let node = coefficients_at(&g, at).unwrap();
+            assert!((below.normal_force_slope - node.normal_force_slope).abs() < 1e-12);
+            assert!((below.overturning_moment_slope - node.overturning_moment_slope).abs() < 1e-12);
+        }
+        let node = coefficients_at(&g, 1.0).unwrap();
+        for near in [1.0 - 1e-15, 1.0 + 1e-15] {
+            let other = coefficients_at(&g, near).unwrap();
+            assert!((other.normal_force_slope - node.normal_force_slope).abs() < 1e-6);
+            assert!((other.overturning_moment_slope - node.overturning_moment_slope).abs() < 1e-5);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// Tables
+// ---------------------------------------------------------------------
+
+/// A drag curve with a transonic rise, for the lift conversion. The
+/// numbers are arbitrary inputs of the test.
+fn drag_curve() -> DragTable {
+    DragTable::new(&[
+        (0.0, 0.14),
+        (0.8, 0.14),
+        (0.9, 0.16),
+        (0.95, 0.24),
+        (1.0, 0.43),
+        (1.05, 0.449),
+        (1.2, 0.434),
+        (2.5, 0.32),
+    ])
+    .unwrap()
+}
+
+#[test]
+fn lift_is_the_normal_force_slope_less_the_zero_yaw_drag() {
+    let g = sample();
+    let estimate = estimate_coefficients(&g);
+    let node = coefficients_at(&g, 0.9).unwrap();
+    assert_eq!(node.lift_force_slope(0.25), node.normal_force_slope - 0.25);
+
+    // With a constant drag coefficient the table is C_Nα − c at every
+    // Mach number of the grid.
+    let constant = ConstantDrag::new(0.3).unwrap();
+    let table = estimate
+        .lift_force_table(&constant, Interpolation::Linear)
+        .unwrap();
+    assert_eq!(table.mach_range(), (0.0, 1.18));
+    let points: Vec<(f64, f64)> = table.points().collect();
+    assert_eq!(points.len(), MACH_NUMBERS.len());
+    for (&(mach, value), node) in points.iter().zip(estimate.nodes()) {
+        assert_eq!(mach, node.mach);
+        assert_eq!(value, node.normal_force_slope - 0.3);
+    }
+    // With a drag curve, the curve's value at each Mach number.
+    let curve = drag_curve();
+    let table = estimate
+        .lift_force_table(&curve, Interpolation::Linear)
+        .unwrap();
+    for ((mach, value), node) in table.points().zip(estimate.nodes()) {
+        let drag = curve.drag_coefficient(mach).unwrap();
+        assert_eq!(value, node.normal_force_slope - drag);
+    }
+    // The overturning moment table holds the slope about the centre of
+    // gravity.
+    let table = estimate
+        .overturning_moment_table(Interpolation::MonotoneCubic)
+        .unwrap();
+    assert_eq!(table.mach_range(), (0.0, 1.18));
+    assert_eq!(table.interpolation(), Interpolation::MonotoneCubic);
+    for ((mach, value), node) in table.points().zip(estimate.nodes()) {
+        assert_eq!(mach, node.mach);
+        assert_eq!(value, node.overturning_moment_slope);
+    }
+    // Nothing is extrapolated.
+    assert!(matches!(
+        table.coefficient(1.19),
+        Err(Error::MachOutOfRange { .. })
+    ));
+}
+
+#[test]
+fn drag_model_that_does_not_cover_the_range_is_an_error() {
+    let estimate = estimate_coefficients(&sample());
+    // A drag table that starts at Mach 0.5.
+    let partial = DragTable::new(&[(0.5, 0.14), (1.0, 0.4), (3.0, 0.3)]).unwrap();
+    assert!(matches!(
+        estimate.lift_force_table(&partial, Interpolation::Linear),
+        Err(Error::MachOutOfRange { .. })
+    ));
+    assert!(matches!(
+        estimate.apply_to(
+            bare_spin_properties(),
+            &[
+                Moore72Coefficient::OverturningMoment,
+                Moore72Coefficient::LiftForce
+            ],
+            Some(&partial),
+            Interpolation::Linear
+        ),
+        Err(Error::MachOutOfRange { .. })
+    ));
+}
+
+#[test]
+fn tables_follow_the_routine_between_their_mach_numbers() {
+    // A table is the routine at the Mach numbers of the grid; between
+    // them it is this library's interpolation. Its distance from the
+    // routine evaluated there is held below 0.001 in both slopes, at
+    // seven points between every pair of neighbouring Mach numbers, for
+    // both interpolations and for bodies from short to the longest
+    // offered. The reference is the routine itself (`coefficients_at`):
+    // this is a test of the resampling, not of the routine.
+    let d = diameter();
+    let mut bodies = vec![sample(), frustum_body()];
+    for &(ln, slope, la, lb, base) in &[
+        (2.16, 0.02, 1.29, 0.74, 0.75),
+        (1.0, 0.25, 0.25, 0.5, 0.75),
+        (1.0, 0.0, 2.2, 1.0, 0.2),
+        (3.5, 0.0, 1.45, 1.5, 0.2),
+        (2.0, 0.1, 0.02, 0.05, 0.95),
+        (3.5, 0.0, 8.0, 1.5, 0.2),
+        (1.0, 0.25, 8.0, 1.0, 0.95),
+        (3.5, 0.25, 5.0, 0.5, 0.75),
+    ] {
+        let cg = 0.55 * (ln + la + lb);
+        bodies.push(Moore72Geometry::new(d, ln, slope, 0.45 * ln, la, lb, base, cg).unwrap());
+    }
+    let drag = ConstantDrag::new(0.25).unwrap();
+    for g in &bodies {
+        let estimate = estimate_coefficients(g);
+        for interpolation in [Interpolation::Linear, Interpolation::MonotoneCubic] {
+            let moment = estimate.overturning_moment_table(interpolation).unwrap();
+            let lift = estimate.lift_force_table(&drag, interpolation).unwrap();
+            for pair in MACH_NUMBERS.windows(2) {
+                for step in 1..8 {
+                    let mach = pair[0] + (pair[1] - pair[0]) * f64::from(step) / 8.0;
+                    let node = coefficients_at(g, mach).unwrap();
+                    let moment_error =
+                        (moment.coefficient(mach).unwrap() - node.overturning_moment_slope).abs();
+                    let lift_error =
+                        (lift.coefficient(mach).unwrap() - node.lift_force_slope(0.25)).abs();
+                    assert!(
+                        moment_error < 1e-3 && lift_error < 1e-3,
+                        "{g:?} {interpolation:?} Mach {mach}: {moment_error:e} {lift_error:e}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// Applying the tables to spin properties
+// ---------------------------------------------------------------------
+
+fn bare_spin_properties() -> SpinProperties {
+    SpinProperties::new(
+        Mass::from_kilograms(31.75),
+        Length::from_millimeters(127.0),
+        MomentOfInertia::from_kilogram_square_meters(0.076),
+        MomentOfInertia::from_kilogram_square_meters(0.75),
+        Twist::right_hand(Length::from_meters(3.175)).unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn apply_to_sets_only_the_named_tables() {
+    let linear = Interpolation::Linear;
+    let marker = CoefficientTable::new(&[(0.0, 1.25), (5.0, 1.5)]).unwrap();
+    let before = bare_spin_properties()
+        .with_overturning_moment(marker.clone())
+        .with_lift_force(marker.clone())
+        .with_magnus_moment(marker.clone())
+        .with_spin_damping(marker.clone());
+    let estimate = estimate_coefficients(&sample());
+    let drag = drag_curve();
+
+    // The overturning moment alone needs no drag model.
+    let after = estimate
+        .apply_to(
+            before.clone(),
+            &[Moore72Coefficient::OverturningMoment],
+            None,
+            linear,
+        )
+        .unwrap();
+    assert_eq!(
+        after.overturning_moment(),
+        Some(&estimate.overturning_moment_table(linear).unwrap())
+    );
+    // Everything else is as it was, including the lift table the caller
+    // had set and did not name.
+    assert_eq!(after.lift_force(), Some(&marker));
+    assert_eq!(after.magnus_moment(), Some(&marker));
+    assert_eq!(after.spin_damping(), Some(&marker));
+    assert_eq!(after.magnus_force(), None);
+    assert_eq!(after.pitch_damping(), None);
+    assert_eq!(after.pitch_damping_force(), None);
+    assert_eq!(after.yaw_drag(), None);
+    assert_eq!(after.mass(), before.mass());
+    assert_eq!(after.diameter(), before.diameter());
+    assert_eq!(after.twist(), before.twist());
+    assert_eq!(
+        after.axial_moment_of_inertia(),
+        before.axial_moment_of_inertia()
+    );
+    assert_eq!(
+        after.transverse_moment_of_inertia(),
+        before.transverse_moment_of_inertia()
+    );
+    assert_eq!(
+        before
+            .clone()
+            .with_overturning_moment(after.overturning_moment().unwrap().clone()),
+        after
+    );
+
+    // Both, with the drag model.
+    let both = estimate
+        .apply_to(
+            bare_spin_properties(),
+            &[
+                Moore72Coefficient::LiftForce,
+                Moore72Coefficient::OverturningMoment,
+            ],
+            Some(&drag),
+            linear,
+        )
+        .unwrap();
+    assert_eq!(
+        both.lift_force(),
+        Some(&estimate.lift_force_table(&drag, linear).unwrap())
+    );
+    assert_eq!(
+        both.overturning_moment(),
+        Some(&estimate.overturning_moment_table(linear).unwrap())
+    );
+    assert_eq!(both.spin_damping(), None);
+    assert_eq!(both.magnus_moment(), None);
+}
+
+#[test]
+fn apply_to_refuses_an_empty_list_and_lift_without_drag() {
+    let estimate = estimate_coefficients(&sample());
+    assert!(matches!(
+        estimate.apply_to(bare_spin_properties(), &[], None, Interpolation::Linear),
+        Err(Error::InvalidParameter { .. })
+    ));
+    match estimate.apply_to(
+        bare_spin_properties(),
+        &[
+            Moore72Coefficient::OverturningMoment,
+            Moore72Coefficient::LiftForce,
+        ],
+        None,
+        Interpolation::Linear,
+    ) {
+        Err(Error::InvalidParameter { parameter, .. }) => assert_eq!(parameter, "drag"),
+        other => panic!("{other:?}"),
+    }
+}

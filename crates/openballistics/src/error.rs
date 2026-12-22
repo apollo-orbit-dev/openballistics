@@ -300,6 +300,18 @@ pub enum Error {
         /// What is wrong with the perturbed value.
         reason: &'static str,
     },
+    /// The Moore 1972 normal-force estimator
+    /// ([`crate::estimation::moore72`]) was given a body of a kind for
+    /// which it is not offered: the report it is ported from prints no
+    /// result of its program for such a body against which the port could
+    /// be checked, or its method does not describe it.
+    Moore72GeometryWithheld {
+        /// The feature of the body that is not covered, with its article
+        /// (for example "a sharp-pointed nose").
+        feature: &'static str,
+        /// Why the estimator is not offered for it, and what is covered.
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for Error {
@@ -465,6 +477,10 @@ impl fmt::Display for Error {
             } => write!(
                 f,
                 "the perturbation of {coefficient} at Mach {mach} changed the value {nominal} to {perturbed}: {reason}; a coefficient table needs finite values with finite slopes between them, so use a smaller uncertainty"
+            ),
+            Self::Moore72GeometryWithheld { feature, reason } => write!(
+                f,
+                "the Moore 1972 normal-force estimator is not offered for {feature}: {reason}"
             ),
         }
     }

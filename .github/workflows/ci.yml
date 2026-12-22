@@ -40,6 +40,7 @@ jobs:
       - run: cargo run --example drag_estimate
       - run: cargo run --example mass_properties
       - run: cargo run --example spin73_coefficients
+      - run: cargo run --example moore72_coefficients
       - run: cargo run -p openballistics-data --example reference_data
       - run: cargo run -p openballistics-data --example spin_drift_band
 

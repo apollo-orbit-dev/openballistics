@@ -302,6 +302,26 @@ impl Circle {
     fn center_x(&self) -> f64 {
         self.x0 - self.radius * sin(self.mid + self.v0)
     }
+
+    /// The slope df/dx of the arc at the parameter v.
+    ///
+    /// With x = x_c + R sin θ and f = y_c + s R cos θ,
+    /// df/dx = (−s R sin θ)/(R cos θ) = −s tan θ, θ = θ_m + v. An angle
+    /// within the rounding slack of 0 is the point where the arc is
+    /// parallel to the axis (the junction of a tangent ogive reaches θ = 0
+    /// only to rounding) and gives exactly 0; one within the slack of ±π/2
+    /// is the point where the arc is perpendicular to the axis and gives
+    /// an infinite slope.
+    fn slope(&self, v: f64) -> f64 {
+        let angle = self.mid + v;
+        if fabs(angle) <= ROUNDING_SLACK {
+            0.0
+        } else if fabs(angle) >= FRAC_PI_2 * (1.0 - ROUNDING_SLACK) {
+            -self.sign * angle.signum() * f64::INFINITY
+        } else {
+            -self.sign * sin(angle) / cos(angle)
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1214,6 +1234,78 @@ impl Profile {
     fn piece_over(&self, a: f64, b: f64) -> Option<&Piece> {
         self.pieces.iter().find(|p| p.xa <= a && b <= p.xb)
     }
+
+    /// The parts of the profile with positive length, in order from the
+    /// nose, each with its end points, its end slopes and ∫ f² dx over it,
+    /// in metres. A step in radius has no length and is not listed: it
+    /// shows as two consecutive parts whose radii differ where they meet
+    /// (or as a first or last part that does not start or end at the
+    /// profile's own start or end radius).
+    pub(crate) fn parts(&self) -> Vec<ProfilePart> {
+        let rule = gauss_legendre(QUADRATURE_POINTS);
+        self.pieces
+            .iter()
+            .map(|piece| {
+                let (start_slope, end_slope, monotone) = match piece.curve {
+                    Curve::Line => {
+                        let slope = (piece.rb - piece.ra) / (piece.xb - piece.xa);
+                        (slope, slope, true)
+                    }
+                    Curve::Arc { circle, v0, v1 } => (
+                        circle.slope(v0),
+                        circle.slope(v1),
+                        !circle.has_interior_apex(v0, v1),
+                    ),
+                };
+                ProfilePart {
+                    start_x: piece.xa,
+                    start_radius: piece.ra,
+                    end_x: piece.xb,
+                    end_radius: piece.rb,
+                    straight: matches!(piece.curve, Curve::Line),
+                    monotone,
+                    start_slope,
+                    end_slope,
+                    radius_squared_integral: piece.integrals(piece.xa, &rule, MAX_PANEL).f2,
+                }
+            })
+            .collect()
+    }
+}
+
+/// One part of a [`Profile`] with positive length (a line or an arc), as
+/// [`Profile::parts`] gives it. Lengths in metres.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ProfilePart {
+    /// Axial coordinate of the start.
+    pub(crate) start_x: f64,
+    /// Radius at the start.
+    pub(crate) start_radius: f64,
+    /// Axial coordinate of the end.
+    pub(crate) end_x: f64,
+    /// Radius at the end.
+    pub(crate) end_radius: f64,
+    /// Whether the part is a straight line (a cylinder or a cone frustum).
+    pub(crate) straight: bool,
+    /// Whether the radius has no extremum strictly inside the part (always
+    /// true for a line; false for an arc that passes the point where it is
+    /// parallel to the axis).
+    pub(crate) monotone: bool,
+    /// The slope df/dx at the start (see [`Circle::slope`] for an arc).
+    pub(crate) start_slope: f64,
+    /// The slope df/dx at the end.
+    pub(crate) end_slope: f64,
+    /// ∫ f² dx over the part, m³: the volume of the solid of revolution
+    /// divided by π. Exact for a line; for an arc by the quadrature of
+    /// [`arc_integrals`], whose truncation error is below rounding.
+    pub(crate) radius_squared_integral: f64,
+}
+
+/// The nodes (on [−1, 1], increasing) and weights of the n-point
+/// Gauss–Legendre rule of [`gauss_legendre`], for other estimators of this
+/// module.
+pub(crate) fn gauss_legendre_rule(n: usize) -> Vec<(f64, f64)> {
+    gauss_legendre(n).points
 }
 
 /// The radius R (calibres) of the convex arc through (0, m) and (L, ½)

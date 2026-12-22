@@ -369,3 +369,83 @@ fn spin73_geometry_round_trips_and_is_validated() {
     let back: Spin73Warning = serde_json::from_str(&serde_json::to_string(&w).unwrap()).unwrap();
     assert_eq!(back, w);
 }
+
+#[test]
+fn moore72_geometry_round_trips_and_is_validated() {
+    use openballistics::estimation::moore72::{
+        Moore72Coefficient, Moore72Geometry, Moore72Warning, coefficients_at,
+    };
+    use openballistics::units::Length;
+
+    let plain = Moore72Geometry::new(
+        Length::from_millimeters(105.0),
+        2.5,
+        0.16,
+        0.81,
+        2.0,
+        0.5,
+        0.9,
+        2.9,
+    )
+    .unwrap();
+    let with_meplat = plain.with_meplat_diameter(0.2).unwrap();
+    for geometry in [plain, with_meplat] {
+        let json = serde_json::to_string(&geometry).unwrap();
+        let back: Moore72Geometry = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, geometry);
+    }
+    // Every field is validated again on the way in, including the classes
+    // of body that are withheld.
+    let json = serde_json::to_string(&with_meplat).unwrap();
+    for (from, to) in [
+        ("\"reference_diameter\":0.105", "\"reference_diameter\":0.0"),
+        ("\"nose_length\":2.5", "\"nose_length\":-2.5"),
+        ("\"nose_end_slope\":0.16", "\"nose_end_slope\":-0.16"),
+        ("\"nose_volume\":0.81", "\"nose_volume\":2.0"),
+        ("\"afterbody_length\":2.0", "\"afterbody_length\":0.0"),
+        ("\"afterbody_length\":2.0", "\"afterbody_length\":9.0"),
+        ("\"boattail_length\":0.5", "\"boattail_length\":0.01"),
+        ("\"base_diameter\":0.9", "\"base_diameter\":1.2"),
+        ("\"base_diameter\":0.9", "\"base_diameter\":0.99"),
+        ("\"center_of_gravity\":2.9", "\"center_of_gravity\":5.0"),
+        ("\"meplat_diameter\":0.2", "\"meplat_diameter\":1.5"),
+    ] {
+        assert!(json.contains(from), "{json}");
+        let bad = json.replace(from, to);
+        assert!(
+            serde_json::from_str::<Moore72Geometry>(&bad).is_err(),
+            "{bad}"
+        );
+    }
+    // Data without a meplat diameter reads as a body that states none.
+    let bare = r#"{"reference_diameter":0.105,"nose_length":2.5,"nose_end_slope":0.16,"nose_volume":0.81,"afterbody_length":2.0,"boattail_length":0.5,"base_diameter":0.9,"center_of_gravity":2.9}"#;
+    assert_eq!(
+        serde_json::from_str::<Moore72Geometry>(bare).unwrap(),
+        plain
+    );
+    for c in [
+        Moore72Coefficient::LiftForce,
+        Moore72Coefficient::OverturningMoment,
+    ] {
+        let back: Moore72Coefficient =
+            serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back, c);
+    }
+    for w in [
+        Moore72Warning::BoattailAngleLimited {
+            given_slope: -0.2,
+            used_slope: -0.0872,
+        },
+        Moore72Warning::AboveSampleMachSpan {
+            above: 1.05,
+            to: 1.18,
+        },
+    ] {
+        let back: Moore72Warning =
+            serde_json::from_str(&serde_json::to_string(&w).unwrap()).unwrap();
+        assert_eq!(back, w);
+    }
+    let node = coefficients_at(&plain, 0.8).unwrap();
+    let json = serde_json::to_string(&node).unwrap();
+    assert!(json.contains("\"within_sample_mach_span\":true"), "{json}");
+}

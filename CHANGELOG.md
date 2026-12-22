@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `estimation::moore72` (experimental): empirical estimates of the
+  zero-yaw normal-force slope, its centre of pressure, the pitching
+  moment slope about the nose and the overturning moment slope about the
+  centre of gravity, from Mach 0 to 1.18, for a body with a meplat nose,
+  one cylinder and one conical boattail; a partial port of the
+  normal-force routine of F. G. Moore, NWL Technical Report TR-2796
+  (1972). `Moore72Geometry` is built from a `Profile`, a
+  `ProjectileGeometry`, a table of points or stated dimensions;
+  `estimate_coefficients` and `coefficients_at` give the estimate
+  (`Moore72Estimate`, `Moore72Node`, `Moore72Warning`), and
+  `overturning_moment_table`, `lift_force_table` (C_Lα = C_Nα − C_D0 with
+  the caller's drag model) and `apply_to` give tables for
+  `SpinProperties`. Bodies outside the offered class are refused with the
+  new `Error::Moore72GeometryWithheld`. It is a separately named
+  empirical option that nothing uses by default, and a rough estimate for
+  small arms: its documentation gives a comparison with measured
+  coefficients of six bullets (rms 11 to 14 % below Mach 1.05; lift about
+  19 % low and overturning moment about 23 % high from Mach 1.05 to
+  1.16).
+- Example `moore72_coefficients`.
+
 ## [0.11.0] - 2026-12-22
 
 ### Added
