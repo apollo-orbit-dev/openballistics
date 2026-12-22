@@ -629,6 +629,37 @@ impl Area {
 }
 
 quantity!(
+    /// A volume. Stored in cubic metres.
+    Volume,
+    from_cubic_meters,
+    cubic_meters,
+    "cubic metres"
+);
+
+impl Volume {
+    /// Creates a volume from cubic centimetres (1 cm³ = 10⁻⁶ m³ exactly).
+    #[must_use]
+    pub fn from_cubic_centimeters(value: f64) -> Self {
+        Self(value * 1e-6)
+    }
+    /// Returns the volume in cubic centimetres.
+    #[must_use]
+    pub fn cubic_centimeters(self) -> f64 {
+        self.0 / 1e-6
+    }
+    /// Creates a volume from cubic inches (exact: (0.0254 m)³).
+    #[must_use]
+    pub fn from_cubic_inches(value: f64) -> Self {
+        Self(value * (METERS_PER_INCH * METERS_PER_INCH * METERS_PER_INCH))
+    }
+    /// Returns the volume in cubic inches.
+    #[must_use]
+    pub fn cubic_inches(self) -> f64 {
+        self.0 / (METERS_PER_INCH * METERS_PER_INCH * METERS_PER_INCH)
+    }
+}
+
+quantity!(
     /// An energy. Stored in joules.
     Energy,
     from_joules,
@@ -776,6 +807,24 @@ mod tests {
         assert!(rel(Area::from_square_inches(1.0).square_centimeters(), 6.4516) < 1e-15);
         assert!(rel(Area::from_square_meters(1.0).square_centimeters(), 1e4) < 1e-15);
         assert!(rel(Area::from_square_centimeters(6.4516).square_inches(), 1.0) < 1e-15);
+    }
+
+    #[test]
+    fn volume_definitions() {
+        // 1 in³ = 2.54³ cm³ = 16.387 064 cm³ exactly; 1 m³ = 10⁶ cm³.
+        assert!(
+            rel(
+                Volume::from_cubic_inches(1.0).cubic_centimeters(),
+                16.387_064
+            ) < 1e-15
+        );
+        assert!(rel(Volume::from_cubic_meters(1.0).cubic_centimeters(), 1e6) < 1e-15);
+        assert!(
+            rel(
+                Volume::from_cubic_centimeters(16.387_064).cubic_inches(),
+                1.0
+            ) < 1e-15
+        );
     }
 
     #[test]

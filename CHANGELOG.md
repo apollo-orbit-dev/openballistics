@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `units::Volume`, with cubic metres, cubic centimetres and cubic inches.
+
 ## [0.7.0] - 2026-11-29
 
 ### Added
