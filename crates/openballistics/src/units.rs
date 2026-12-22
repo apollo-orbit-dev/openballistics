@@ -722,8 +722,9 @@ quantity!(
     /// A moment of inertia (mass times the square of a length). Stored in
     /// kilogram square metres.
     ///
-    /// Projectile data are often given in pound square inches (lb·in²),
-    /// meaning pound mass times square inches.
+    /// Projectile data are often given in gram square centimetres (g·cm²)
+    /// or in pound square inches (lb·in²), meaning pound mass times square
+    /// inches.
     MomentOfInertia,
     from_kilogram_square_meters,
     kilogram_square_meters,
@@ -731,6 +732,21 @@ quantity!(
 );
 
 impl MomentOfInertia {
+    /// Creates a moment of inertia from gram square centimetres
+    /// (1 g·cm² = 10⁻⁷ kg·m² exactly).
+    ///
+    /// Divides by 10⁷, which is exact in binary, so the result is the
+    /// correctly rounded value; 10⁻⁷ is not exact in binary.
+    #[must_use]
+    pub fn from_gram_square_centimeters(value: f64) -> Self {
+        Self(value / 1e7)
+    }
+    /// Returns the moment of inertia in gram square centimetres
+    /// (correctly rounded).
+    #[must_use]
+    pub fn gram_square_centimeters(self) -> f64 {
+        self.0 * 1e7
+    }
     /// Creates a moment of inertia from pound (mass) square inches
     /// (exact: 0.453 592 37 kg × (0.0254 m)²).
     #[must_use]
@@ -847,6 +863,36 @@ mod tests {
         assert_eq!(
             Volume::from_cubic_meters(0.000_019).cubic_centimeters(),
             19.0
+        );
+    }
+
+    #[test]
+    fn moment_of_inertia_definitions() {
+        // 1 g·cm² = 10⁻³ kg × (10⁻² m)² = 10⁻⁷ kg·m² exactly.
+        assert!(
+            rel(
+                MomentOfInertia::from_kilogram_square_meters(1.0).gram_square_centimeters(),
+                1e7
+            ) < 1e-15
+        );
+        // 1 lb·in² = 453.592 37 g × (2.54 cm)² = 2926.396 534 292 g·cm².
+        assert!(
+            rel(
+                MomentOfInertia::from_pound_square_inches(1.0).gram_square_centimeters(),
+                453.592_37 * 2.54 * 2.54
+            ) < 1e-15
+        );
+        // Correctly rounded: 13 g·cm² is the double nearest 0.0000013 kg·m²
+        // (multiplying by the inexact 1e-7 gives 1.2999999999999998e-6),
+        // and 0.0000011 kg·m² the double nearest 11 g·cm² (dividing by
+        // 1e-7 gives 11.000000000000002).
+        assert_eq!(
+            MomentOfInertia::from_gram_square_centimeters(13.0).kilogram_square_meters(),
+            0.000_001_3
+        );
+        assert_eq!(
+            MomentOfInertia::from_kilogram_square_meters(0.000_001_1).gram_square_centimeters(),
+            11.0
         );
     }
 

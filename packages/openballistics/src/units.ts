@@ -229,6 +229,10 @@ export const toFeetPerSecondPerFahrenheit = (metersPerSecondPerKelvin: number): 
 
 // Moment of inertia (kg·m²).
 
+/** Gram square centimetres to kg·m² (1 g·cm² = 10⁻⁷ kg·m² exactly; correctly rounded). */
+export const fromGramSquareCentimeters = (value: number): number => value / 1e7;
+/** kg·m² to gram square centimetres (correctly rounded). */
+export const toGramSquareCentimeters = (kilogramSquareMeters: number): number => kilogramSquareMeters * 1e7;
 /** Pound (mass) square inches to kg·m² (exact). */
 export const fromPoundSquareInches = (value: number): number =>
   value * (KILOGRAMS_PER_POUND * METERS_PER_INCH * METERS_PER_INCH);

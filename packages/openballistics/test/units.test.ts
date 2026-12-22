@@ -83,6 +83,15 @@ describe("units", () => {
     // 1 rev/min = 2π/60 rad/s.
     expect(rel(units.fromPoundSquareInches(1), 0.45359237 * 0.0254 * 0.0254)).toBeLessThan(1e-15);
     expect(rel(units.toPoundSquareInches(units.fromPoundSquareFeet(1)), 144)).toBeLessThan(1e-14);
+    // 1 g·cm² = 10⁻⁷ kg·m² exactly; 1 lb·in² = 453.592 37 g × (2.54 cm)².
+    expect(rel(units.toGramSquareCentimeters(1), 1e7)).toBeLessThan(1e-15);
+    expect(rel(units.toGramSquareCentimeters(units.fromPoundSquareInches(1)), 453.59237 * 2.54 * 2.54)).toBeLessThan(
+      1e-15,
+    );
+    // Correctly rounded: multiplying 13 by the inexact 1e-7 gives
+    // 1.2999999999999998e-6, and dividing 0.0000011 by it 11.000000000000002.
+    expect(units.fromGramSquareCentimeters(13)).toBe(0.0000013);
+    expect(units.toGramSquareCentimeters(0.0000011)).toBe(11);
     expect(rel(units.fromRevolutionsPerMinute(60), 2 * Math.PI)).toBeLessThan(1e-15);
     expect(rel(units.toRevolutionsPerSecond(2 * Math.PI), 1)).toBeLessThan(1e-15);
   });
