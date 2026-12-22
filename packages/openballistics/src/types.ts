@@ -1717,8 +1717,11 @@ export interface Spin73Node {
   readonly mach: number;
   /**
    * Spin damping moment coefficient C_lp; negative. The factor ½ follows
-   * from the report's printed definition and has not been reproduced by a
-   * separate check. The report gives no probable error for it.
+   * from the report's printed definition; the factor and sign are also
+   * reproduced by the dynamic stability factors the report prints for its
+   * one sample case with mass properties, conditionally on input digits
+   * that are doubtful in the available copy of the report. The report
+   * gives no probable error for it.
    */
   readonly spinDamping: number;
   /**

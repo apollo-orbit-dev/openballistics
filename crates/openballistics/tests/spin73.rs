@@ -393,6 +393,13 @@ fn conditional_table_8_boattail_length_is_decided_by_its_cmq_column() {
 /// total length 4.590, decided by its CYPA column. The nose lengths (2.900,
 /// 2.150) are clearly legible. 33 cells, all 17 Mach numbers covered.
 ///
+/// Indirect dependence on Table 10: the centre of pressure is a numerator
+/// divided by the Magnus force (CPF = -CNPAN/CYPA), and CYPA is the column
+/// that decides the total length of that table. The 16 cells of Table 10
+/// are kept because the numerator is not fixed by CYPA: it carries the
+/// constant XE2 of each Mach number and the nose and afterbody terms, none
+/// of which enters CYPA.
+///
 /// No sample case of the report has clearly legible echoes of all the
 /// inputs this output needs, so it has no STRICT test.
 #[test]
@@ -416,37 +423,72 @@ fn conditional_magnus_center_of_pressure_reproduces_tables_9_and_10() {
     assert_eq!(conditional::TABLE_9_CPF_1.len(), 17);
 }
 
-/// CONDITIONAL. Magnus moment (bodies of at most 6 calibres) on Tables 9
-/// and 10, with the same doubtful inputs and deciding columns as the centre
-/// of pressure test: Table 9, total length 5.580 and boattail length 0.590
-/// by CMQ; Table 10, total length 4.590 by CYPA. 27 cells, Mach 0.8 to 5.
+/// CONDITIONAL. Magnus moment (bodies of at most 6 calibres) on Table 9.
+/// Doubtful inputs: total length 5.580 and boattail length 0.590, decided
+/// jointly by the CMQ column of that table. 12 cells, Mach 0.95 and 1.05
+/// to 5.
+///
+/// The Magnus moment is (centre of gravity - CPF) x CYPA, so these cells
+/// follow from the centre of pressure and Magnus force cells of the same
+/// table, which are tested above; what they add is that product and the
+/// clearly legible centre of gravity. Neither factor is a deciding column
+/// on Table 9.
+///
+/// Table 10 is not used for this output: there CYPA, a factor of the
+/// product, is the column that decides the total length, so its CNPA cells
+/// would test nothing that the deciding column and the centre of pressure
+/// cells do not already fix. Table 14 is not used either: its nose length
+/// is decided by the CPF-1 column, the other factor.
 ///
 /// No sample case of the report has clearly legible echoes of all the
 /// inputs this output needs, so it has no STRICT test.
 #[test]
-fn conditional_magnus_moment_reproduces_tables_9_and_10() {
-    let mut cells = 0;
-    cells += check(
+fn conditional_magnus_moment_reproduces_table_9() {
+    let cells = check(
         "Table 9 CNPA",
         &case(TABLE_9),
         &conditional::TABLE_9_CNPA,
         2.0,
         magnus_moment,
     );
-    cells += check(
-        "Table 10 CNPA",
-        &case(TABLE_10),
-        &conditional::TABLE_10_CNPA,
-        2.0,
-        magnus_moment,
-    );
-    assert_eq!(cells, 27);
-    let lowest = conditional::TABLE_9_CNPA
+    assert_eq!(cells, 12);
+    let nodes: Vec<usize> = conditional::TABLE_9_CNPA.iter().map(|&(n, _)| n).collect();
+    assert_eq!(nodes, [5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
+}
+
+/// The size of the difference between a Magnus moment at 1 degree of yaw
+/// and at zero yaw that the documentation states. The report defines its
+/// cubic and quintic Magnus moment columns (CNPA3, CNPA5) as derivatives
+/// with respect to the cube and the fifth power of the sine of the yaw
+/// (p. 8), so the secant slope at 1 degree differs from the zero-yaw value
+/// by CNPA3 sin² 1° + CNPA5 sin⁴ 1°. On the clearly legible cells of the
+/// report's sample outputs this is largest on Table 13 (printed p. 62) at
+/// Mach 0.01 and 0.6, where CNPA3 = 110.072 and CNPA5 = -1063.222:
+///
+/// ```text
+/// sin² 1° = 0.000304586
+/// 110.072 x 0.000304586 - 1063.222 x 0.000304586²  = 0.033526 - 0.000099
+///                                                  = 0.03343
+/// ```
+///
+/// against probable errors of 0.18 to 0.12: 0.186 to 0.279 of them.
+#[test]
+fn one_degree_yaw_changes_the_magnus_moment_by_less_than_the_probable_error() {
+    let s2 = 1.0_f64.to_radians().sin().powi(2);
+    assert!((s2 - 0.000_304_586).abs() < 5e-10);
+    let difference = 110.072 * s2 - 1063.222 * s2 * s2;
+    assert!((difference - 0.033_43).abs() < 5e-6);
+    let largest = MAGNUS_MOMENT_PROBABLE_ERRORS
         .iter()
-        .chain(&conditional::TABLE_10_CNPA)
-        .map(|&(n, _)| n)
-        .min();
-    assert_eq!(lowest, Some(3));
+        .map(|e| e.probable_error)
+        .fold(0.0, f64::max);
+    let smallest = MAGNUS_MOMENT_PROBABLE_ERRORS
+        .iter()
+        .map(|e| e.probable_error)
+        .fold(f64::INFINITY, f64::min);
+    assert_eq!((largest, smallest), (0.18, 0.12));
+    assert!((difference / largest - 0.186).abs() < 5e-4);
+    assert!((difference / smallest - 0.279).abs() < 5e-4);
 }
 
 /// CONDITIONAL. Pitch damping of a boattailed body on Table 10. Doubtful
@@ -455,8 +497,12 @@ fn conditional_magnus_moment_reproduces_tables_9_and_10() {
 /// cells: nodes 1 to 7, 15 and 17.
 ///
 /// Mach 4.0 (node 16) of the boattail branch has no expected value in
-/// either class: its cell on this table is not clearly legible, and on
-/// Tables 9 and 14 the CMQ column is the deciding column.
+/// either class. Its cell on this table is not clearly legible. It is
+/// clearly legible on Tables 9, 12, 13, 14 and 15, none of which can be
+/// used: on Tables 9, 12, 13 and 14 the total length or the boattail
+/// length has a doubtful digit that only the CMQ column itself can decide
+/// (the CYPA column leaves several values), and the total length of
+/// Table 15 is illegible.
 #[test]
 fn conditional_pitch_damping_reproduces_table_10() {
     let cells = check(
@@ -541,10 +587,14 @@ struct DampingCell {
 /// of the pitch damping to numbers printed by the report's own program: the
 /// stability sheet of Table 14 (printed p. 65).
 ///
-/// It does not test the factor of the spin damping (which enters the
-/// dynamic stability factor with a weight too small to matter and not at
-/// all the damping factors) and says nothing about the Magnus force (which
-/// enters none of these formulas).
+/// The dynamic stability factor SBAR also contains the spin damping, with
+/// enough weight to test it: with the spin damping alone doubled, with its
+/// sign reversed or with it removed, every SBAR row misses its printed
+/// value by more than ten times the rounding bound, and with it scaled by
+/// 1.1 every row misses the bound. So the SBAR cells check the factor ½
+/// and the sign of the spin damping as well. The damping factors L1 and L2
+/// do not contain it. The test says nothing about the Magnus force, which
+/// enters none of these formulas.
 ///
 /// Inputs echoed on the sheet: transverse inertia 10850 lb-in², weight
 /// 148 lb, centre of gravity 3.500: clearly legible. Diameter 6.885 in and
@@ -572,23 +622,28 @@ struct DampingCell {
 ///
 /// The air density. L1 and L2 are proportional to the density ρ, and the
 /// sheet echoes it rounded to five decimals, .00238 slug/ft³ (the last
-/// digit is itself doubtful in the available copy). The program computed
-/// with an unrounded density that the available copy does not give with
-/// certainty. The test therefore does not pick a density per cell: it asks
-/// for ONE density, inside the rounding interval of the echo (0.002375 to
-/// 0.002385), at which all eleven L1 and L2 cells hold within the rounding
+/// digit is itself doubtful in the available copy). The printout thus
+/// gives the density to five decimals only, and the program's own density
+/// constant cannot be read to its last digit in the available copy. The
+/// test therefore does not pick a density per cell: it asserts that ONE
+/// density, inside the rounding interval of the echo (0.002375 to
+/// 0.002385), satisfies all eleven L1 and L2 cells within the rounding
 /// bound above. Such densities exist: they are those from 0.0023743 to
 /// 0.0023781 (evaluated separately from this library, from the formulas
-/// above and the statements of the method, and asserted below), so the common density lies between
-/// 0.002375 and 0.0023781. The echoed value 0.00238 itself is not one of
-/// them: at 0.00238, L1 at Mach 0.9 and 4.0 and L2 at Mach 3.0 miss their
-/// rounding bound. The check is thus conditional on the unrounded density,
-/// as well as on the doubtful inputs named above.
+/// above and the statements of the method, and asserted below), so the
+/// common density lies between 0.002375 and 0.0023781. That interval of
+/// admissible densities is 0.38 of the echo's rounding interval wide, and
+/// the part of it inside the rounding interval 0.31. The echoed value
+/// 0.00238 itself is not one of them: at 0.00238, L1 at Mach 0.9 and 4.0
+/// and L2 at Mach 3.0 miss their rounding bound. The check of L1 and L2 is
+/// thus conditional on the unrounded density, as well as on the doubtful
+/// inputs named above.
 ///
-/// Negative control: with the report's coefficients taken as if they were
+/// Negative controls: with the report's coefficients taken as if they were
 /// per pd/V (twice the library's values), every row misses the printed
 /// SBAR by more than ten times its bound, and no L1 or L2 cell holds at
-/// any density inside the rounding interval of the echo.
+/// any density inside the rounding interval of the echo; and the controls
+/// on the spin damping alone described above.
 #[test]
 fn conditional_table_14_stability_sheet_fixes_the_factor_one_half() {
     let e = case(TABLE_14);
@@ -626,11 +681,13 @@ fn conditional_table_14_stability_sheet_fixes_the_factor_one_half() {
         let ll = n.spin_damping;
 
         // Dynamic stability factor (independent of the density).
-        let s_d = |f: f64| {
+        // `f` scales all three coefficients, `spin` the spin damping alone.
+        let s_d_with = |f: f64, spin: f64| {
             let top = cna - cx + k1 * f * lm;
-            let bottom = cna - cx - k2 * f * lq + k1 * f * ll;
+            let bottom = cna - cx - k2 * f * lq + k1 * f * spin * ll;
             (2.0 * top / bottom, top, bottom)
         };
+        let s_d = |f: f64| s_d_with(f, 1.0);
         let (s, top, bottom) = s_d(1.0);
         // ∂s/∂CNA = 2 (bottom − top)/bottom² = −∂s/∂CX.
         let tolerance = half + 2.0 * half * (2.0 * (bottom - top) / (bottom * bottom)).abs();
@@ -642,6 +699,19 @@ fn conditional_table_14_stability_sheet_fixes_the_factor_one_half() {
         assert!(
             (doubled - sbar).abs() >= 10.0 * tolerance,
             "SBAR node {node}: the doubled coefficients are not excluded"
+        );
+        // The spin damping alone: doubled, sign reversed, removed.
+        for spin in [2.0, -1.0, 0.0] {
+            let (altered, _, _) = s_d_with(1.0, spin);
+            assert!(
+                (altered - sbar).abs() >= 10.0 * tolerance,
+                "SBAR node {node}: spin damping x {spin} is not excluded"
+            );
+        }
+        let (altered, _, _) = s_d_with(1.0, 1.1);
+        assert!(
+            (altered - sbar).abs() > tolerance,
+            "SBAR node {node}: spin damping x 1.1 is not excluded"
         );
         sbar_cells += 1;
 

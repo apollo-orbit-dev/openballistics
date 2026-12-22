@@ -228,25 +228,6 @@ pub const TABLE_9_CNPA: [(usize, f64); 12] = [
     (17, 0.820),
 ];
 
-/// Table 10 (printed p. 53), column CNPA (Magnus moment coefficient).
-pub const TABLE_10_CNPA: [(usize, f64); 15] = [
-    (3, -0.242),
-    (4, 0.028),
-    (5, 0.283),
-    (6, 0.377),
-    (7, 0.451),
-    (8, 0.482),
-    (9, 0.478),
-    (10, 0.493),
-    (11, 0.500),
-    (12, 0.507),
-    (13, 0.515),
-    (14, 0.522),
-    (15, 0.529),
-    (16, 0.529),
-    (17, 0.529),
-];
-
 /// Table 10 (printed p. 53), column CMQ (damping moment coefficient).
 pub const TABLE_10_CMQ: [(usize, f64); 9] = [
     (1, -9.419),

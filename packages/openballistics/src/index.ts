@@ -469,11 +469,14 @@ export const SPIN73_MAGNUS_MOMENT_PROBABLE_ERRORS: readonly Spin73ProbableError[
  *   against stability results printed in the report (its Table 14). That
  *   check is conditional: the inputs of that table include five with
  *   digits that are doubtful in the available copy (total, nose and
- *   boattail lengths, diameter, axial inertia), and the air density,
- *   which the table echoes rounded to five decimals; the check holds for
- *   densities inside the rounding of that echo, not at the echoed value
- *   itself. For the spin damping
- *   the factor rests on the report's printed definition. For the Magnus
+ *   boattail lengths, diameter, axial inertia). The damping factors also
+ *   depend on the air density, which the table echoes rounded to five
+ *   decimals; that part of the check holds for densities inside the
+ *   rounding of that echo, not at the echoed value itself. For the spin
+ *   damping the factor rests on the report's printed definition, and the
+ *   factor and sign are reproduced by the dynamic stability factors of
+ *   the same table (the report's one sample case with mass properties),
+ *   conditionally on the same doubtful input digits. For the Magnus
  *   force the factor rests on the printed definition and the sign is
  *   inferred, since the report states no sign convention.
  * - The Magnus moment is the small-yaw value: the report labels it the

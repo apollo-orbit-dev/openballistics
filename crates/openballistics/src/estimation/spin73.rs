@@ -80,17 +80,19 @@
 //!
 //! | Quantity | Factor ½ | Sign |
 //! |---|---|---|
-//! | Spin damping | the report's printed definition of the coefficient (p. 7); not reproduced by a check | negative in the report and here (the spin decays) |
-//! | Magnus moment | reproduced: with the halved value this library's form of the linear theory gives the stability and damping factors printed for the report's Table 14 | same check |
+//! | Spin damping | the report's printed definition of the coefficient (p. 7), and reproduced: with the halved value this library's form of the linear theory gives the dynamic stability factors printed for the report's Table 14, its one sample case with mass properties | same check; negative in the report and here (the spin decays) |
+//! | Magnus moment | reproduced: with the halved value the linear theory gives the dynamic stability and damping factors printed for the report's Table 14 | same check |
 //! | Pitch damping | same check as the Magnus moment | same check; negative (it damps) |
 //! | Magnus force | the report's printed definition (p. 7); not reproduced by a check | **inferred**, see below |
 //!
 //! That check is conditional. The inputs of that table that it uses
 //! include five with digits that are doubtful in the available copy (the
-//! total, nose and boattail lengths, the diameter and the axial inertia),
-//! and the air density, which the table echoes rounded to five decimals;
-//! the check holds for densities inside the rounding of that echo, not at
-//! the echoed value itself.
+//! total, nose and boattail lengths, the diameter and the axial inertia).
+//! The damping factors, which involve the Magnus moment and the pitch
+//! damping but not the spin damping, also depend on the air density, which
+//! the table echoes rounded to five decimals; that part of the check holds
+//! for densities inside the rounding of that echo, not at the echoed value
+//! itself.
 //!
 //! The **sign of the Magnus force is inferred**: the listing forms the
 //! Magnus moment as (centre of gravity − Magnus centre of pressure) ×
@@ -116,10 +118,15 @@
 //! p. 77). Its program uses the moment as the zero-yaw value; here it goes
 //! to the zero-yaw Magnus moment table of [`SpinProperties`]. Two limits:
 //!
-//! - If the constants describe a yaw of 1° rather than 0°, the program's
-//!   own yaw polynomial puts the difference at up to about 0.05 in the
-//!   report's normalisation (0.03 in this library's) for the report's
-//!   sample cases: roughly a quarter to a half of the probable errors the
+//! - If the constants describe a yaw of 1° rather than 0°, the difference
+//!   is smaller than the report's probable error. The report also prints
+//!   cubic and quintic Magnus moment coefficients, which it defines as
+//!   derivatives with respect to sin³ and sin⁵ of the yaw (p. 8). Taken
+//!   as such, they put the difference at 1° at no more than 0.033 in the
+//!   report's normalisation (0.017 in this library's) on the clearly
+//!   legible cells of its sample outputs (the largest is on its Table 13,
+//!   printed p. 62, at Mach 0.01 and 0.6: 110.072 sin² 1° − 1063.222
+//!   sin⁴ 1°). That is about 0.19 to 0.28 of the probable errors the
 //!   report states for this coefficient (0.18 down to 0.12).
 //! - It says nothing about larger yaw. In the report's own sample outputs
 //!   the Magnus moment at 5° yaw can have the opposite sign: for its
@@ -943,9 +950,12 @@ pub struct Spin73Node {
     /// Ballistics*, (10.7); negative (the spin decays).
     ///
     /// Half the report's `CLP` (statement 239), per the report's
-    /// definition of its coefficient (per pd/2V, p. 7); the factor has not
-    /// been reproduced by a separate check. Depends on the total length
-    /// only. The report gives no probable error for it.
+    /// definition of its coefficient (per pd/2V, p. 7); the factor and the
+    /// sign are also reproduced by the dynamic stability factors the
+    /// report prints for its one sample case with mass properties,
+    /// conditionally on input digits that are doubtful in the available
+    /// copy of the report. Depends on the total length only. The report
+    /// gives no probable error for it.
     pub spin_damping: f64,
     /// Magnus force coefficient C_Npα of McCoy (9.8); negative.
     ///

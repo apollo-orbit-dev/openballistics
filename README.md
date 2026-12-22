@@ -477,12 +477,15 @@ comparison with its tables). What the conversions rest on:
   the stability and damping factors the report prints for one of its
   sample cases (its Table 14). That check is conditional: the inputs of
   that case include five with digits that are doubtful in the available
-  copy (total, nose and boattail lengths, diameter, axial inertia), and
-  the air density, which the table echoes rounded to five decimals; the
-  check holds for densities inside the rounding of that echo, not at the
-  echoed value itself.
+  copy (total, nose and boattail lengths, diameter, axial inertia). The
+  damping factors also depend on the air density, which the table echoes
+  rounded to five decimals; that part of the check holds for densities
+  inside the rounding of that echo, not at the echoed value itself.
 - Spin damping: the factor ½ follows from the report's printed definition
-  of its coefficient and has not been reproduced by a separate check.
+  of its coefficient, and the factor and the sign are reproduced by the
+  dynamic stability factors the report prints for the same sample case
+  (its Table 14, the one sample case with mass properties), conditionally
+  on the same doubtful input digits.
 - Magnus force: the factor ½ follows from the report's printed definition;
   the report states no sign convention, and the sign is inferred from the
   report's relation between the Magnus moment, its centre of pressure and
@@ -894,20 +897,23 @@ serve `examples/typescript` and open `browser.html` to run it in a browser.
   (17) of a square-based body. Only with inputs of which at least one
   digit is doubtful and was decided by another printed column of the same
   case: further values of those three (63, 49 and 9), and every check of
-  the Magnus centre of pressure (33) and of the Magnus moment (27). **The
+  the Magnus centre of pressure (33) and of the Magnus moment (12). **The
   Magnus moment and its centre of pressure, and the boattail terms of the
   Magnus force and of the pitch damping, have therefore been checked
   against the report's sample cases only conditionally on input digits
   that are doubtful in the available copy**: no boattailed sample case
   has clearly legible echoes of both its total length and its boattail
   length. The pitch damping of a boattailed body at Mach 4 is compared
-  with no printed value: the report prints it clearly for two sample
-  cases, but for both of them the pitch damping column is the one that
-  decides a doubtful input digit, so it cannot also serve as a check. The
-  factor ½ and sign of the Magnus moment and pitch damping are checked
-  against the stability sheet of the report's Table 14, conditionally on
-  five doubtful inputs and on the unrounded value of the air density that
-  the sheet echoes to five decimals.
+  with no printed value. The report prints it clearly for five boattailed
+  sample cases (its Tables 9, 12, 13, 14 and 15), none of which can serve
+  as a check: on Tables 9, 12, 13 and 14 the total length or the boattail
+  length has a doubtful digit that only the pitch damping column itself
+  can decide, and the total length of Table 15 is illegible. The factor ½
+  and sign of the spin damping, the Magnus moment and the pitch damping
+  are checked against the stability sheet of the report's Table 14,
+  conditionally on five doubtful inputs and, for the damping factors, on
+  the unrounded value of the air density that the sheet echoes to five
+  decimals.
 - The reference projectile data are checked against the reports: the
   number of rounds and the sum of every printed column of every table,
   computed by a separately written program from the transcribed tables;
