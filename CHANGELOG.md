@@ -23,6 +23,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MonteCarloResult` and `ErrorBudget` carries the new field
   `coefficient_origins` (`CoefficientOrigins`): the coefficients whose
   table is borrowed and those whose table is estimated.
+- Transfer of a moment coefficient to another centre of gravity on the
+  same external shape (experimental), in `stability`:
+  `transfer_moment_coefficient` forms Ĉ_M = C_M + Δ C_N for the pair of
+  the overturning moment and the normal force, or of the Magnus moment
+  and the Magnus force (McCoy, *Modern Exterior Ballistics*, Table 2.1),
+  with the shift Δ as a `CenterOfGravityShift` in calibres, positive
+  toward the tail; `normal_force_table` forms C_Nα = C_Lα + C_D
+  (McCoy (13.72)); `shift_uncertainty` gives the uncertainty of a
+  transferred coefficient from an uncertain shift, for an uncertainty
+  analysis. The result covers the Mach numbers common to both tables and
+  nothing beyond them; tables without a common interval give the new
+  `Error::CoefficientTablesDoNotOverlap`. The transfer is exact for one
+  external shape only, which the library cannot check.
 
 ### Changed
 

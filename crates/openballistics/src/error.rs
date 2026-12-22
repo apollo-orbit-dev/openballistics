@@ -332,6 +332,17 @@ pub enum Error {
         /// table.
         mach: f64,
     },
+    /// A table was to be formed from two coefficient tables
+    /// ([`crate::stability::transfer_moment_coefficient`],
+    /// [`crate::stability::normal_force_table`]) whose Mach ranges have no
+    /// interval in common: they do not meet, or meet in a single Mach
+    /// number. Nothing is extrapolated to make them meet.
+    CoefficientTablesDoNotOverlap {
+        /// The lowest and highest Mach number of the first table.
+        first: (f64, f64),
+        /// The lowest and highest Mach number of the second table.
+        second: (f64, f64),
+    },
 }
 
 impl fmt::Display for Error {
@@ -509,6 +520,11 @@ impl fmt::Display for Error {
             Self::Moore72LiftForceStep { mach } => write!(
                 f,
                 "the projectile's drag coefficient steps at Mach {mach}, inside the lift force table (at a velocity band bound of the ballistic coefficient or at a step of the drag model), and the lift force steps with it: such a table is given with linear interpolation only"
+            ),
+            Self::CoefficientTablesDoNotOverlap { first, second } => write!(
+                f,
+                "the Mach ranges [{}, {}] and [{}, {}] of the two coefficient tables have no interval in common, and a table formed from both needs one: give tables that cover a common range of Mach numbers",
+                first.0, first.1, second.0, second.1
             ),
         }
     }

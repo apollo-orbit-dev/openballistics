@@ -56,8 +56,12 @@ use crate::error::Error;
 use crate::units::{Angle, AngularVelocity, Density, Length, Mass, MomentOfInertia, Velocity};
 
 mod origin;
+mod transfer;
 
 pub use origin::{CoefficientOrigin, CoefficientOrigins, EstimationMethod};
+pub use transfer::{
+    CenterOfGravityShift, normal_force_table, shift_uncertainty, transfer_moment_coefficient,
+};
 
 /// One of the aerodynamic coefficient tables of [`SpinProperties`], to
 /// name a table (for example in [`crate::uncertainty`]).
@@ -271,6 +275,13 @@ impl CoefficientTable {
         self
     }
 
+    /// The table with the given origin.
+    #[must_use]
+    pub(crate) fn with_origin(mut self, origin: CoefficientOrigin) -> Self {
+        self.origin = origin;
+        self
+    }
+
     /// The coefficient (dimensionless) at a Mach number.
     ///
     /// # Errors
@@ -436,9 +447,7 @@ struct CoefficientTableData {
 impl TryFrom<CoefficientTableData> for CoefficientTable {
     type Error = Error;
     fn try_from(data: CoefficientTableData) -> Result<Self, Error> {
-        let mut table = Self::with_interpolation(&data.points, data.interpolation)?;
-        table.origin = data.origin;
-        Ok(table)
+        Ok(Self::with_interpolation(&data.points, data.interpolation)?.with_origin(data.origin))
     }
 }
 

@@ -72,6 +72,28 @@ pub enum CoefficientOrigin {
     },
 }
 
+impl CoefficientOrigin {
+    /// The order in which a table formed from two tables takes its origin:
+    /// borrowed before estimated before given.
+    fn rank(&self) -> u8 {
+        match self {
+            Self::Given => 0,
+            Self::Estimated { .. } => 1,
+            Self::Borrowed { .. } => 2,
+        }
+    }
+
+    /// The origin of a table formed from two tables: that of `first` unless
+    /// `second` ranks higher (borrowed before estimated before given).
+    pub(crate) fn strongest(first: &Self, second: &Self) -> Self {
+        if second.rank() > first.rank() {
+            second.clone()
+        } else {
+            first.clone()
+        }
+    }
+}
+
 /// The bit of a coefficient in the sets of [`CoefficientOrigins`].
 fn bit(kind: CoefficientKind) -> u16 {
     match kind {
