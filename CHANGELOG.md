@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   headshape parameter.
 - `estimation::MassProperties::scaled_to_mass`: the properties rescaled to
   a weighed mass.
+- `estimation::Profile::radius_at` and `Profile::radius_ahead_of`: the
+  radius of a profile at an axial coordinate (at a step, the base side
+  and the nose side).
 - `units::Volume`, with cubic metres, cubic centimetres and cubic inches.
 - `Error::RegionNotNested` (JavaScript kind `RegionNotNested`, an
   `InvalidInputError`): an insert or cavity is not inside the body.

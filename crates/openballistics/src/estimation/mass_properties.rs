@@ -37,16 +37,39 @@
 //! error is far below the rounding error (the bound is derived at
 //! `MAX_PANEL` in the source). The transverse moment is integrated directly
 //! about the centre of gravity, found in a first pass, so that no
-//! parallel-axis term is subtracted. The floating-point error of the
-//! results is a few units in the last place of `f64` for a solid body; for
-//! a body with cavities or thin shells it grows as the ratio of the
-//! envelope to the material that is left, which is also how sensitive the
-//! exact result is to the given radii.
+//! parallel-axis term is subtracted.
+//!
+//! # Accuracy
+//!
+//! What is claimed is this. For a solid body of ordinary shape (lines, and
+//! arcs from a hemisphere to an ogive of any radius however large) the
+//! floating-point error of each result is at the level of rounding: the
+//! tests hold 1e-14 relative against closed forms and against the defining
+//! integrals evaluated independently in 50- and 60-digit arithmetic,
+//! including arcs of radius up to 4e11 calibres. Three cases are less
+//! accurate, each because the answer itself is that sensitive to the
+//! numbers given, not because of the method:
+//!
+//! - Cavities and thin shells. The result is a difference of integrals,
+//!   and its relative error grows as the ratio of the envelope to the
+//!   material that is left. A body with less than 1e-12 of its envelope
+//!   left is refused.
+//! - An arc whose chord is nearly its diameter. Two end points and a
+//!   radius R fix the centre at the distance √(R² − c²/4) from the chord
+//!   c, a difference that loses accuracy as c approaches 2R: the rounding
+//!   of the three given numbers is amplified in the arc's position by
+//!   about R/√(R² − c²/4). That is 1e3 when the chord is 1e-6 R short of
+//!   the diameter (relative error about 2e-13) and 1e6 when it is 1e-12 R
+//!   short (about 7e-11). A chord of exactly 2R, an exact semicircle, is
+//!   not affected, nor is a quarter circle given as a tangent ogive.
+//! - A translated body. Coordinates x far from zero carry the rounding of
+//!   x itself, so a body 1000 lengths from the origin loses about three
+//!   digits of its own dimensions before any arithmetic is done.
 //!
 //! # Limits
 //!
-//! The results are exact for the shape and densities given and no better
-//! than them: a homogeneous body is only an approximation of a jacketed
+//! The results are those of the shape and densities given, to the accuracy
+//! stated above, and no better than those inputs: a homogeneous body is only an approximation of a jacketed
 //! bullet, and a drawing rarely shows the jacket thickness or the core's
 //! exact shape. Bodies that are not axisymmetric are not represented.
 //!
@@ -81,13 +104,24 @@ const QUADRATURE_POINTS: usize = 10;
 /// the highest products are f⁴ cos θ and (x − c)² f² cos θ), so
 /// max |g^(20)| ≤ 5²⁰ Σ|c_k|. With n = 10 and h = π/8:
 /// (π/8)²¹ · (10!)⁴ / (21 · (20!)³) · 5²⁰ = 1.6e-25, so the error of one
-/// panel is at most 1.6e-25 Σ|c_k|. Σ|c_k| exceeds the integral by the
-/// cancellation ratio of the circle's own coefficients, of order
-/// 8 (R/r)⁵ for an arc of radius R on a body of radius r; an arc that fills
-/// a whole panel has a chord of at least 0.39 R, so R/r stays below about
-/// 26 for a nose ten radii long and the relative truncation error is below
-/// 2e-17. Arcs of larger radius span less than one panel and the bound
-/// falls as the 21st power of the span. The unit tests confirm it: a
+/// panel is at most 1.63e-25 Σ|c_k|.
+///
+/// Σ|c_k| against the integral itself. The coefficients are those of
+/// products of f = y_c + s R cos θ and x − c = (x_c − c) + R sin θ, so
+/// Σ|c_k| can exceed the integral by powers of R/r (r the radius of the
+/// body on the panel) when the centre is far from the axis. That ratio is
+/// bounded on a full panel by geometry alone: across a panel of width h
+/// the radius f changes by R |cos θ₁ − cos θ₂|, which is at least
+/// R (1 − cos(h/2)) (the least change is for a panel centred on θ = 0), so
+/// the larger of the panel's end radii is at least R (1 − cos(π/16)) =
+/// R/52 for h = π/8. With R/r ≤ 52 the factor Σ|c_k|/∫ is at most of the
+/// order 52⁵ ≈ 4e8 for the fifth-degree integrands, and the relative
+/// truncation error at most of the order 1.63e-25 · 4e8 < 1e-16. That
+/// bound is not approached: it needs a full panel whose radius is R/52
+/// only at one end. An arc that subtends less than a full panel (every
+/// slender ogive: R/r large means a small angle) is integrated on one
+/// panel of its own width h, and the bound falls as h²¹ while Σ|c_k|/∫
+/// grows no faster than (R/r)⁵ ∝ h⁻¹⁰. The unit tests confirm it: a
 /// 20-point rule and halved panels change the results by a few units in
 /// the last place.
 const MAX_PANEL: f64 = FRAC_PI_8;
@@ -163,60 +197,122 @@ pub enum ProfileSegment {
 }
 
 /// A circle carrying an arc of a profile, with the point of it where the
-/// arc as given starts. The arc is parameterised by the angle θ measured at
-/// the centre from the direction perpendicular to the axis:
+/// arc as given starts. With θ the angle at the centre measured from the
+/// direction perpendicular to the axis,
 ///
 /// x = x_c + R sin θ,  f = y_c + s R cos θ,  dx = R cos θ dθ,
 ///
 /// with s = +1 for a convex arc and −1 for a concave one, and θ within
-/// [−π/2, π/2] so that f is single-valued in x. With u = θ − θ₀ the
-/// position is evaluated from the anchor point (x₀, r₀) by the product
-/// forms
+/// [−π/2, π/2] so that f is single-valued in x.
 ///
-/// x − x₀ = R (sin θ − sin θ₀) = 2R cos(θ₀ + u/2) sin(u/2),
-/// f − r₀ = s R (cos θ − cos θ₀) = −2 s R sin(θ₀ + u/2) sin(u/2),
+/// The arc is parameterised by v = θ − θ_m, the angle from the middle of
+/// the arc as given, which runs from −β to β (β the half-angle the arc
+/// subtends). θ_m and β are the primary quantities, each computed to full
+/// relative accuracy from the chord (see [`arc_piece`]); the end angles
+/// θ_m ± β are never formed and subtracted. For a nearly straight arc
+/// β ≪ |θ_m|, and a span formed as (θ_m + β) − (θ_m − β) would carry the
+/// rounding of θ_m, a relative error of about ε|θ_m|/β that every
+/// integral over the arc would inherit.
 ///
-/// (sum-to-product identities), never from the centre: for a slender ogive
-/// y_c ≈ −R, and y_c + R cos θ would lose log₁₀(R/r) digits.
+/// The position is evaluated from the anchor point (x₀, r₀), at v = v₀, by
+/// the product forms (sum-to-product identities)
+///
+/// x − x₀ = R (sin θ − sin θ₀) = 2R cos(θ_m + (v + v₀)/2) sin((v − v₀)/2),
+/// f − r₀ = s R (cos θ − cos θ₀) = −2 s R sin(θ_m + (v + v₀)/2) sin((v − v₀)/2),
+///
+/// never from the centre: for a slender ogive y_c ≈ −R, and y_c + R cos θ
+/// would lose log₁₀(R/r) digits. The angle differences v − v₀ are between
+/// quantities of the size of β, so they keep their relative accuracy.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Circle {
     x0: f64,
     r0: f64,
-    theta0: f64,
+    /// θ_m, the angle at the middle of the arc as given.
+    mid: f64,
+    /// The anchor's parameter, −β.
+    v0: f64,
     radius: f64,
     sign: f64,
 }
 
 impl Circle {
-    /// (x − x₀, f) at the angle θ₀ + u.
-    fn point(&self, u: f64) -> (f64, f64) {
-        let half = 0.5 * u;
-        let chord = 2.0 * self.radius * sin(half);
-        let mid = self.theta0 + half;
-        (chord * cos(mid), self.r0 - self.sign * chord * sin(mid))
+    /// (x − x₀, f) at the parameter v.
+    fn point(&self, v: f64) -> (f64, f64) {
+        let chord = 2.0 * self.radius * sin(0.5 * (v - self.v0));
+        let angle = self.mid + 0.5 * (v + self.v0);
+        (chord * cos(angle), self.r0 - self.sign * chord * sin(angle))
     }
 
-    /// The parameter u at the axial coordinate x, from
-    /// sin θ = sin θ₀ + (x − x₀)/R.
-    fn parameter_at(&self, x: f64) -> f64 {
-        let sine = (sin(self.theta0) + (x - self.x0) / self.radius).clamp(-1.0, 1.0);
-        libm::asin(sine) - self.theta0
+    /// The parameter v and the radius f at the axial coordinate x, worked
+    /// from a known point of the arc (x_e, r_e) at the parameter v_e.
+    ///
+    /// With d = (x − x_e)/R, S = sin θ_e and C = cos θ_e:
+    /// sin θ = S + d, so cos²θ = C² − d (2S + d) and, θ being within
+    /// [−π/2, π/2], cos θ = √(C² − d (2S + d)). Then
+    ///
+    /// f − r_e = s R (cos θ − C) = −s R d (2S + d)/(cos θ + C),
+    /// tan((θ − θ_e)/2) = (sin θ − S)/(cos θ + C) = d/(cos θ + C)
+    ///
+    /// (the difference of squares and the tangent half-angle identity),
+    /// neither of which subtracts nearly equal numbers: the angle from the
+    /// known point comes out to full relative accuracy however small it
+    /// is, and where the arc is perpendicular to the axis at the known
+    /// point (C = 0, S = ±1) the radius is r_e + s R √(|d| (2 − |d|))
+    /// exactly as the circle's equation gives it. Forming
+    /// asin(S + d) − θ_e instead would cancel S + d against ∓1 there and
+    /// lose half the digits. The caller passes the nearer end of the arc,
+    /// so that x − x_e is the short distance when x is close to a point
+    /// where the arc is perpendicular to the axis.
+    fn locate(&self, x_e: f64, r_e: f64, v_e: f64, x: f64) -> (f64, f64) {
+        let d = (x - x_e) / self.radius;
+        let angle = self.mid + v_e;
+        // An end within the rounding slack of ±π/2 is the point where the
+        // arc is perpendicular to the axis (a quarter circle or semicircle
+        // given by its end points reaches ±π/2 only to rounding). There
+        // cos θ_e is taken as exactly 0: the computed 1e-16 would enter
+        // the radius as C/√(2|d|), an error of 5e-11 at |d| = 2e-12.
+        let (sine, cosine) = if fabs(angle) >= FRAC_PI_2 * (1.0 - ROUNDING_SLACK) {
+            (angle.signum(), 0.0)
+        } else {
+            (sin(angle), cos(angle).max(0.0))
+        };
+        let product = d * (2.0 * sine + d);
+        let cosine_at_x = sqrt((cosine * cosine - product).max(0.0));
+        let sum = cosine_at_x + cosine;
+        if sum > 0.0 {
+            (
+                v_e + 2.0 * atan2(d, sum),
+                r_e - self.sign * self.radius * product / sum,
+            )
+        } else {
+            (v_e, r_e)
+        }
+    }
+
+    /// Whether the point where the arc is parallel to the axis (θ = 0) is
+    /// strictly inside the part between the parameters v0 and v1. An end
+    /// that is itself that point (a tangent ogive's junction) has θ equal
+    /// to zero only to rounding; within the slack the apex and the end
+    /// differ in radius by R θ²/2 < 2e-30 R, which is nothing.
+    fn has_interior_apex(&self, v0: f64, v1: f64) -> bool {
+        self.mid + v0 < -ROUNDING_SLACK && self.mid + v1 > ROUNDING_SLACK
     }
 
     /// Axial coordinate of the centre, x_c = x₀ − R sin θ₀.
     fn center_x(&self) -> f64 {
-        self.x0 - self.radius * sin(self.theta0)
+        self.x0 - self.radius * sin(self.mid + self.v0)
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Curve {
     Line,
-    /// An arc of the circle between the parameters `u0` and `u1`.
+    /// An arc of the circle between the parameters `v0` and `v1`, which
+    /// belong to the piece's end points (`xa`, `ra`) and (`xb`, `rb`).
     Arc {
         circle: Circle,
-        u0: f64,
-        u1: f64,
+        v0: f64,
+        v1: f64,
     },
 }
 
@@ -242,13 +338,28 @@ struct Integrals {
 }
 
 impl Piece {
+    /// The parameter and the radius of an arc piece at x, worked from the
+    /// nearer of the piece's two end points (see [`Circle::locate`]).
+    fn locate(&self, circle: &Circle, v0: f64, v1: f64, x: f64) -> (f64, f64) {
+        let (v, radius) = if x - self.xa <= self.xb - x {
+            circle.locate(self.xa, self.ra, v0, x)
+        } else {
+            circle.locate(self.xb, self.rb, v1, x)
+        };
+        (v.clamp(v0, v1), radius)
+    }
+
     /// The radius at x, for xa ≤ x ≤ xb. The end points are returned
     /// exactly as given.
     ///
-    /// Near a point where an arc is perpendicular to the axis the radius
-    /// varies as the square root of the distance to that point, so there a
-    /// rounding error ε R of x changes the result by up to R √(2ε); this is
-    /// the conditioning of the question, not of the formula.
+    /// On an arc the radius is found from the nearer end point by a form
+    /// without cancellation, so it is accurate to rounding everywhere,
+    /// including next to a point where the arc is perpendicular to the
+    /// axis (where f = √(t (2R − t)) in the distance t from that point is
+    /// well conditioned in t). What remains is the conditioning of the
+    /// description itself: there the radius varies as the square root of
+    /// the distance, so a relative error ε in t (not in x) changes it by
+    /// ε/2.
     #[allow(clippy::float_cmp)]
     fn radius_at(&self, x: f64) -> f64 {
         if x == self.xa {
@@ -262,43 +373,50 @@ impl Piece {
                 let t = (x - self.xa) / (self.xb - self.xa);
                 self.ra * (1.0 - t) + self.rb * t
             }
-            Curve::Arc { circle, u0, u1 } => circle.point(circle.parameter_at(x).clamp(u0, u1)).1,
+            Curve::Arc { circle, v0, v1 } => self.locate(&circle, v0, v1, x).1,
         }
     }
 
     /// The part of the piece on p ≤ x ≤ q (xa ≤ p < q ≤ xb): the same line
-    /// or the same circle, between new end points.
+    /// or the same circle, between new end points. The new end parameters
+    /// of an arc are each found to full relative accuracy from the nearer
+    /// old end, so the span of the part is as accurate as its length.
     #[allow(clippy::float_cmp)]
     fn clipped(&self, p: f64, q: f64) -> Self {
         if p == self.xa && q == self.xb {
             return *self;
         }
-        let curve = match self.curve {
-            Curve::Line => Curve::Line,
-            Curve::Arc { circle, u0, u1 } => {
-                let start = if p == self.xa {
-                    u0
+        match self.curve {
+            Curve::Line => Self {
+                xa: p,
+                ra: self.radius_at(p),
+                xb: q,
+                rb: self.radius_at(q),
+                curve: Curve::Line,
+            },
+            Curve::Arc { circle, v0, v1 } => {
+                let (start, ra) = if p == self.xa {
+                    (v0, self.ra)
                 } else {
-                    circle.parameter_at(p).clamp(u0, u1)
+                    self.locate(&circle, v0, v1, p)
                 };
-                let end = if q == self.xb {
-                    u1
+                let (end, rb) = if q == self.xb {
+                    (v1, self.rb)
                 } else {
-                    circle.parameter_at(q).clamp(start, u1)
+                    self.locate(&circle, v0, v1, q)
                 };
-                Curve::Arc {
-                    circle,
-                    u0: start,
-                    u1: end,
+                Self {
+                    xa: p,
+                    ra,
+                    xb: q,
+                    rb,
+                    curve: Curve::Arc {
+                        circle,
+                        v0: start,
+                        v1: end.max(start),
+                    },
                 }
             }
-        };
-        Self {
-            xa: p,
-            ra: self.radius_at(p),
-            xb: q,
-            rb: self.radius_at(q),
-            curve,
         }
     }
 
@@ -308,10 +426,10 @@ impl Piece {
         match self.curve {
             // A convex arc is highest where it is parallel to the axis
             // (θ = 0), if that point is on it.
-            Curve::Arc { circle, u0, u1 }
-                if circle.sign > 0.0 && circle.theta0 + u0 < 0.0 && circle.theta0 + u1 > 0.0 =>
+            Curve::Arc { circle, v0, v1 }
+                if circle.sign > 0.0 && circle.has_interior_apex(v0, v1) =>
             {
-                ends.max(circle.point(-circle.theta0).1)
+                ends.max(circle.point(-circle.mid).1)
             }
             _ => ends,
         }
@@ -322,10 +440,10 @@ impl Piece {
         let ends = self.ra.min(self.rb);
         match self.curve {
             // A concave arc is lowest where it is parallel to the axis.
-            Curve::Arc { circle, u0, u1 }
-                if circle.sign < 0.0 && circle.theta0 + u0 < 0.0 && circle.theta0 + u1 > 0.0 =>
+            Curve::Arc { circle, v0, v1 }
+                if circle.sign < 0.0 && circle.has_interior_apex(v0, v1) =>
             {
-                ends.min(circle.point(-circle.theta0).1)
+                ends.min(circle.point(-circle.mid).1)
             }
             _ => ends,
         }
@@ -335,7 +453,7 @@ impl Piece {
     fn integrals(&self, c: f64, rule: &GaussLegendre, max_panel: f64) -> Integrals {
         match self.curve {
             Curve::Line => self.line_integrals(c),
-            Curve::Arc { circle, u0, u1 } => arc_integrals(&circle, u0, u1, c, rule, max_panel),
+            Curve::Arc { circle, v0, v1 } => arc_integrals(&circle, v0, v1, c, rule, max_panel),
         }
     }
 
@@ -385,13 +503,16 @@ impl Piece {
 /// [`MAX_PANEL`].
 fn arc_integrals(
     circle: &Circle,
-    u0: f64,
-    u1: f64,
+    v0: f64,
+    v1: f64,
     c: f64,
     rule: &GaussLegendre,
     max_panel: f64,
 ) -> Integrals {
-    let span = u1 - u0;
+    // Both ends are of the size of the half-angle β (v0 = −β and v1 = β
+    // for a whole arc, when this is exactly 2β), so the difference keeps
+    // their relative accuracy.
+    let span = v1 - v0;
     if span.is_nan() || span <= 0.0 {
         return Integrals::default();
     }
@@ -403,11 +524,11 @@ fn arc_integrals(
     while panel < panels {
         for &(node, weight) in &rule.points {
             // The node's angle within the panel, from [−1, 1].
-            let u = u0 + width * (panel + 0.5 * (1.0 + node));
-            let (dx, f) = circle.point(u);
+            let v = v0 + width * (panel + 0.5 * (1.0 + node));
+            let (dx, f) = circle.point(v);
             let x = offset + dx;
             // dx/dθ = R cos θ, times the panel's Jacobian width/2.
-            let w = weight * 0.5 * width * circle.radius * cos(circle.theta0 + u);
+            let w = weight * 0.5 * width * circle.radius * cos(circle.mid + v);
             let f2 = f * f;
             sum.f2 += w * f2;
             sum.xf2 += w * x * f2;
@@ -632,6 +753,16 @@ impl ProfileBuilder {
     /// radius, and the arc must be single-valued in x (it may be
     /// perpendicular to the axis at an end, as a hemispherical nose is at
     /// its tip, but may not turn back).
+    ///
+    /// Accuracy: two points and a radius are a poor description of an arc
+    /// whose chord c is nearly its diameter, because the centre then lies
+    /// √(R² − c²/4) from the chord and that difference loses accuracy; the
+    /// rounding of the given numbers is amplified in the result by about
+    /// R/√(R² − c²/4) (relative error about 2e-13 when the chord is 1e-6 R
+    /// short of 2R, 7e-11 when it is 1e-12 R short). A chord of exactly 2R
+    /// (a semicircle) is exact. For a rounded nose or base use end points
+    /// that make the arc a quarter circle or a semicircle exactly, or
+    /// [`tangent_ogive_to`](Self::tangent_ogive_to).
     #[must_use]
     pub fn arc_to(
         mut self,
@@ -669,12 +800,20 @@ impl ProfileBuilder {
         let rise = radius.meters() - self.last.1;
         let chord = hypot(length, rise);
         let arc_radius = chord * (chord / (2.0 * rise));
-        if !(rise > 0.0 && arc_radius.is_finite()) && self.error.is_none() {
-            self.error = Some(invalid(
-                "tangent ogive end radius",
-                radius.meters(),
-                "an end radius (m) greater than the radius of the previous point, at a greater x",
-            ));
+        if self.error.is_none() {
+            if !(rise > 0.0 && arc_radius.is_finite()) {
+                self.error = Some(invalid(
+                    "tangent ogive end radius",
+                    radius.meters(),
+                    "an end radius (m) greater than the radius of the previous point, at a greater x",
+                ));
+            } else if rise > length * (1.0 + ROUNDING_SLACK) {
+                self.error = Some(invalid(
+                    "tangent ogive end radius",
+                    radius.meters(),
+                    "a tangent ogive that rises by no more than its length: the end radius (m) less the previous radius may at most equal the distance along the axis (a quarter circle); beyond that the arc would turn back along the axis",
+                ));
+            }
         }
         self.arc_to(
             x,
@@ -713,8 +852,8 @@ impl ProfileBuilder {
 /// perpendicular bisector of the chord at the distance
 /// √(R² − (c/2)²) = R cos β from it, on the side fixed by s. Δ ≤ π because
 /// the arc is single-valued in x, so it is the shorter arc. β is computed
-/// as atan2(c/2, √((R − c/2)(R + c/2))), which stays accurate as the chord
-/// approaches the diameter.
+/// as atan2(c/2, √((R − c/2)(R + c/2))), which is accurate to rounding for
+/// every chord. θ_m and β are kept as they are; see [`Circle`].
 fn arc_piece(
     xa: f64,
     ra: f64,
@@ -752,8 +891,11 @@ fn arc_piece(
             "an arc that is single-valued in x: with this radius (m) the arc between its end points would turn back along the axis; use a larger radius or a longer segment",
         ));
     }
-    let theta_a = (middle - beta).max(-FRAC_PI_2);
-    let theta_b = (middle + beta).min(FRAC_PI_2);
+    // The ends are at v = ∓β, so the span is exactly 2β. Only where the
+    // rounding slack above let an end pass ±π/2 by a few units in the last
+    // place is that end moved back onto it.
+    let start = (-beta).max(-FRAC_PI_2 - middle);
+    let end = beta.min(FRAC_PI_2 - middle);
     let piece = Piece {
         xa,
         ra,
@@ -763,12 +905,13 @@ fn arc_piece(
             circle: Circle {
                 x0: xa,
                 r0: ra,
-                theta0: theta_a,
+                mid: middle,
+                v0: -beta,
                 radius,
                 sign,
             },
-            u0: 0.0,
-            u1: theta_b - theta_a,
+            v0: start,
+            v1: end,
         },
     };
     // A concave arc dips toward the axis between its ends.
@@ -1021,7 +1164,13 @@ impl Profile {
     /// outside the profile's range.
     ///
     /// At a step the radius on the base side of the step is returned (the
-    /// radius of the last profile point with that x).
+    /// radius of the last profile point with that x);
+    /// [`radius_ahead_of`](Self::radius_ahead_of) returns the nose side.
+    /// Away from a step the two are the same.
+    ///
+    /// On an arc the value is accurate to rounding, including next to a
+    /// point where the arc is perpendicular to the axis (the tip of a
+    /// hemispherical nose).
     #[must_use]
     pub fn radius_at(&self, x: Length) -> Option<Length> {
         let x = x.meters();
@@ -1032,6 +1181,27 @@ impl Profile {
         self.pieces
             .iter()
             .rev()
+            .find(|p| p.xa <= x && x <= p.xb)
+            .map(|p| Length::from_meters(p.radius_at(x)))
+    }
+
+    /// The radius of the profile at the axial coordinate `x` as seen from
+    /// the nose side, or `None` outside the profile's range.
+    ///
+    /// At a step this is the radius on the nose side of the step (the
+    /// radius of the first profile point with that x), where
+    /// [`radius_at`](Self::radius_at) returns the base side: for a profile
+    /// that steps down from 5 mm to 4 mm at x, this returns 5 mm and
+    /// `radius_at` returns 4 mm. Away from a step the two are the same.
+    #[must_use]
+    pub fn radius_ahead_of(&self, x: Length) -> Option<Length> {
+        let x = x.meters();
+        #[allow(clippy::float_cmp)]
+        if x == self.start_x {
+            return Some(Length::from_meters(self.start_radius));
+        }
+        self.pieces
+            .iter()
             .find(|p| p.xa <= x && x <= p.xb)
             .map(|p| Length::from_meters(p.radius_at(x)))
     }
@@ -1073,11 +1243,17 @@ impl Profile {
 /// L² < δ (½ + m), where R_c > R_tan; G may then be negative at it and the
 /// headshape is not attainable.
 ///
-/// G increases with k over the bracket: this was established numerically
-/// (R_T/R strictly increasing in k on 400 steps of the bracket for each of
-/// 99 combinations of L from 0.2 to 12 calibres and m from 0 to 0.49,
-/// evaluated from the circle's centre in 30-digit arithmetic), so the root
-/// is unique. It is found by bisection continued until the interval can no
+/// Uniqueness. That G increases with k over the bracket, so that the root
+/// is the only one, is not proved here. It was established numerically:
+/// R_T/R, evaluated from the circle's centre in 30-digit arithmetic, was
+/// strictly increasing in k across every one of 400 equal steps of the
+/// bracket for each of 99 combinations of L (0.2, 0.3, 0.5, 0.7, 1, 1.5,
+/// 2, 3, 5, 8 and 12 calibres) and m (0, 0.01, 0.045, 0.1, 0.2, 0.3, 0.4,
+/// 0.45 and 0.49 calibres), 39 501 intervals in all, the smallest
+/// increase being 3.3e-4. Bisection needs only the sign change, which
+/// holds in any case, and returns a root of G whatever its shape; the
+/// scan is what says there is no other. The root is found by bisection
+/// continued until the interval can no
 /// longer be halved in `f64`, so the root of the computed G is located to
 /// one unit in the last place; G itself carries a relative rounding error
 /// of a few 1e-16.
@@ -1169,7 +1345,10 @@ struct Region {
 /// largest radius is allowed).
 ///
 /// So add the parts from the outside in: jacket (the outer body), then
-/// core, then whatever sits inside the core.
+/// core, then whatever sits inside the core. An insert may be added inside
+/// a cavity (a plug in a hollow base, a tip seated in a hollow point): add
+/// the cavity first, then the insert, which displaces nothing there and
+/// contributes its whole density.
 ///
 /// # Example
 ///
@@ -1447,11 +1626,18 @@ fn check_nesting(earlier: &[&Region], profile: &Profile) -> Result<(), Error> {
 ///   −s_i u_i/√(R_i² − u_i²). Equating the squares,
 ///   u_1² (R_2² − u_2²) = u_2² (R_1² − u_1²), that is u_1 R_2 = ± u_2 R_1:
 ///   two linear equations, x = (x_c1 R_2 ∓ x_c2 R_1)/(R_2 ∓ R_1).
+///
+/// These positions come from the centres and can be off by the rounding of
+/// a centre far away (about ε R). That does not matter: at a stationary
+/// point the difference of the radii is flat, so an error δ in its
+/// position changes the difference evaluated there only by the order of
+/// δ²/R, and the radii themselves are evaluated by [`Piece::radius_at`],
+/// not from the centres.
 fn stationary_points(first: &Piece, second: &Piece) -> [Option<f64>; 2] {
     let line_slope = |p: &Piece| (p.rb - p.ra) / (p.xb - p.xa);
     let arc_line = |circle: &Circle, slope: f64| {
         let theta = atan(-circle.sign * slope);
-        Some(circle.x0 + circle.point(theta - circle.theta0).0)
+        Some(circle.x0 + circle.point(theta - circle.mid).0)
     };
     match (first.curve, second.curve) {
         (Curve::Line, Curve::Line) => [None, None],
@@ -1538,18 +1724,19 @@ fn mass_properties_of(
         mass_scale += fabs(rho) * PI * i.f2;
         axial_scale += fabs(rho) * FRAC_PI_2 * i.f4;
     }
-    let no_material = |value: f64| {
-        invalid(
-            "body mass",
-            value,
-            "material left after the cavities are subtracted: a mass (kg) and moments of inertia above 1e-12 of the sum of the magnitudes of the terms that form them",
-        )
-    };
     if !(mass.is_finite() && mass > MIN_MATERIAL_FRACTION * mass_scale) {
-        return Err(no_material(mass));
+        return Err(invalid(
+            "body mass",
+            mass,
+            "material left after the cavities are subtracted: a mass (kg) above 1e-12 of the sum of the magnitudes of the terms that form it",
+        ));
     }
     if !(axial.is_finite() && axial > MIN_MATERIAL_FRACTION * axial_scale) {
-        return Err(no_material(mass));
+        return Err(invalid(
+            "body axial moment of inertia",
+            axial,
+            "an axial moment of inertia (kg·m²) above 1e-12 of the sum of the magnitudes of the terms that form it: below that it is rounding noise, the material left being too close to the axis next to the regions that cancel",
+        ));
     }
     let from_nose = moment / mass;
     let center = nose + from_nose;
@@ -1562,7 +1749,11 @@ fn mass_properties_of(
         transverse_scale += fabs(rho) * PI * (0.25 * i.f4 + i.x2f2);
     }
     if !(transverse.is_finite() && transverse > MIN_MATERIAL_FRACTION * transverse_scale) {
-        return Err(no_material(mass));
+        return Err(invalid(
+            "body transverse moment of inertia",
+            transverse,
+            "a transverse moment of inertia (kg·m²) above 1e-12 of the sum of the magnitudes of the terms that form it: below that it is rounding noise, the material left being too small next to the regions that cancel",
+        ));
     }
     Ok(MassProperties {
         mass: Mass::from_kilograms(mass),
@@ -1581,8 +1772,17 @@ fn mass_properties_of(
 /// axis through the centre of gravity perpendicular to it.
 ///
 /// [`SpinProperties::new`]: crate::stability::SpinProperties::new
+///
+/// With the `serde` feature the values are checked on deserialization:
+/// the mass, the volume and both moments of inertia must be finite and
+/// positive and the two centre-of-gravity lengths finite, as they are for
+/// every value this library computes.
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "MassPropertiesData", into = "MassPropertiesData")
+)]
 pub struct MassProperties {
     mass: Mass,
     volume: Volume,
@@ -1590,6 +1790,92 @@ pub struct MassProperties {
     center_of_gravity_from_base: Length,
     axial_moment_of_inertia: MomentOfInertia,
     transverse_moment_of_inertia: MomentOfInertia,
+}
+
+/// Serialized form of [`MassProperties`]; validated on deserialization.
+#[cfg(feature = "serde")]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct MassPropertiesData {
+    mass: Mass,
+    volume: Volume,
+    center_of_gravity: Length,
+    center_of_gravity_from_base: Length,
+    axial_moment_of_inertia: MomentOfInertia,
+    transverse_moment_of_inertia: MomentOfInertia,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<MassPropertiesData> for MassProperties {
+    type Error = Error;
+
+    fn try_from(data: MassPropertiesData) -> Result<Self, Error> {
+        let positive = |parameter: &'static str, value: f64, expected: &'static str| {
+            if value.is_finite() && value > 0.0 {
+                Ok(())
+            } else {
+                Err(invalid(parameter, value, expected))
+            }
+        };
+        let finite = |parameter: &'static str, value: f64, expected: &'static str| {
+            if value.is_finite() {
+                Ok(())
+            } else {
+                Err(invalid(parameter, value, expected))
+            }
+        };
+        positive(
+            "mass",
+            data.mass.kilograms(),
+            "a finite, positive mass (kg)",
+        )?;
+        positive(
+            "volume",
+            data.volume.cubic_meters(),
+            "a finite, positive volume (m³)",
+        )?;
+        finite(
+            "centre of gravity",
+            data.center_of_gravity.meters(),
+            "a finite axial coordinate (m)",
+        )?;
+        finite(
+            "centre of gravity from base",
+            data.center_of_gravity_from_base.meters(),
+            "a finite distance (m)",
+        )?;
+        positive(
+            "axial moment of inertia",
+            data.axial_moment_of_inertia.kilogram_square_meters(),
+            "a finite, positive moment of inertia (kg·m²)",
+        )?;
+        positive(
+            "transverse moment of inertia",
+            data.transverse_moment_of_inertia.kilogram_square_meters(),
+            "a finite, positive moment of inertia (kg·m²)",
+        )?;
+        Ok(Self {
+            mass: data.mass,
+            volume: data.volume,
+            center_of_gravity: data.center_of_gravity,
+            center_of_gravity_from_base: data.center_of_gravity_from_base,
+            axial_moment_of_inertia: data.axial_moment_of_inertia,
+            transverse_moment_of_inertia: data.transverse_moment_of_inertia,
+        })
+    }
+}
+
+#[cfg(feature = "serde")]
+impl From<MassProperties> for MassPropertiesData {
+    fn from(p: MassProperties) -> Self {
+        Self {
+            mass: p.mass,
+            volume: p.volume,
+            center_of_gravity: p.center_of_gravity,
+            center_of_gravity_from_base: p.center_of_gravity_from_base,
+            axial_moment_of_inertia: p.axial_moment_of_inertia,
+            transverse_moment_of_inertia: p.transverse_moment_of_inertia,
+        }
+    }
 }
 
 impl MassProperties {
@@ -1942,6 +2228,65 @@ mod tests {
     }
 
     #[test]
+    fn frustum_integrals_about_an_arbitrary_point() {
+        // From (1, 1) to (4, 3), f = (2x + 1)/3, about c = 2. Exactly:
+        // ∫f² dx = [(2x+1)³/54] = (729 − 27)/54 = 13;
+        // ∫(x − 2) f² dx = [(x⁴ − 4x³/3 − 7x²/2 − 2x)/9] = 25/2;
+        // ∫f⁴ dx = [(2x+1)⁵/810] = (59049 − 243)/810 = 363/5;
+        // ∫(x − 2)² f² dx = [(4x⁵/5 − 3x⁴ + x³/3 + 6x² + 4x)/9] = 98/5.
+        let piece = Piece {
+            xa: 1.0,
+            ra: 1.0,
+            xb: 4.0,
+            rb: 3.0,
+            curve: Curve::Line,
+        };
+        let i = piece.line_integrals(2.0);
+        assert!(rel(i.f2, 13.0) < 4e-16);
+        assert!(rel(i.xf2, 12.5) < 4e-16);
+        assert!(rel(i.f4, 72.6) < 4e-16);
+        assert!(rel(i.x2f2, 19.6) < 4e-16);
+        // About c = −3 the moments shift by the binomial expansion:
+        // ∫(x + 3) f² = 25/2 + 5·13, ∫(x + 3)² f² = 98/5 + 10·(25/2) + 25·13.
+        let i = piece.line_integrals(-3.0);
+        assert!(rel(i.xf2, 77.5) < 4e-16);
+        assert!(rel(i.x2f2, 469.6) < 4e-16);
+    }
+
+    #[test]
+    fn clipping_a_long_radius_arc_keeps_its_span() {
+        // An arc of radius 1e7 through (0, 0.1) and (3, 0.5) subtends
+        // 3e-7 rad about a centre 0.13 rad off the perpendicular. Cut in
+        // two at x = 1 (as an earlier region's boundary would), the parts'
+        // integrals must add up to the whole's to rounding; a parameter
+        // found from asin(sin θ₀ + t/R) − θ₀ would be good to 1e-10 only.
+        let profile = Profile::builder(meters(0.0), meters(0.1))
+            .arc_to(meters(3.0), meters(0.5), meters(1e7), Curvature::Convex)
+            .build()
+            .unwrap();
+        let whole = profile.pieces[0];
+        let rule = gauss_legendre(QUADRATURE_POINTS);
+        let total = whole.integrals(0.0, &rule, MAX_PANEL);
+        let (front, back) = (whole.clipped(0.0, 1.0), whole.clipped(1.0, 3.0));
+        let (a, b) = (
+            front.integrals(0.0, &rule, MAX_PANEL),
+            back.integrals(0.0, &rule, MAX_PANEL),
+        );
+        assert!(rel(a.f2 + b.f2, total.f2) < 4e-15);
+        assert!(rel(a.xf2 + b.xf2, total.xf2) < 4e-15);
+        assert!(rel(a.f4 + b.f4, total.f4) < 4e-15);
+        assert!(rel(a.x2f2 + b.x2f2, total.x2f2) < 4e-15);
+        // The cut is at the chord's own height to within the bulge,
+        // c²/(8R) scaled by the position along the chord: the arc is
+        // 0.1 + 0.4/3 + 1·2·(1 + (0.4/3)²)^(3/2)/(2R) high at x = 1 (the
+        // parabola of curvature 1/R on the chord).
+        let slope: f64 = 0.4 / 3.0;
+        let bulge = 1.0 * 2.0 * (1.0 + slope * slope).powf(1.5) / 2e7;
+        assert!(rel(front.rb - (0.1 + slope), bulge) < 1e-6);
+        assert_eq!(front.rb, back.ra);
+    }
+
+    #[test]
     fn arc_points_use_the_given_end_points() {
         // The product forms reproduce the arc's far end point from its
         // near one.
@@ -1949,15 +2294,15 @@ mod tests {
             .arc_to(meters(3.0), meters(0.5), meters(18.5), Curvature::Convex)
             .build()
             .unwrap();
-        let Curve::Arc { circle, u1, .. } = profile.pieces[0].curve else {
+        let Curve::Arc { circle, v1, .. } = profile.pieces[0].curve else {
             panic!("expected an arc");
         };
-        let (dx, r) = circle.point(u1);
+        let (dx, r) = circle.point(v1);
         assert!((dx - 3.0).abs() < 4e-15);
         assert!((r - 0.5).abs() < 4e-15);
         // The centre is at distance R from both ends.
         let xc = circle.center_x();
-        let yc = -circle.radius * libm::cos(circle.theta0);
+        let yc = -circle.radius * libm::cos(circle.mid + circle.v0);
         assert!(rel(libm::hypot(xc, yc), 18.5) < 1e-15);
         assert!(rel(libm::hypot(3.0 - xc, 0.5 - yc), 18.5) < 1e-15);
     }

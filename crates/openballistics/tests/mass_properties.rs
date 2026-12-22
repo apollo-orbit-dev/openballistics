@@ -526,6 +526,295 @@ fn crossing_between_matching_end_points_is_found() {
     }
 }
 
+// ---- arc-bounded regions against closed forms ----------------------------
+//
+// Raw integrals [∫f² dx, ∫x f² dx, ∫f⁴ dx, ∫x² f² dx] of a part of a sphere
+// and of a frustum, written in powers of x, and their signed composition.
+
+/// A sphere of radius R centred at x_c, between x = a and x = b. With
+/// s = x − x_c, f² = R² − s², so with Δₙ = s_bⁿ − s_aⁿ:
+/// ∫f² = R²Δ₁ − Δ₃/3, ∫s f² = R²Δ₂/2 − Δ₄/4, ∫s² f² = R²Δ₃/3 − Δ₅/5,
+/// ∫f⁴ = R⁴Δ₁ − 2R²Δ₃/3 + Δ₅/5, and x = x_c + s.
+fn raw_sphere(center: f64, radius: f64, a: f64, b: f64) -> [f64; 4] {
+    let (sa, sb) = (a - center, b - center);
+    let d = |n: i32| sb.powi(n) - sa.powi(n);
+    let r2 = radius * radius;
+    let f2 = r2 * d(1) - d(3) / 3.0;
+    let s1 = r2 * d(2) / 2.0 - d(4) / 4.0;
+    let s2 = r2 * d(3) / 3.0 - d(5) / 5.0;
+    let f4 = r2 * r2 * d(1) - 2.0 * r2 * d(3) / 3.0 + d(5) / 5.0;
+    [
+        f2,
+        center * f2 + s1,
+        f4,
+        center * center * f2 + 2.0 * center * s1 + s2,
+    ]
+}
+
+/// A frustum from (a, r_a) to (b, r_b): f = α + βx, expanded in monomials
+/// with Pₙ = (bⁿ⁺¹ − aⁿ⁺¹)/(n + 1) = ∫xⁿ dx.
+fn raw_frustum(a: f64, ra: f64, b: f64, rb: f64) -> [f64; 4] {
+    let beta = (rb - ra) / (b - a);
+    let alpha = ra - beta * a;
+    let p = |n: i32| (b.powi(n + 1) - a.powi(n + 1)) / f64::from(n + 1);
+    let (a2, ab, b2) = (alpha * alpha, 2.0 * alpha * beta, beta * beta);
+    [
+        a2 * p(0) + ab * p(1) + b2 * p(2),
+        a2 * p(1) + ab * p(2) + b2 * p(3),
+        a2 * a2 * p(0)
+            + 4.0 * a2 * alpha * beta * p(1)
+            + 6.0 * a2 * b2 * p(2)
+            + 4.0 * alpha * beta * b2 * p(3)
+            + b2 * b2 * p(4),
+        a2 * p(2) + ab * p(3) + b2 * p(4),
+    ]
+}
+
+/// [mass, x_cg, I_x, I_y about x_cg] of parts carrying signed densities:
+/// m = πΣρ∫f², x_cg = πΣρ∫x f²/m, I_x = (π/2)Σρ∫f⁴ and, by the
+/// parallel-axis theorem, I_y = πΣρ(∫f⁴/4 + ∫x² f²) − m x_cg².
+fn compose(parts: &[(f64, [f64; 4])]) -> [f64; 4] {
+    let sum = |k: usize| -> f64 { parts.iter().map(|(density, i)| density * i[k]).sum() };
+    let mass = PI * sum(0);
+    let center = PI * sum(1) / mass;
+    [
+        mass,
+        center,
+        0.5 * PI * sum(2),
+        PI * (0.25 * sum(2) + sum(3)) - mass * center * center,
+    ]
+}
+
+/// Tolerance where the expected value comes from [`compose`] and the
+/// monomial forms above: their differences of powers and the parallel-axis
+/// subtraction cancel a digit or two that the library's own evaluation
+/// does not lose.
+const COMPOSED_TOLERANCE: f64 = 1e-13;
+
+fn sphere_profile(center: f64, radius: f64) -> Profile {
+    Profile::builder(m(center - radius), m(0.0))
+        .tangent_ogive_to(m(center), m(radius))
+        .arc_to(m(center + radius), m(0.0), m(radius), Curvature::Convex)
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn frustum_against_closed_forms() {
+    // From (1, 1) to (4, 3): f = (2x + 1)/3. Exactly, about c = 2:
+    // ∫f² = 13, ∫(x − 2) f² = 25/2, ∫f⁴ = 363/5, ∫(x − 2)² f² = 98/5
+    // (antiderivatives (2x+1)³/54, (x⁴ − 4x³/3 − 7x²/2 − 2x)/9,
+    // (2x+1)⁵/810 and (4x⁵/5 − 3x⁴ + x³/3 + 6x² + 4x)/9 between 1 and 4).
+    // So m = 13π, x_cg = 2 + (25/2)/13, I_x = (π/2)(363/5) and, moving the
+    // second moment from c = 2 to the centre of gravity,
+    // I_y = π(363/20 + 98/5 − (25/2)²/13).
+    let profile = Profile::builder(m(1.0), m(1.0))
+        .line_to(m(4.0), m(3.0))
+        .build()
+        .unwrap();
+    assert_close(
+        &homogeneous(profile, 1.0),
+        [
+            13.0 * PI,
+            2.0 + 12.5 / 13.0,
+            0.5 * PI * 72.6,
+            PI * (72.6 / 4.0 + 19.6 - 12.5 * 12.5 / 13.0),
+        ],
+        TOLERANCE,
+    );
+    // The monomial helper agrees with the same exact numbers about x = 0:
+    // ∫x f² = 25/2 + 2·13, ∫x² f² = 98/5 + 4·(25/2) + 4·13.
+    let raw = raw_frustum(1.0, 1.0, 4.0, 3.0);
+    for (value, exact) in raw.iter().zip([13.0, 38.5, 72.6, 121.6]) {
+        assert!(rel(*value, exact) < COMPOSED_TOLERANCE);
+    }
+}
+
+#[test]
+fn spanning_insert_is_cut_on_its_own_arc() {
+    // Jacket: cylinder r = 1 on [−5, 5]. Core: cylinder r = 0.8 on [0, 5].
+    // Tip: a sphere of radius 0.5 centred at x = 0.2, which the front face
+    // of the core cuts at x = 0, inside the sphere's first arc. The sphere
+    // displaces jacket ahead of the face and core behind it.
+    let body = Body::new(cylinder_profile(-5.0, 5.0, 1.0), rho(JACKET))
+        .unwrap()
+        .with_insert(cylinder_profile(0.0, 5.0, 0.8), rho(CORE))
+        .unwrap()
+        .with_insert(sphere_profile(0.2, 0.5), rho(TIP))
+        .unwrap();
+    let expected = compose(&[
+        (JACKET, raw_frustum(-5.0, 1.0, 5.0, 1.0)),
+        (CORE - JACKET, raw_frustum(0.0, 0.8, 5.0, 0.8)),
+        (TIP - JACKET, raw_sphere(0.2, 0.5, -0.3, 0.0)),
+        (TIP - CORE, raw_sphere(0.2, 0.5, 0.0, 0.7)),
+    ]);
+    assert_close(&body.mass_properties(), expected, COMPOSED_TOLERANCE);
+}
+
+#[test]
+fn insert_inside_a_cavity() {
+    // Cylinder r = 1 on [0, 10]; a cavity r = 0.5 on [6, 10] open to the
+    // base; a plug r = 0.3 on [8, 10] seated in the cavity. The plug
+    // displaces nothing, so its whole density is added.
+    let body = Body::new(cylinder_profile(0.0, 10.0, 1.0), rho(JACKET))
+        .unwrap()
+        .with_cavity(cylinder_profile(6.0, 10.0, 0.5))
+        .unwrap()
+        .with_insert(cylinder_profile(8.0, 10.0, 0.3), rho(TIP))
+        .unwrap();
+    let expected = superpose(&[
+        Cylinder {
+            a: 0.0,
+            b: 10.0,
+            r: 1.0,
+            rho: JACKET,
+        },
+        Cylinder {
+            a: 6.0,
+            b: 10.0,
+            r: 0.5,
+            rho: -JACKET,
+        },
+        Cylinder {
+            a: 8.0,
+            b: 10.0,
+            r: 0.3,
+            rho: TIP,
+        },
+    ]);
+    let p = body.mass_properties();
+    assert_close(&p, expected, TOLERANCE);
+    // Material: the cylinder less the cavity plus the plug.
+    let volume = PI * (10.0 - 0.25 * 4.0 + 0.09 * 2.0);
+    assert!(rel(p.volume().cubic_meters(), volume) <= TOLERANCE);
+    // A plug wider than the cavity is refused.
+    let x = not_nested(
+        Body::new(cylinder_profile(0.0, 10.0, 1.0), rho(JACKET))
+            .unwrap()
+            .with_cavity(cylinder_profile(6.0, 10.0, 0.5))
+            .unwrap()
+            .with_insert(cylinder_profile(8.0, 10.0, 0.6), rho(TIP)),
+    );
+    assert!((8.0..=10.0).contains(&x));
+}
+
+#[test]
+fn arc_bounded_regions_inside_an_arc_bounded_core() {
+    // A sphere of radius 1 (jacket) with a concentric spherical core of
+    // radius 0.8; inside the core a spherical cavity of radius 0.3 centred
+    // at x = 0.2 and a spherical insert of radius 0.2 centred at x = −0.4.
+    let body = Body::new(sphere_profile(0.0, 1.0), rho(JACKET))
+        .unwrap()
+        .with_insert(sphere_profile(0.0, 0.8), rho(CORE))
+        .unwrap()
+        .with_cavity(sphere_profile(0.2, 0.3))
+        .unwrap()
+        .with_insert(sphere_profile(-0.4, 0.2), rho(TIP))
+        .unwrap();
+    let whole =
+        |center: f64, radius: f64| raw_sphere(center, radius, center - radius, center + radius);
+    let expected = compose(&[
+        (JACKET, whole(0.0, 1.0)),
+        (CORE - JACKET, whole(0.0, 0.8)),
+        (-CORE, whole(0.2, 0.3)),
+        (TIP - CORE, whole(-0.4, 0.2)),
+    ]);
+    let p = body.mass_properties();
+    assert_close(&p, expected, COMPOSED_TOLERANCE);
+    // The same from the sphere formulas m = 4πR³ρ/3 and I = 2mR²/5: the
+    // mass and the axial moment need no parallel-axis term.
+    let ball = |radius: f64, density: f64| 4.0 * PI * radius.powi(3) * density / 3.0;
+    let parts = [
+        (1.0, JACKET),
+        (0.8, CORE - JACKET),
+        (0.3, -CORE),
+        (0.2, TIP - CORE),
+    ];
+    let mass: f64 = parts.iter().map(|&(r, d)| ball(r, d)).sum();
+    let axial: f64 = parts.iter().map(|&(r, d)| 0.4 * ball(r, d) * r * r).sum();
+    assert!(rel(p.mass().kilograms(), mass) <= TOLERANCE);
+    assert!(rel(p.axial_moment_of_inertia().kilogram_square_meters(), axial) <= TOLERANCE);
+    // A cavity that pokes through the core's curved surface is refused:
+    // radius 0.3 centred at x = 0.6 reaches x = 0.9, beyond the core.
+    not_nested(
+        Body::new(sphere_profile(0.0, 1.0), rho(JACKET))
+            .unwrap()
+            .with_insert(sphere_profile(0.0, 0.8), rho(CORE))
+            .unwrap()
+            .with_cavity(sphere_profile(0.55, 0.3)),
+    );
+}
+
+#[test]
+fn protrusion_strictly_between_differing_end_points_is_found() {
+    // The insert is inside the outer profile at both of its ends, which
+    // are not the outer profile's ends, and rises above it only between
+    // them.
+    //
+    // Same curvature, unequal radii. Outer: convex arc of radius 10 from
+    // (0, 0.3) to (4, 0.3), 0.3 + (10 − √(100 − 4)) = 0.502 high at x = 2
+    // and 0.3 + (√99 − √96) = 0.452 at x = 1 and 3. Insert: convex arc of
+    // radius 1.2 from (1, 0.2) to (3, 0.2), 0.2 + (1.2 − √0.44) = 0.737
+    // high at x = 2.
+    let outer = Profile::builder(m(0.0), m(0.3))
+        .arc_to(m(4.0), m(0.3), m(10.0), Curvature::Convex)
+        .build()
+        .unwrap();
+    let bulge = Profile::builder(m(1.0), m(0.2))
+        .arc_to(m(3.0), m(0.2), m(1.2), Curvature::Convex)
+        .build()
+        .unwrap();
+    let x = not_nested(
+        Body::new(outer.clone(), rho(1.0))
+            .unwrap()
+            .with_insert(bulge, rho(2.0)),
+    );
+    assert!(x > 1.0 && x < 3.0, "crossing at {x}");
+    // A flatter insert between the same end points fits: radius 5 rises
+    // to 0.2 + (5 − √24) = 0.301 at x = 2.
+    let flat = Profile::builder(m(1.0), m(0.2))
+        .arc_to(m(3.0), m(0.2), m(5.0), Curvature::Convex)
+        .build()
+        .unwrap();
+    Body::new(outer, rho(1.0))
+        .unwrap()
+        .with_insert(flat, rho(2.0))
+        .unwrap();
+
+    // Mixed curvature, unequal radii and unequal end radii. Outer: concave
+    // arc of radius 5 from (0, 0.6) to (4, 0.5). Its chord is 0.55 high at
+    // x = 2 and the arc dips 5 − √(25 − 4.0025) = 0.418 below it, to
+    // 0.132; at x = 1 and x = 3 it is about 0.26 and 0.21. Insert: convex
+    // arc of radius 3 from (1, 0.15) to (3, 0.2), about
+    // 0.175 + (3 − √8) = 0.347 high at x = 2.
+    let waist = Profile::builder(m(0.0), m(0.6))
+        .arc_to(m(4.0), m(0.5), m(5.0), Curvature::Concave)
+        .build()
+        .unwrap();
+    assert!(waist.radius_at(m(1.0)).unwrap().meters() > 0.15);
+    assert!(waist.radius_at(m(3.0)).unwrap().meters() > 0.2);
+    let bulge = Profile::builder(m(1.0), m(0.15))
+        .arc_to(m(3.0), m(0.2), m(3.0), Curvature::Convex)
+        .build()
+        .unwrap();
+    let x = not_nested(
+        Body::new(waist.clone(), rho(1.0))
+            .unwrap()
+            .with_cavity(bulge),
+    );
+    assert!(x > 1.0 && x < 3.0, "crossing at {x}");
+    // A straight insert between lower end points stays inside: the waist
+    // is 0.132 at its narrowest.
+    let pin = Profile::builder(m(1.0), m(0.1))
+        .line_to(m(3.0), m(0.12))
+        .build()
+        .unwrap();
+    Body::new(waist, rho(1.0))
+        .unwrap()
+        .with_insert(pin, rho(2.0))
+        .unwrap();
+}
+
 #[test]
 fn a_body_that_is_all_cavity_is_refused() {
     let outer = cylinder_profile(0.0, 4.0, 1.0);
@@ -537,9 +826,72 @@ fn a_body_that_is_all_cavity_is_refused() {
         error,
         Error::InvalidParameter {
             parameter: "body mass",
+            value,
             ..
-        }
+        } if value == 0.0
     ));
+}
+
+#[test]
+fn a_vanishing_moment_of_inertia_names_itself() {
+    // A unit cylinder (density 1, radius 1, length 1) with everything cut
+    // away by two cavities of full radius except a slab of thickness t at
+    // mid-length, optionally with a disc of radius b = 0.01 and density ρ
+    // in the slab. Each result is refused as rounding noise when it is
+    // below 1e-12 of the sum of the magnitudes of the terms that form it,
+    // which is twice the whole cylinder's value: 2π for the mass, π for
+    // I_x and 2π(1/4 + 1/12) for I_y about mid-length.
+    //
+    // Slab alone: m = πt, I_x = πt/2, I_y ≈ πt/4, so the fractions are
+    // t/2, t/2 and 0.375 t.
+    let slab = |t: f64| {
+        Body::new(cylinder_profile(0.0, 1.0, 1.0), rho(1.0))
+            .unwrap()
+            .with_cavity(cylinder_profile(0.0, 0.5, 1.0))
+            .unwrap()
+            .with_cavity(cylinder_profile(0.5 + t, 1.0, 1.0))
+    };
+    // The slab's thickness as the doubles give it.
+    let thickness = |t: f64| (0.5 + t) - 0.5;
+    // t = 3e-12: fractions 1.5e-12, 1.5e-12 and 1.1e-12 all pass.
+    slab(3e-12).unwrap();
+    // t = 2.4e-12: 1.2e-12 for the mass and I_x pass, 0.9e-12 for I_y
+    // fails. The value is the difference of terms 1e12 times larger, so
+    // it is itself good to about four digits.
+    match slab(2.4e-12).unwrap_err() {
+        Error::InvalidParameter {
+            parameter, value, ..
+        } => {
+            assert_eq!(parameter, "body transverse moment of inertia");
+            assert!(
+                rel(value, PI * thickness(2.4e-12) / 4.0) < 1e-2,
+                "{value:e}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    // With the disc (ρ = 40 000 against the slab's 1) in a slab of
+    // t = 1e-12: the mass fraction is t (1 + (ρ − 1) b²)/2 = 2.5e-12 and
+    // passes; the I_x fraction is t (1 + (ρ − 1) b⁴)/2 = 0.5e-12 and
+    // fails.
+    let t = 1e-12;
+    let with_disc = Body::new(cylinder_profile(0.0, 1.0, 1.0), rho(1.0))
+        .unwrap()
+        .with_insert(cylinder_profile(0.5, 0.5 + t, 0.01), rho(40_000.0))
+        .unwrap()
+        .with_cavity(cylinder_profile(0.0, 0.5, 1.0))
+        .unwrap()
+        .with_cavity(cylinder_profile(0.5 + t, 1.0, 1.0));
+    match with_disc.unwrap_err() {
+        Error::InvalidParameter {
+            parameter, value, ..
+        } => {
+            assert_eq!(parameter, "body axial moment of inertia");
+            let expected = PI * thickness(t) * (1.0 + 39_999.0 * 1e-8) / 2.0;
+            assert!(rel(value, expected) < 1e-2, "{value:e}");
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]
@@ -669,10 +1021,21 @@ fn profile_validation() {
         invalid_parameter(start().tangent_ogive_to(m(1.0), m(0.1)).build()),
         "tangent ogive end radius"
     );
-    assert_eq!(
-        invalid_parameter(start().tangent_ogive_to(m(0.2), m(1.1)).build()),
-        "arc radius"
-    );
+    // A rise greater than the length is reported as the tangent ogive's
+    // own limit, with the offending end radius.
+    match start().tangent_ogive_to(m(0.2), m(1.1)).build() {
+        Err(Error::InvalidParameter {
+            parameter,
+            value,
+            expected,
+        }) => {
+            assert_eq!(parameter, "tangent ogive end radius");
+            assert_eq!(value, 1.1);
+            assert!(expected.contains("tangent ogive"), "{expected}");
+            assert!(expected.contains("quarter circle"), "{expected}");
+        }
+        other => panic!("expected InvalidParameter, got {other:?}"),
+    }
 }
 
 #[test]
@@ -708,14 +1071,100 @@ fn profile_accessors() {
     assert_eq!(profile.radius_at(m(6.01)), None);
     assert_eq!(profile.radius_at(m(1.0)), Some(m(0.0)));
     assert_eq!(profile.radius_at(m(4.5)), Some(m(0.5)));
-    // At the step: the base side.
+    // At the step: the base side, and the nose side.
     assert_eq!(profile.radius_at(m(5.0)), Some(m(0.4)));
+    assert_eq!(profile.radius_ahead_of(m(5.0)), Some(m(0.5)));
+    // Away from a step the two agree, including at both ends.
+    for x in [1.0, 2.5, 4.0, 4.5, 5.5, 6.0] {
+        assert_eq!(profile.radius_ahead_of(m(x)), profile.radius_at(m(x)));
+    }
+    assert_eq!(profile.radius_ahead_of(m(0.99)), None);
+    assert_eq!(profile.radius_ahead_of(m(6.01)), None);
     assert!(rel(profile.radius_at(m(5.5)).unwrap().meters(), 0.35) < 1e-15);
     assert_eq!(profile.radius_at(m(6.0)), Some(m(0.3)));
     // On the ogive: the circle of radius 9.25 centred at (4, 0.5 − 9.25),
     // at x = 2.5: r = −8.75 + √(9.25² − 1.5²).
+    // The tolerance is that of this expected value, not of the library:
+    // the two terms are 8.75 and 9.13 and their difference is 0.38, so the
+    // rounding of the square root (1e-16 of 9.13) is 2.4e-15 of the
+    // result before the two subtractions under the root add theirs.
     let on_ogive = -8.75 + (9.25f64 * 9.25 - 2.25).sqrt();
     assert!(rel(profile.radius_at(m(2.5)).unwrap().meters(), on_ogive) < 1e-13);
+}
+
+#[test]
+fn radius_next_to_a_point_perpendicular_to_the_axis() {
+    // A hemisphere of radius R from x = 0: r = √(x (2R − x)), which is
+    // well conditioned in x however small x is. Each operation of the
+    // expected value rounds once.
+    let radius = 0.5;
+    let nose = Profile::builder(m(0.0), m(0.0))
+        .tangent_ogive_to(m(radius), m(radius))
+        .line_to(m(2.0), m(radius))
+        .build()
+        .unwrap();
+    let exact = |x: f64| (x * (2.0 * radius - x)).sqrt();
+    for x in [1e-12, 1e-9, 1e-6, 1e-3, 0.1, 0.25, 0.4999] {
+        let r = nose.radius_at(m(x)).unwrap().meters();
+        assert!(
+            rel(r, exact(x)) < 2e-15,
+            "x = {x:e}: {r:e} vs {:e}",
+            exact(x)
+        );
+    }
+    // The same at the far end of a sphere, measured back from the end.
+    let sphere = Profile::builder(m(0.0), m(0.0))
+        .arc_to(m(1.0), m(0.0), m(radius), Curvature::Convex)
+        .build()
+        .unwrap();
+    for t in [1e-12, 1e-9, 1e-6] {
+        // 1 − t is exact for these t to within the spacing of doubles near
+        // 1, so take t back from the double actually used.
+        let x = 1.0 - t;
+        let t = 1.0 - x;
+        let r = sphere.radius_at(m(x)).unwrap().meters();
+        assert!(
+            rel(r, exact(t)) < 2e-15,
+            "t = {t:e}: {r:e} vs {:e}",
+            exact(t)
+        );
+    }
+}
+
+#[test]
+fn containment_next_to_a_point_perpendicular_to_the_axis() {
+    // A cylinder starting 1e-9 R behind the tip of a hemispherical nose
+    // fits if its radius is just under the nose's radius there,
+    // √(x (2R − x)) = 2.2e-5, and is refused if just over. The margins
+    // (1e-6 of that radius) are far above the nesting tolerance (1e-12 of
+    // the largest radius) and far below what the cancelling formula for
+    // the radius used to get wrong there (1e-8).
+    let radius = 0.5;
+    let body = || {
+        Body::new(
+            Profile::builder(m(0.0), m(0.0))
+                .tangent_ogive_to(m(radius), m(radius))
+                .line_to(m(2.0), m(radius))
+                .build()
+                .unwrap(),
+            rho(1.0),
+        )
+        .unwrap()
+    };
+    let x = 1e-9 * radius;
+    let surface = (x * (2.0 * radius - x)).sqrt();
+    let pin = |r: f64| {
+        // From x back to the base: its front corner is the tight spot.
+        Profile::builder(m(x), m(r))
+            .line_to(m(1.0), m(r))
+            .build()
+            .unwrap()
+    };
+    body()
+        .with_insert(pin(surface * (1.0 - 1e-6)), rho(2.0))
+        .unwrap();
+    let at = not_nested(body().with_insert(pin(surface * (1.0 + 1e-6)), rho(2.0)));
+    assert_eq!(at, x);
 }
 
 // ---- independent high-precision references -------------------------------
@@ -880,6 +1329,95 @@ fn polymer_tipped_ogive_bullet_matches_the_reference() {
             3.441_974_305_293_612_4,
             2_969.326_035_921_940_5,
             39_437.807_606_223_909,
+        ],
+        TOLERANCE,
+    );
+}
+
+// ---- arcs of very large radius -------------------------------------------
+//
+// A nearly straight arc subtends a tiny angle about a far centre. The
+// expected values are from the same independent script (60 digits here),
+// with every input taken as the exact double used below.
+
+#[test]
+fn long_radius_arcs_match_the_reference() {
+    let arc = |radius: f64| {
+        homogeneous(
+            Profile::builder(m(0.0), m(0.1))
+                .arc_to(m(3.0), m(0.5), m(radius), Curvature::Convex)
+                .build()
+                .unwrap(),
+            1.0,
+        )
+    };
+    assert_close(
+        &arc(1e4),
+        [
+            0.974_329_263_374_452_03,
+            2.080_474_990_583_175,
+            0.073_657_178_934_287_535,
+            0.514_541_660_425_523,
+        ],
+        TOLERANCE,
+    );
+    assert_close(
+        &arc(1e7),
+        [
+            0.973_894_158_087_761_13,
+            2.080_644_991_085_544_6,
+            0.073_607_565_517_761_742,
+            0.514_275_436_896_261_93,
+        ],
+        TOLERANCE,
+    );
+}
+
+#[test]
+fn nearly_conical_noses_from_geometry_match_the_reference() {
+    // Reference diameter 7.82 mm, nose 12 calibres with a 0.98-calibre
+    // meplat, total length 13 calibres. Headshape 0.01 gives an arc radius
+    // of 3.5e7 calibres and 1e-6 one of 3.6e11 (the 60-digit roots of the
+    // headshape equation). The result is insensitive to the radius (the
+    // arc bulges by 5e-7 calibres or less), so the last-place rounding of
+    // the radius and of the end points formed as calibres times the
+    // diameter does not reach the tolerance.
+    let body = |headshape: f64| {
+        let geometry = ProjectileGeometry::new(
+            Length::from_meters(0.00782),
+            13.0,
+            12.0,
+            headshape,
+            BoundaryLayer::LaminarTurbulent,
+        )
+        .unwrap()
+        .with_meplat_diameter(0.98)
+        .unwrap();
+        let profile = Profile::from_geometry(&geometry).unwrap();
+        let radius = nose_radius(&profile, Length::from_meters(0.00782));
+        (homogeneous(profile, 1.0), radius)
+    };
+    let (properties, radius) = body(0.01);
+    assert!(rel(radius, 35_298_023.288_760_52) <= TOLERANCE);
+    assert_close(
+        &properties,
+        [
+            4.793_092_587_543_226_3e-6,
+            0.051_194_228_661_060_055,
+            3.597_233_670_430_286_8e-11,
+            4.144_513_560_406_672_1e-9,
+        ],
+        TOLERANCE,
+    );
+    let (properties, radius) = body(1e-6);
+    assert!(rel(radius, 359_999_544_400.114_23) <= TOLERANCE);
+    assert_close(
+        &properties,
+        [
+            4.793_086_520_522_482e-6,
+            0.051_194_233_951_336_803,
+            3.597_224_579_123_198e-11,
+            4.144_510_737_735_042_7e-9,
         ],
         TOLERANCE,
     );
@@ -1125,6 +1663,54 @@ fn meplat_nose_satisfies_the_headshape_definition() {
         let radius = nose_radius(&Profile::from_geometry(&g).unwrap(), d);
         assert!(rel(radius, expected) < 1e-14, "{radius} vs {expected}");
     }
+}
+
+#[test]
+fn flared_body_from_geometry() {
+    // A cone-nosed body with a meplat and a flare (base wider than the
+    // body): d = 12.7 mm, L_T = 3.25, L_N = 0.967, d_M = 0.2, flare 1.18
+    // calibres long to d_B = 1.63. Three frusta, in calibres: (0, 0.1) to
+    // (0.967, 0.5); a cylinder to 3.25 − 1.18 = 2.07; the flare to
+    // (3.25, 0.815).
+    let d = Length::from_millimeters(12.7);
+    let k = d.meters();
+    let flared = geometry(12.7, 3.25, 0.967, 0.0)
+        .with_boattail(1.18, 1.63)
+        .unwrap()
+        .with_meplat_diameter(0.2)
+        .unwrap();
+    let profile = Profile::from_geometry(&flared).unwrap();
+    assert_eq!(profile.segments().len(), 3);
+    assert!(rel(profile.end_radius() / d, 0.815) < 1e-15);
+    assert!(rel(profile.max_radius() / d, 0.815) < 1e-15);
+    assert!(rel(profile.end_x() / d, 3.25) < 1e-15);
+    assert!(rel(profile.radius_at(2.66 * d).unwrap() / d, 0.6575) < 1e-14);
+    let expected = compose(&[
+        (1.0, raw_frustum(0.0, 0.1, 0.967, 0.5)),
+        (1.0, raw_frustum(0.967, 0.5, 2.07, 0.5)),
+        (1.0, raw_frustum(2.07, 0.5, 3.25, 0.815)),
+    ]);
+    assert_close(
+        &homogeneous(profile.clone(), 1.0),
+        [
+            expected[0] * k.powi(3),
+            expected[1] * k,
+            expected[2] * k.powi(5),
+            expected[3] * k.powi(5),
+        ],
+        COMPOSED_TOLERANCE,
+    );
+    // With an ogival nose the flare is the same last segment.
+    let ogival = Profile::from_geometry(
+        &geometry(12.7, 3.25, 0.967, 0.3)
+            .with_boattail(1.18, 1.63)
+            .unwrap()
+            .with_meplat_diameter(0.2)
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(ogival.segments()[0], ProfileSegment::Arc { .. }));
+    assert_eq!(ogival.segments()[2], profile.segments()[2]);
 }
 
 #[test]

@@ -232,6 +232,33 @@ fn profiles_and_bodies_round_trip_and_are_validated() {
         serde_json::from_str(&serde_json::to_string(&body.mass_properties()).unwrap()).unwrap();
     assert!(same(&properties, &body.mass_properties()));
 
+    // Mass properties are checked when read: a mass, volume or moment of
+    // inertia that is not positive, or anything not finite, is refused.
+    let valid = serde_json::to_string(&body.mass_properties()).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&valid).unwrap();
+    for field in [
+        "mass",
+        "volume",
+        "axial_moment_of_inertia",
+        "transverse_moment_of_inertia",
+    ] {
+        for bad in [0.0, -1.0] {
+            let mut changed = value.clone();
+            changed[field] = serde_json::json!(bad);
+            assert!(
+                serde_json::from_value::<MassProperties>(changed).is_err(),
+                "{field} = {bad}"
+            );
+        }
+    }
+    // The centre of gravity may be anywhere on the axis.
+    let mut moved = value.clone();
+    moved["center_of_gravity"] = serde_json::json!(-3.5);
+    assert!(serde_json::from_value::<MassProperties>(moved).is_ok());
+    let mut missing = value;
+    missing.as_object_mut().unwrap().remove("volume");
+    assert!(serde_json::from_value::<MassProperties>(missing).is_err());
+
     // A profile whose x decreases, one with a negative radius, and an arc
     // shorter than its chord are refused.
     for json in [

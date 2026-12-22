@@ -371,18 +371,31 @@ the mass, the volume of material, the centre of gravity, and the moments
 of inertia about the axis and about a transverse axis through the centre
 of gravity, ready for `SpinProperties::new`.
 
-Parts are added from the outside in: jacket, then core, then whatever sits
-inside the core. Each insert must lie inside the outer profile and inside
-every earlier insert or cavity it enters; an insert may span several of
-them along the axis, as a polymer tip does when it fills the nose of the
-jacket and its stem reaches into the front of the core. Inserts that cross
-another part's surface are refused, so a recess the tip sits in must be
-part of the core's own profile.
+Parts are added in order from the outside in: jacket, then core, then
+whatever sits inside the core; a cavity, then a plug or tip seated in that
+cavity. Each insert or cavity must lie inside the outer profile and inside
+every earlier insert or cavity it enters; it may span several of them
+along the axis, as a polymer tip does when it fills the nose of the jacket
+and its stem reaches into the front of the core. A part that crosses
+another part's surface is refused, so a recess the tip sits in must be
+part of the core's own profile. `Profile::radius_at` gives the radius of a
+profile at any x, so that one part can be made to follow another's
+surface.
 
-The integrals are evaluated exactly for the profile given: straight
-segments by closed formulas and arcs by Gauss–Legendre quadrature that has
-converged to the rounding of a double. The results are therefore as good
-as the dimensions and densities supplied, and no better. A homogeneous
+The integrals are evaluated without approximation of the profile:
+straight segments by closed formulas and arcs by Gauss–Legendre quadrature
+whose truncation error is below the rounding of a double. For a solid body
+of ordinary shape (lines, and arcs from a hemisphere to an ogive of any
+radius) each result is accurate to about 1e-14 relative. Three cases are
+less accurate because the answer itself is that sensitive to the numbers
+given: a body that is mostly cavity or a thin shell (the error grows as
+the envelope over the material left; less than 1e-12 left is refused); an
+arc whose chord is nearly its diameter, for which two end points and a
+radius are a poor description (about 2e-13 when the chord is 1e-6 of the
+radius short of the diameter, 7e-11 at 1e-12 short; an exact semicircle is
+unaffected); and a body placed far from x = 0 (1000 lengths away costs
+about three digits). Beyond that, the results are as good as the
+dimensions and densities supplied, and no better. A homogeneous
 body (one density throughout) is an approximation of a jacketed bullet:
 for the three 7.62 mm match bullets measured in R. L. McCoy, *The
 Aerodynamic Characteristics of 7.62mm Match Bullets*, BRL Memorandum
@@ -600,13 +613,15 @@ serve `examples/typescript` and open `browser.html` to run it in a browser.
   except two points of one example that fall in the excluded band above
   Mach 1.
 - Mass properties from geometry are checked against closed forms
-  (cylinder, cone, sphere, spherical segment, tubes and nested cylinders)
-  and, for ogive bodies with and without a core and a polymer tip, against
-  the defining integrals evaluated independently in 50-digit arithmetic;
-  agreement is within 1e-14 relative. The quadrature nodes and weights are
-  checked against the tables of the NIST Digital Library of Mathematical
-  Functions, and doubling the number of nodes or panels changes nothing
-  beyond rounding.
+  (cylinder, cone, frustum, sphere, spherical segment, tubes, nested
+  cylinders and spheres within spheres) and, for ogive bodies with and
+  without a core and a polymer tip and for arcs of radius up to 4e11
+  calibres, against the defining integrals evaluated independently in 50-
+  and 60-digit arithmetic; agreement is within 1e-14 relative (1e-13 where
+  the closed form itself loses a digit). The quadrature nodes and weights
+  are checked against the tables of the NIST Digital Library of
+  Mathematical Functions, and doubling the number of nodes or panels
+  changes nothing beyond rounding.
 - The G1, Ingalls and small-sphere drag functions are integrated (by
   quadrature in the tests) into the Siacci space, time, inclination and
   altitude functions and compared with McCoy's G1 tables, the published
