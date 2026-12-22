@@ -28,8 +28,8 @@ use openballistics::estimation::spin73::{Spin73Coefficient, Spin73Geometry};
 use openballistics::estimation::{Body, BoundaryLayer, Curvature, Profile, ProjectileGeometry};
 use openballistics::gravity::NormalGravity;
 use openballistics::stability::{
-    AerodynamicCoefficients, CoefficientTable, SpinProperties, StabilityParameters, Twist,
-    YawCoefficientTable,
+    AerodynamicCoefficients, CoefficientOrigin, CoefficientTable, EstimationMethod, SpinProperties,
+    StabilityParameters, Twist, YawCoefficientTable,
 };
 use openballistics::trajectory::{
     AdaptiveTolerances, BallisticCoefficient, HeightProfileWind, Integrator, Model, MuzzleVelocity,
@@ -39,7 +39,7 @@ use openballistics::units::{
     Acceleration, Angle, AngularVelocity, ArealDensity, Density, Length, Mass, MomentOfInertia,
     Pressure, Temperature, TemperatureSensitivity, Time, Velocity,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::BindingError;
 use crate::models::{AnyAtmosphere, AnyDrag, AnyWind};
@@ -187,6 +187,90 @@ impl BallisticCoefficientInput {
     }
 }
 
+/// The estimation method of an estimated coefficient table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EstimationMethodValue {
+    /// The SPIN-73 estimator.
+    Spin73,
+    /// The Moore 1972 estimator.
+    Moore72,
+}
+
+/// Where the numbers of a coefficient table come from. The same object is
+/// part of a table given as input and of a table returned.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum OriginValue {
+    /// The caller's numbers.
+    Given {},
+    /// The estimate of a method of the library.
+    Estimated {
+        /// The method.
+        method: EstimationMethodValue,
+    },
+    /// Measured on another projectile and taken over.
+    Borrowed {
+        /// The name of that projectile.
+        reference: String,
+    },
+}
+
+impl OriginValue {
+    /// The object for a core origin.
+    ///
+    /// # Errors
+    ///
+    /// [`BindingError::Unsupported`] for an origin or a method added to
+    /// the core after this binding was written.
+    pub fn from_core(origin: &CoefficientOrigin) -> Result<Self, BindingError> {
+        Ok(match origin {
+            CoefficientOrigin::Given => Self::Given {},
+            CoefficientOrigin::Estimated { method } => Self::Estimated {
+                method: match method {
+                    EstimationMethod::Spin73 => EstimationMethodValue::Spin73,
+                    EstimationMethod::Moore72 => EstimationMethodValue::Moore72,
+                    _ => return Err(BindingError::Unsupported("estimation method")),
+                },
+            },
+            CoefficientOrigin::Borrowed { reference } => Self::Borrowed {
+                reference: reference.clone(),
+            },
+            _ => return Err(BindingError::Unsupported("coefficient origin")),
+        })
+    }
+
+    /// The object for the origin of a table, or `None` for a table of the
+    /// caller's own numbers, which is written without an origin.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::from_core`].
+    pub fn of_table(table: &CoefficientTable) -> Result<Option<Self>, BindingError> {
+        Ok(match Self::from_core(table.origin())? {
+            Self::Given {} => None,
+            origin => Some(origin),
+        })
+    }
+
+    /// The table with this origin marked on it.
+    fn mark(&self, table: CoefficientTable) -> CoefficientTable {
+        match self {
+            Self::Given {} => table,
+            Self::Estimated { method } => table.marked_estimated(match method {
+                EstimationMethodValue::Spin73 => EstimationMethod::Spin73,
+                EstimationMethodValue::Moore72 => EstimationMethod::Moore72,
+            }),
+            Self::Borrowed { reference } => table.marked_borrowed(reference),
+        }
+    }
+}
+
 /// An aerodynamic coefficient table of `[mach, coefficient]` points.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -196,19 +280,23 @@ pub struct CoefficientTableInput {
     /// The interpolation method.
     #[serde(default)]
     pub interpolation: InterpolationInput,
+    /// Where the numbers come from; the caller's own when absent.
+    #[serde(default)]
+    pub origin: Option<OriginValue>,
 }
 
 impl CoefficientTableInput {
-    /// Builds the core table.
+    /// Builds the core table, marked with its origin.
     ///
     /// # Errors
     ///
     /// Any error of the core constructor.
     pub fn build(&self) -> Result<CoefficientTable, BindingError> {
-        Ok(CoefficientTable::with_interpolation(
-            &self.points,
-            self.interpolation.build(),
-        )?)
+        let table = CoefficientTable::with_interpolation(&self.points, self.interpolation.build())?;
+        Ok(match &self.origin {
+            Some(origin) => origin.mark(table),
+            None => table,
+        })
     }
 }
 

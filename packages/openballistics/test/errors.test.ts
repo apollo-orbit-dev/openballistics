@@ -25,8 +25,11 @@ import {
   init,
   lead,
   muzzleVelocityAt,
+  normalForceTable,
   normalGravity,
+  shiftUncertainty,
   trajectory,
+  transferMomentCoefficient,
 } from "../src/index.js";
 import { fromThrown } from "../src/errors.js";
 
@@ -419,5 +422,43 @@ describe("modified point-mass model", () => {
   it("rejects an unknown yaw-of-repose formula", () => {
     const model = { kind: "modifiedPointMass", yawOfRepose: "empirical" } as unknown as Model;
     expectKind(thrownBy(() => trajectory({ ...modified, model }, [100])), InvalidInputError, "InvalidInput");
+  });
+});
+
+describe("coefficient tables formed from two tables", () => {
+  const lift = { points: [[0.5, 1.5], [2, 2.5]] } as const;
+  const apart = { points: [[2.5, 1], [3, 1]] } as const;
+
+  it("reports tables without a common interval of Mach numbers", () => {
+    const details = expectKind(
+      thrownBy(() => normalForceTable(lift, apart, "linear")),
+      InvalidInputError,
+      "CoefficientTablesDoNotOverlap",
+    );
+    expect(details.first).toEqual([0.5, 2]);
+    expect(details.second).toEqual([2.5, 3]);
+    expectKind(
+      thrownBy(() => transferMomentCoefficient(apart, lift, 0.1, "linear")),
+      InvalidInputError,
+      "CoefficientTablesDoNotOverlap",
+    );
+  });
+
+  it("rejects a shift or a standard deviation that is not usable", () => {
+    for (const shift of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      expectKind(
+        thrownBy(() => transferMomentCoefficient(lift, lift, shift, "linear")),
+        InvalidInputError,
+        "InvalidParameter",
+      );
+    }
+    for (const deviation of [0, -0.1, Number.NaN]) {
+      expectKind(thrownBy(() => shiftUncertainty(lift, deviation)), InvalidInputError, "InvalidParameter");
+    }
+    expectKind(
+      thrownBy(() => normalForceTable({ points: [[0.5, 1.5]], origin: { kind: "measured" } } as never, lift, "linear")),
+      InvalidInputError,
+      "InvalidInput",
+    );
   });
 });

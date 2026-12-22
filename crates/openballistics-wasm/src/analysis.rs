@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::BindingError;
 use crate::input::{AnyShot, IntegratorInput, ShotInput};
 use crate::models::{AnyAtmosphere, AnyDrag, AnyWind};
+use crate::output::CoefficientOriginsOutput;
 
 fn invalid(message: &str) -> BindingError {
     BindingError::InvalidInput(message.into())
@@ -611,6 +612,24 @@ pub enum CoefficientName {
 }
 
 impl CoefficientName {
+    /// The name of a core coefficient, or `None` for one added to the core
+    /// after this binding was written.
+    #[must_use]
+    pub fn from_core(kind: CoefficientKind) -> Option<Self> {
+        Some(match kind {
+            CoefficientKind::SpinDamping => Self::SpinDamping,
+            CoefficientKind::OverturningMoment => Self::OverturningMoment,
+            CoefficientKind::LiftForce => Self::LiftForce,
+            CoefficientKind::PitchDamping => Self::PitchDamping,
+            CoefficientKind::MagnusMoment => Self::MagnusMoment,
+            CoefficientKind::MagnusForce => Self::MagnusForce,
+            CoefficientKind::YawDrag => Self::YawDrag,
+            CoefficientKind::OverturningMomentYawTerm => Self::OverturningMomentYawTerm,
+            CoefficientKind::PitchDampingForce => Self::PitchDampingForce,
+            _ => return None,
+        })
+    }
+
     /// The core coefficient.
     #[must_use]
     pub fn build(self) -> CoefficientKind {
@@ -774,7 +793,7 @@ impl CoefficientUncertaintyValue {
 }
 
 /// One coefficient of a term with its uncertainty.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CoefficientMemberInput {
     /// The coefficient.
@@ -784,12 +803,44 @@ pub struct CoefficientMemberInput {
 }
 
 /// One independent source of coefficient uncertainty: one member, or
-/// several that share one deviate.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+/// several that share one deviate. The same object is an input of an
+/// analysis and the result of the functions that build terms from a
+/// source.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CoefficientTermInput {
     /// The members.
     pub members: Vec<CoefficientMemberInput>,
+}
+
+impl CoefficientTermInput {
+    /// The objects for the terms of core coefficient uncertainties, in
+    /// their order.
+    ///
+    /// # Errors
+    ///
+    /// [`BindingError::Unsupported`] for a coefficient or an uncertainty
+    /// that has no representation here.
+    pub fn from_core(terms: &CoefficientUncertainties) -> Result<Vec<Self>, BindingError> {
+        terms
+            .terms()
+            .iter()
+            .map(|term| {
+                let members = term
+                    .members()
+                    .iter()
+                    .map(|(kind, uncertainty)| {
+                        Ok(CoefficientMemberInput {
+                            coefficient: CoefficientName::from_core(*kind)
+                                .ok_or(BindingError::Unsupported("coefficient"))?,
+                            uncertainty: CoefficientUncertaintyValue::from_core(uncertainty)?,
+                        })
+                    })
+                    .collect::<Result<_, BindingError>>()?;
+                Ok(Self { members })
+            })
+            .collect()
+    }
 }
 
 /// What to do with a sample whose trajectory fails.
@@ -1041,6 +1092,9 @@ pub struct MonteCarloOutput {
     pub dynamically_unstable_samples: Option<usize>,
     /// The fraction of failed samples with its interval.
     pub failure_fraction: FailureFractionOutput,
+    /// The coefficients whose table is borrowed and those whose table is
+    /// estimated.
+    pub coefficient_origins: CoefficientOriginsOutput,
 }
 
 fn monte_carlo_output(
@@ -1050,6 +1104,7 @@ fn monte_carlo_output(
     let p = r.hit_probability;
     let (fraction, interval) = r.failure_fraction()?;
     Ok(MonteCarloOutput {
+        coefficient_origins: CoefficientOriginsOutput(r.coefficient_origins),
         samples: r.samples,
         failures: r
             .failures
@@ -1261,6 +1316,9 @@ pub struct ErrorBudgetOutput {
     pub height_variance: f64,
     /// Linearised windage variance, m².
     pub windage_variance: f64,
+    /// The coefficients whose table is borrowed and those whose table is
+    /// estimated.
+    pub coefficient_origins: CoefficientOriginsOutput,
 }
 
 impl ErrorBudgetOutput {
@@ -1273,6 +1331,7 @@ impl ErrorBudgetOutput {
                 .collect(),
             height_variance: b.height_variance.square_meters(),
             windage_variance: b.windage_variance.square_meters(),
+            coefficient_origins: CoefficientOriginsOutput(b.coefficient_origins),
         }
     }
 }

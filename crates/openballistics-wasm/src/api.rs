@@ -18,19 +18,24 @@ use openballistics::estimation::moore72::{
 use openballistics::estimation::spin73::estimate_coefficients as core_estimate_spin73;
 use openballistics::estimation::{Profile, estimate_drag as core_estimate_drag};
 use openballistics::gravity::normal_gravity as core_normal_gravity;
-use openballistics::stability::{LinearStability, linear_stability as core_linear_stability};
+use openballistics::stability::{
+    CenterOfGravityShift, LinearStability, linear_stability as core_linear_stability,
+    normal_force_table as core_normal_force_table, shift_uncertainty as core_shift_uncertainty,
+    transfer_moment_coefficient as core_transfer,
+};
 use openballistics::trajectory::convert_ballistic_coefficient as core_convert;
 use openballistics::units::{
     Angle, AngularVelocity, ArealDensity, Density, Length, Temperature, Velocity,
 };
 
+use crate::analysis::CoefficientUncertaintyValue;
 use crate::error::BindingError;
 use crate::input::{
-    AtmosphereInput, BodyInput, CoefficientsInput, DragInput, EstimatedDragTableOptions,
-    InterpolationInput, Moore72CoefficientInput, Moore72GeometryInput, Moore72TableOptions,
-    MuzzleConditionsInput, MuzzleVelocityInput, ProfileInput, ProjectileGeometryInput,
-    ProjectileInput, ShotInput, Spin73CoefficientInput, Spin73GeometryInput, Spin73TableOptions,
-    SpinInput, StabilityParametersInput, ZeroOffsetInput,
+    AtmosphereInput, BodyInput, CoefficientTableInput, CoefficientsInput, DragInput,
+    EstimatedDragTableOptions, InterpolationInput, Moore72CoefficientInput, Moore72GeometryInput,
+    Moore72TableOptions, MuzzleConditionsInput, MuzzleVelocityInput, ProfileInput,
+    ProjectileGeometryInput, ProjectileInput, ShotInput, Spin73CoefficientInput,
+    Spin73GeometryInput, Spin73TableOptions, SpinInput, StabilityParametersInput, ZeroOffsetInput,
 };
 use crate::output::{
     AerodynamicJumpOutput, AirOutput, DragEstimateOutput, DragTableOutput, LeadOutput,
@@ -364,20 +369,14 @@ pub fn spin73_coefficient_table(
     options: Spin73TableOptions,
 ) -> Result<Spin73CoefficientTableOutput, BindingError> {
     let estimate = core_estimate_spin73(&geometry.build()?);
-    let (interpolation, name) = match options.interpolation {
-        InterpolationInput::MonotoneCubic => (Interpolation::MonotoneCubic, "monotoneCubic"),
-        InterpolationInput::Linear => (Interpolation::Linear, "linear"),
-    };
+    let interpolation = options.interpolation.build();
     let table = match options.mach_range {
         Some((min, max)) => {
             estimate.coefficient_table_between(coefficient.build(), min, max, interpolation)?
         }
         None => estimate.coefficient_table(coefficient.build(), interpolation)?,
     };
-    Ok(Spin73CoefficientTableOutput {
-        points: table.points().collect(),
-        interpolation: name,
-    })
+    Spin73CoefficientTableOutput::from_core(&table)
 }
 
 /// The Moore 1972 estimate of the normal-force slope, centre of pressure
@@ -417,10 +416,7 @@ pub fn moore72_coefficient_table(
     options: &Moore72TableOptions,
 ) -> Result<Spin73CoefficientTableOutput, BindingError> {
     let estimate = core_estimate_moore72(&geometry.build()?);
-    let (interpolation, name) = match options.interpolation {
-        InterpolationInput::MonotoneCubic => (Interpolation::MonotoneCubic, "monotoneCubic"),
-        InterpolationInput::Linear => (Interpolation::Linear, "linear"),
-    };
+    let interpolation = options.interpolation.build();
     let table = match coefficient.build() {
         Moore72Coefficient::OverturningMoment => {
             estimate.overturning_moment_table(interpolation)?
@@ -440,8 +436,75 @@ pub fn moore72_coefficient_table(
         }
         _ => return Err(BindingError::Unsupported("a new Moore 1972 coefficient")),
     };
-    Ok(Spin73CoefficientTableOutput {
-        points: table.points().collect(),
-        interpolation: name,
-    })
+    Spin73CoefficientTableOutput::from_core(&table)
+}
+
+/// The angle of the conical boattail of a geometry, rad: negative for a
+/// flare, `None` without either. See
+/// `openballistics::estimation::ProjectileGeometry::boattail_angle`.
+///
+/// # Errors
+///
+/// Any error building the geometry.
+pub fn boattail_angle(geometry: &ProjectileGeometryInput) -> Result<Option<f64>, BindingError> {
+    Ok(geometry
+        .build()?
+        .boattail_angle()
+        .map(|angle| angle.radians()))
+}
+
+/// The normal force coefficient table C_Nα = C_Lα + C_D from a lift force
+/// table and a drag coefficient table of the same body. See
+/// `openballistics::stability::normal_force_table`.
+///
+/// # Errors
+///
+/// Any error building the tables or of the core function.
+pub fn normal_force_table(
+    lift_force: &CoefficientTableInput,
+    drag: &CoefficientTableInput,
+    interpolation: InterpolationInput,
+) -> Result<Spin73CoefficientTableOutput, BindingError> {
+    let table =
+        core_normal_force_table(&lift_force.build()?, &drag.build()?, interpolation.build())?;
+    Spin73CoefficientTableOutput::from_core(&table)
+}
+
+/// A moment coefficient table transferred to a centre of gravity shifted
+/// by `shift` calibres toward the tail on the same external shape. See
+/// `openballistics::stability::transfer_moment_coefficient`.
+///
+/// # Errors
+///
+/// Any error building the tables or the shift, or of the core function.
+pub fn transfer_moment_coefficient(
+    moment: &CoefficientTableInput,
+    force: &CoefficientTableInput,
+    shift: f64,
+    interpolation: InterpolationInput,
+) -> Result<Spin73CoefficientTableOutput, BindingError> {
+    let table = core_transfer(
+        &moment.build()?,
+        &force.build()?,
+        CenterOfGravityShift::from_calibers(shift)?,
+        interpolation.build(),
+    )?;
+    Spin73CoefficientTableOutput::from_core(&table)
+}
+
+/// The uncertainty of a transferred moment coefficient from an uncertain
+/// shift of the centre of gravity (standard deviation in calibres). See
+/// `openballistics::stability::shift_uncertainty`.
+///
+/// # Errors
+///
+/// Any error building the table or of the core function.
+pub fn shift_uncertainty(
+    force: &CoefficientTableInput,
+    shift_standard_deviation: f64,
+) -> Result<CoefficientUncertaintyValue, BindingError> {
+    CoefficientUncertaintyValue::from_core(&core_shift_uncertainty(
+        &force.build()?,
+        shift_standard_deviation,
+    )?)
 }

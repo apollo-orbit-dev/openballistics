@@ -268,9 +268,19 @@ impl CoefficientTable {
         self
     }
 
-    /// The table marked as the estimate of a method of this library.
+    /// The table marked as the [estimate](CoefficientOrigin::Estimated) of
+    /// `method`. Only the mark changes; the points and the interpolation
+    /// stay as they are.
+    ///
+    /// The estimators of this library mark the tables they build
+    /// themselves. This is for a table of theirs that has passed through a
+    /// form that does not carry the mark, such as a language binding or a
+    /// file of the caller's own, so that the results computed from it
+    /// still say that the coefficient is estimated.
+    ///
+    /// **Experimental.**
     #[must_use]
-    pub(crate) fn marked_estimated(mut self, method: EstimationMethod) -> Self {
+    pub fn marked_estimated(mut self, method: EstimationMethod) -> Self {
         self.origin = CoefficientOrigin::Estimated { method };
         self
     }

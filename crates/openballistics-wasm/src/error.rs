@@ -172,6 +172,13 @@ pub struct ErrorObject {
     /// The feature of a body for which an estimator is not offered.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub feature: Option<&'static str>,
+    /// The lowest and highest Mach number of the first of two coefficient
+    /// tables that have no interval in common.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first: Option<[f64; 2]>,
+    /// The lowest and highest Mach number of the second of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub second: Option<[f64; 2]>,
 }
 
 impl From<&BindingError> for ErrorObject {
@@ -462,6 +469,12 @@ impl From<&BindingError> for ErrorObject {
                 nominal: Some(nominal),
                 perturbed: Some(perturbed),
                 reason: Some(reason),
+                ..base
+            },
+            Error::CoefficientTablesDoNotOverlap { first, second } => Self {
+                kind: "CoefficientTablesDoNotOverlap",
+                first: Some([first.0, first.1]),
+                second: Some([second.0, second.1]),
                 ..base
             },
             // A variant added to the core after this binding was written:

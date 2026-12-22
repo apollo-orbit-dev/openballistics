@@ -1527,3 +1527,215 @@ impl AddClose for String {
         self
     }
 }
+
+/// The origin of a coefficient table crosses the binding in both
+/// directions: a table given with an origin is marked with it in the core,
+/// a table given without one is the caller's own, and every row of the
+/// trajectory lists the coefficients whose table is borrowed or estimated.
+#[test]
+fn coefficient_origins_cross_the_binding() {
+    use openballistics::stability::{CoefficientKind, CoefficientOrigin, EstimationMethod};
+
+    let marked = SPIN_SHOT
+        .replace(
+            r#""spinDamping": { "points": [[0, -0.015], [2.5, -0.007]] }"#,
+            r#""spinDamping": { "points": [[0, -0.015], [2.5, -0.007]],
+                "origin": { "kind": "estimated", "method": "spin73" } }"#,
+        )
+        .replace(
+            r#""overturningMoment": { "points": [[0, 3.0], [2.5, 2.6]], "interpolation": "linear" }"#,
+            r#""overturningMoment": { "points": [[0, 3.0], [2.5, 2.6]], "interpolation": "linear",
+                "origin": { "kind": "borrowed", "reference": "Reference A" } }"#,
+        )
+        .replace(
+            r#""liftForce": { "points": [[0, 1.7], [2.5, 2.8]] }"#,
+            r#""liftForce": { "points": [[0, 1.7], [2.5, 2.8]], "origin": { "kind": "given" } }"#,
+        );
+    assert_ne!(marked, SPIN_SHOT);
+    let input: ShotInput = read(&marked).unwrap();
+    let shot = input.build().unwrap();
+    let spin = shot.projectile().spin().unwrap();
+    assert_eq!(
+        spin.coefficient_origin(CoefficientKind::SpinDamping),
+        Some(&CoefficientOrigin::Estimated {
+            method: EstimationMethod::Spin73
+        })
+    );
+    assert_eq!(
+        spin.coefficient_origin(CoefficientKind::OverturningMoment),
+        Some(&CoefficientOrigin::Borrowed {
+            reference: "Reference A".into()
+        })
+    );
+    for kind in [CoefficientKind::LiftForce, CoefficientKind::PitchDamping] {
+        assert_eq!(
+            spin.coefficient_origin(kind),
+            Some(&CoefficientOrigin::Given)
+        );
+    }
+
+    // The rows: the marks change no number, and are listed.
+    let ranges = [0.0, 200.0];
+    let rows = api::trajectory(&input, &ranges).unwrap();
+    let plain: ShotInput = read(SPIN_SHOT).unwrap();
+    let plain_rows = api::trajectory(&plain, &ranges).unwrap();
+    for (row, plain_row) in rows.iter().zip(&plain_rows) {
+        assert_eq!(row.windage.to_bits(), plain_row.windage.to_bits());
+        assert_eq!(row.height.to_bits(), plain_row.height.to_bits());
+        let object = serde_json::to_value(row).unwrap();
+        assert_eq!(
+            object["coefficientOrigins"],
+            serde_json::json!({ "borrowed": ["overturningMoment"], "estimated": ["spinDamping"] })
+        );
+        // Without marks the lists are present and empty.
+        let object = serde_json::to_value(plain_row).unwrap();
+        assert_eq!(
+            object["coefficientOrigins"],
+            serde_json::json!({ "borrowed": [], "estimated": [] })
+        );
+    }
+
+    // An origin this binding does not know is rejected, not ignored.
+    for bad in [
+        r#""origin": { "kind": "measured" }"#,
+        r#""origin": { "kind": "estimated" }"#,
+        r#""origin": { "kind": "estimated", "method": "guess" }"#,
+        r#""origin": { "kind": "borrowed" }"#,
+        r#""origin": { "kind": "given", "reference": "x" }"#,
+        r#""origin": "borrowed""#,
+    ] {
+        let json = SPIN_SHOT.replace(
+            r#""liftForce": { "points": [[0, 1.7], [2.5, 2.8]] }"#,
+            &format!(r#""liftForce": {{ "points": [[0, 1.7], [2.5, 2.8]], {bad} }}"#),
+        );
+        assert_ne!(json, SPIN_SHOT);
+        assert!(read::<ShotInput>(&json).is_err(), "{bad}");
+    }
+}
+
+/// The transfer of a moment coefficient, the normal force table and the
+/// uncertainty of the shift are the core functions, with the tables read
+/// and written in the shape of the coefficient table input.
+#[test]
+fn the_transfer_equals_the_core_result() {
+    use openballistics::stability::{
+        CenterOfGravityShift, CoefficientOrigin, normal_force_table, shift_uncertainty,
+        transfer_moment_coefficient,
+    };
+    use openballistics_wasm::input::{CoefficientTableInput, InterpolationInput};
+
+    let lift: CoefficientTableInput = read(
+        r#"{ "points": [[0.5, 1.5], [1.0, 2.0], [2.0, 2.5]], "interpolation": "linear",
+             "origin": { "kind": "borrowed", "reference": "Reference A" } }"#,
+    )
+    .unwrap();
+    let drag: CoefficientTableInput =
+        read(r#"{ "points": [[0.6, 0.25], [1.5, 0.45], [2.5, 0.3]], "interpolation": "linear" }"#)
+            .unwrap();
+    let moment: CoefficientTableInput = read(
+        r#"{ "points": [[0.4, 3.0], [1.2, 3.4], [1.9, 2.8]], "interpolation": "linear",
+             "origin": { "kind": "estimated", "method": "moore72" } }"#,
+    )
+    .unwrap();
+    let linear = Interpolation::Linear;
+
+    let core_normal =
+        normal_force_table(&lift.build().unwrap(), &drag.build().unwrap(), linear).unwrap();
+    let normal = api::normal_force_table(&lift, &drag, InterpolationInput::Linear).unwrap();
+    assert_eq!(normal.points, core_normal.points().collect::<Vec<_>>());
+    assert_eq!(normal.interpolation, "linear");
+    // The common Mach interval, and the strongest origin of the two.
+    assert_eq!(normal.points.first().unwrap().0, 0.6);
+    assert_eq!(normal.points.last().unwrap().0, 2.0);
+    assert_eq!(
+        core_normal.origin(),
+        &CoefficientOrigin::Borrowed {
+            reference: "Reference A".into()
+        }
+    );
+    let object = serde_json::to_value(&normal).unwrap();
+    assert_eq!(
+        object["origin"],
+        serde_json::json!({ "kind": "borrowed", "reference": "Reference A" })
+    );
+    // The returned object reads back as the same table.
+    let again: CoefficientTableInput = read(&object.to_string()).unwrap();
+    assert_eq!(again.build().unwrap(), core_normal);
+
+    let core_moved = transfer_moment_coefficient(
+        &moment.build().unwrap(),
+        &core_normal,
+        CenterOfGravityShift::from_calibers(-0.125).unwrap(),
+        linear,
+    )
+    .unwrap();
+    let moved =
+        api::transfer_moment_coefficient(&moment, &again, -0.125, InterpolationInput::Linear)
+            .unwrap();
+    assert_eq!(moved.points, core_moved.points().collect::<Vec<_>>());
+    let object = serde_json::to_value(&moved).unwrap();
+    assert_eq!(
+        object["origin"],
+        serde_json::json!({ "kind": "borrowed", "reference": "Reference A" })
+    );
+    // A table of the caller's own is written without an origin.
+    let own = api::normal_force_table(&drag, &drag, InterpolationInput::Linear).unwrap();
+    assert!(serde_json::to_value(&own).unwrap().get("origin").is_none());
+
+    let core_uncertainty = shift_uncertainty(&core_normal, 0.03).unwrap();
+    let uncertainty = api::shift_uncertainty(&again, 0.03).unwrap();
+    assert_eq!(uncertainty.build().unwrap(), core_uncertainty);
+
+    // Errors keep their kind and fields.
+    let apart: CoefficientTableInput = read(r#"{ "points": [[2.5, 1.0], [3.0, 1.0]] }"#).unwrap();
+    let error = api::normal_force_table(&lift, &apart, InterpolationInput::Linear).unwrap_err();
+    let object = ErrorObject::from(&error);
+    assert_eq!(object.kind, "CoefficientTablesDoNotOverlap");
+    assert_eq!(object.first, Some([0.5, 2.0]));
+    assert_eq!(object.second, Some([2.5, 3.0]));
+    assert_eq!(object.message, error.to_string());
+    let object = ErrorObject::from(
+        &api::transfer_moment_coefficient(&moment, &again, f64::NAN, InterpolationInput::Linear)
+            .unwrap_err(),
+    );
+    assert_eq!(object.kind, "InvalidParameter");
+    let object = ErrorObject::from(&api::shift_uncertainty(&again, 0.0).unwrap_err());
+    assert_eq!(object.kind, "InvalidParameter");
+}
+
+/// The boattail angle is the core accessor, in radians.
+#[test]
+fn the_boattail_angle_is_the_core_value() {
+    use openballistics::estimation::{BoundaryLayer, ProjectileGeometry};
+    use openballistics_wasm::input::ProjectileGeometryInput;
+
+    let input: ProjectileGeometryInput = read(
+        r#"{ "referenceDiameter": 0.00782, "totalLength": 3.98, "noseLength": 2.26,
+             "headshape": 0.9, "boundaryLayer": "laminarTurbulent",
+             "boattailLength": 0.51, "baseDiameter": 0.76 }"#,
+    )
+    .unwrap();
+    let core = ProjectileGeometry::new(
+        Length::from_meters(0.00782),
+        3.98,
+        2.26,
+        0.9,
+        BoundaryLayer::LaminarTurbulent,
+    )
+    .unwrap()
+    .with_boattail(0.51, 0.76)
+    .unwrap();
+    let angle = api::boattail_angle(&input).unwrap().unwrap();
+    assert_eq!(
+        angle.to_bits(),
+        core.boattail_angle().unwrap().radians().to_bits()
+    );
+    // tan = 0.12/0.51.
+    assert!((angle.tan() - 0.12 / 0.51).abs() < 1e-15);
+    let flat: ProjectileGeometryInput = read(
+        r#"{ "referenceDiameter": 0.00782, "totalLength": 3.98, "noseLength": 2.26,
+             "headshape": 0.9, "boundaryLayer": "laminarTurbulent" }"#,
+    )
+    .unwrap();
+    assert_eq!(api::boattail_angle(&flat).unwrap(), None);
+}

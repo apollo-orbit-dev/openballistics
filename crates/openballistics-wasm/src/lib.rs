@@ -41,11 +41,12 @@ use wasm_bindgen::prelude::wasm_bindgen;
 use crate::analysis::{AnalysisInput, ConfigurationInput, TruingInput, VelocityAtInput};
 use crate::error::{BindingError, ErrorObject};
 use crate::input::{
-    AtmosphereInput, BodyInput, CoefficientsInput, DragInput, EstimatedDragTableOptions,
-    Moore72CoefficientInput, Moore72GeometryInput, Moore72TableOptions, MuzzleConditionsInput,
-    MuzzleVelocityInput, ProfileInput, ProjectileGeometryInput, ProjectileInput, ShotInput,
-    Spin73CoefficientInput, Spin73GeometryInput, Spin73TableOptions, SpinInput,
-    StabilityParametersInput, ZeroOffsetInput, describe,
+    AtmosphereInput, BodyInput, CoefficientTableInput, CoefficientsInput, DragInput,
+    EstimatedDragTableOptions, InterpolationInput, Moore72CoefficientInput, Moore72GeometryInput,
+    Moore72TableOptions, MuzzleConditionsInput, MuzzleVelocityInput, ProfileInput,
+    ProjectileGeometryInput, ProjectileInput, ShotInput, Spin73CoefficientInput,
+    Spin73GeometryInput, Spin73TableOptions, SpinInput, StabilityParametersInput, ZeroOffsetInput,
+    describe,
 };
 use crate::value::Value;
 
@@ -602,6 +603,77 @@ pub fn spin73_magnus_moment_uncertainty_js(across_mach: JsValue) -> Result<JsVal
     to_js(analysis::spin73_magnus_moment_uncertainty(across_mach))
 }
 
+/// The angle of the conical boattail of a geometry, rad, or `undefined`
+/// without a boattail or flare. See
+/// `openballistics::estimation::ProjectileGeometry::boattail_angle`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = boattailAngle)]
+pub fn boattail_angle_js(geometry: JsValue) -> Result<JsValue, JsValue> {
+    let geometry: ProjectileGeometryInput = from_js("geometry", geometry)?;
+    to_js(api::boattail_angle(&geometry))
+}
+
+/// The normal force coefficient table from a lift force table and a drag
+/// coefficient table. See `openballistics::stability::normal_force_table`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = normalForceTable)]
+pub fn normal_force_table_js(
+    lift_force: JsValue,
+    drag: JsValue,
+    interpolation: JsValue,
+) -> Result<JsValue, JsValue> {
+    let lift_force: CoefficientTableInput = from_js("liftForce", lift_force)?;
+    let drag: CoefficientTableInput = from_js("drag", drag)?;
+    let interpolation: InterpolationInput = from_js("interpolation", interpolation)?;
+    to_js(api::normal_force_table(&lift_force, &drag, interpolation))
+}
+
+/// A moment coefficient table transferred to a shifted centre of gravity.
+/// See `openballistics::stability::transfer_moment_coefficient`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = transferMomentCoefficient)]
+pub fn transfer_moment_coefficient_js(
+    moment: JsValue,
+    force: JsValue,
+    shift: f64,
+    interpolation: JsValue,
+) -> Result<JsValue, JsValue> {
+    let moment: CoefficientTableInput = from_js("moment", moment)?;
+    let force: CoefficientTableInput = from_js("force", force)?;
+    let interpolation: InterpolationInput = from_js("interpolation", interpolation)?;
+    to_js(api::transfer_moment_coefficient(
+        &moment,
+        &force,
+        shift,
+        interpolation,
+    ))
+}
+
+/// The uncertainty of a transferred moment coefficient from an uncertain
+/// shift of the centre of gravity. See
+/// `openballistics::stability::shift_uncertainty`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = shiftUncertainty)]
+pub fn shift_uncertainty_js(
+    force: JsValue,
+    shift_standard_deviation: f64,
+) -> Result<JsValue, JsValue> {
+    let force: CoefficientTableInput = from_js("force", force)?;
+    to_js(api::shift_uncertainty(&force, shift_standard_deviation))
+}
+
 /// The version of the core library.
 #[wasm_bindgen(js_name = version)]
 #[must_use]
@@ -704,5 +776,60 @@ pub fn reference_node_scatter_uncertainty_js(
         &id,
         coefficient,
         round_standard_deviation,
+    ))
+}
+
+/// The dimensions of the report's sketch of a reference projectile. See
+/// `openballistics_data::ReferenceProjectile::external_shape`.
+///
+/// # Errors
+///
+/// Throws an error object for an unknown identifier.
+#[cfg(feature = "reference-data")]
+#[wasm_bindgen(js_name = referenceExternalShape)]
+pub fn reference_external_shape_js(id: JsValue) -> Result<JsValue, JsValue> {
+    let id: alloc::string::String = from_js("id", id)?;
+    reference_to_js(reference::reference_external_shape(&id))
+}
+
+/// The lift force and overturning moment coefficients of a reference
+/// projectile taken over for the caller's projectile. See
+/// `openballistics_data::ReferenceProjectile::borrow_for`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input, a projectile without
+/// coefficient tables or any core error.
+#[cfg(feature = "reference-data")]
+#[wasm_bindgen(js_name = borrowCoefficients)]
+pub fn borrow_coefficients_js(id: JsValue, own: JsValue) -> Result<JsValue, JsValue> {
+    let id: alloc::string::String = from_js("id", id)?;
+    let own: reference::OwnProjectileInput = from_js("own", own)?;
+    reference_to_js(reference::borrow_coefficients(&id, &own))
+}
+
+/// The scatter of the reference's nodes as terms of an uncertainty
+/// analysis of borrowed tables. See
+/// `openballistics_data::BorrowedCoefficients::node_scatter_uncertainties`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input, a projectile without
+/// coefficient tables or any core error.
+#[cfg(feature = "reference-data")]
+#[wasm_bindgen(js_name = borrowedNodeScatterUncertainties)]
+pub fn borrowed_node_scatter_uncertainties_js(
+    id: JsValue,
+    own: JsValue,
+    lift_round_standard_deviation: f64,
+    moment_round_standard_deviation: f64,
+) -> Result<JsValue, JsValue> {
+    let id: alloc::string::String = from_js("id", id)?;
+    let own: reference::OwnProjectileInput = from_js("own", own)?;
+    to_js(reference::borrowed_node_scatter_uncertainties(
+        &id,
+        &own,
+        lift_round_standard_deviation,
+        moment_round_standard_deviation,
     ))
 }

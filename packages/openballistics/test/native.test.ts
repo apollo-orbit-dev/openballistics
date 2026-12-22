@@ -16,6 +16,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import {
   type AerodynamicCoefficients,
   type Body,
+  type CoefficientTable,
+  type TrajectoryPoint,
   type DragModel,
   type Interpolation,
   type Observation,
@@ -28,6 +30,10 @@ import {
   type YawOfRepose,
   VERSION,
   aerodynamicJump,
+  boattailAngle,
+  normalForceTable,
+  shiftUncertainty,
+  transferMomentCoefficient,
   airAt,
   ballisticCoefficientFromVelocities,
   convertBallisticCoefficient,
@@ -907,7 +913,117 @@ scenarios.coefficientUncertaintySources = () => ({
   standardDeviation: standardDeviationFromProbableError(1.5),
 });
 
+// Tables that are not the caller's own numbers, as the native program
+// forms them (arbitrary curves, not data for any real bullet).
+scenarios.coefficientOrigins = () => {
+  const lift: CoefficientTable = {
+    points: [[0, 1.7], [1, 1.4], [3, 3.0]],
+    interpolation: "linear",
+    origin: { kind: "borrowed", reference: "Reference A" },
+  };
+  const drag: CoefficientTable = { points: [[0, 0.25], [1.1, 0.45], [3, 0.3]], interpolation: "linear" };
+  const moment: CoefficientTable = {
+    points: [[0, 3.0], [0.95, 3.45], [1.2, 3.1], [3, 2.5]],
+    interpolation: "linear",
+    origin: { kind: "borrowed", reference: "Reference A" },
+  };
+  const normal = normalForceTable(lift, drag, "linear");
+  const moved = transferMomentCoefficient(moment, normal, -0.07, "linear");
+  const shiftTerm = shiftUncertainty(normal, 0.03);
+  const geometry: Spin73Geometry = {
+    referenceDiameter: units.fromInches(0.308),
+    totalLength: 4,
+    noseLength: 2.25,
+    centerOfGravity: 2.4,
+    boattailLength: 0.55,
+  };
+  const spinDamping = spin73CoefficientTable(geometry, "spinDamping", { interpolation: "linear" });
+  const magnusForce = spin73CoefficientTable(geometry, "magnusForce", { interpolation: "linear" });
+  const shot: Shot = {
+    projectile: {
+      ...modifiedShot("lieskeReiter").projectile,
+      spin: { ...modifiedSpin, liftForce: lift, overturningMoment: moved, spinDamping, magnusForce },
+    },
+    atmosphere: { kind: "standard" },
+    muzzleVelocity: units.fromFeetPerSecond(2650),
+    elevation: units.fromMilliradians(9),
+    model: { kind: "modifiedPointMass", yawOfRepose: "lieskeReiter" },
+  };
+  const analysis: UncertaintyAnalysis = {
+    shot,
+    target: { distance: 400, shape: { kind: "circle", radius: 0.3 }, centerHeight: 2.06, centerWindage: 0.015 },
+    inputs: {},
+    coefficientUncertainties: [
+      { members: [{ coefficient: "overturningMoment", uncertainty: shiftTerm }] },
+      { members: [{ coefficient: "liftForce", uncertainty: { scale: "relative", profile: 0.05 } }] },
+    ],
+    failedSamples: "count",
+  };
+  return {
+    normalForce: normal,
+    overturningMoment: moved,
+    spinDamping,
+    shiftUncertainty: shiftTerm,
+    boattailAngle: boattailAngle({
+      referenceDiameter: units.fromInches(0.308),
+      totalLength: 4,
+      noseLength: 2.25,
+      headshape: 0.9,
+      boundaryLayer: "laminarTurbulent",
+      boattailLength: 0.55,
+      baseDiameter: 0.78,
+    }),
+    trajectory: trajectory(shot, yards(100, 5)),
+    monteCarlo: monteCarlo(analysis, 32, 11, [0.05, 0.5, 0.95]),
+    errorBudget: errorBudget(analysis),
+  };
+};
+
 describe("agreement with the native build", () => {
+  it("says which tables are borrowed and which are estimated", () => {
+    const result = scenarios.coefficientOrigins!() as {
+      trajectory: TrajectoryPoint[];
+      monteCarlo: { coefficientOrigins: unknown };
+      errorBudget: { coefficientOrigins: unknown };
+      normalForce: CoefficientTable;
+      overturningMoment: CoefficientTable;
+      spinDamping: CoefficientTable;
+    };
+    const origins = { borrowed: ["overturningMoment", "liftForce"], estimated: ["spinDamping", "magnusForce"] };
+    for (const point of result.trajectory) expect(point.coefficientOrigins).toEqual(origins);
+    expect(result.monteCarlo.coefficientOrigins).toEqual(origins);
+    expect(result.errorBudget.coefficientOrigins).toEqual(origins);
+    // The strongest origin of the inputs.
+    expect(result.normalForce.origin).toEqual({ kind: "borrowed", reference: "Reference A" });
+    expect(result.overturningMoment.origin).toEqual({ kind: "borrowed", reference: "Reference A" });
+    expect(result.spinDamping.origin).toEqual({ kind: "estimated", method: "spin73" });
+    const d = 0.00782;
+    const ogival: Moore72Geometry = {
+      kind: "profile",
+      profile: {
+        start: { x: 0, radius: 0.09 * d },
+        segments: [
+          { kind: "arc", x: 2.16 * d, radius: 0.5 * d, arcRadius: 7 * d, curvature: "convex" },
+          { kind: "line", x: 3.45 * d, radius: 0.5 * d },
+          { kind: "line", x: 4.19 * d, radius: 0.3762 * d },
+        ],
+      },
+      centerOfGravity: 2.39 * d,
+    };
+    expect(moore72CoefficientTable(ogival, "overturningMoment").origin).toEqual({
+      kind: "estimated",
+      method: "moore72",
+    });
+    // Tables of the caller's own: both lists empty, on every result.
+    for (const point of trajectory(modifiedShot("classical"), [100])) {
+      expect(point.coefficientOrigins).toEqual({ borrowed: [], estimated: [] });
+    }
+    for (const point of trajectory(rifle, [100])) {
+      expect(point.coefficientOrigins).toEqual({ borrowed: [], estimated: [] });
+    }
+    expect(errorBudget(coefficientAnalysis).coefficientOrigins).toEqual({ borrowed: [], estimated: [] });
+  });
+
   it("covers every scenario of the native reference", () => {
     expect(Object.keys(scenarios).sort()).toEqual(Object.keys(reference).sort());
   });

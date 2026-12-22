@@ -13,14 +13,26 @@
 //! Run with `cargo run -p openballistics-data --example export_reference_data`.
 
 use openballistics::atmosphere::StandardAtmosphere;
-use openballistics::drag::G7Drag;
-use openballistics::stability::{CoefficientTable, SpinProperties, Twist};
-use openballistics::trajectory::{Model, Projectile, Shot, YawOfRepose};
-use openballistics::units::{Length, Velocity};
-use openballistics_data::{
-    BySpeedRegime, Cell, Coefficient, CoefficientNode, Error, Note, Printed, ReferenceProjectile,
-    Round, YawReduction,
+use openballistics::drag::{G7Drag, Interpolation};
+use openballistics::estimation::spin73::{
+    Spin73Coefficient, Spin73Geometry, estimate_coefficients,
 };
+use openballistics::estimation::{BoundaryLayer, ProjectileGeometry};
+use openballistics::stability::{
+    CoefficientKind, CoefficientOrigin, CoefficientOrigins, CoefficientTable, SpinProperties, Twist,
+};
+use openballistics::trajectory::{Model, Projectile, Shot, YawOfRepose};
+use openballistics::uncertainty::{
+    CoefficientScale, CoefficientUncertainties, CoefficientUncertainty, Deviate, FailedSamples,
+    MachCorrelation, Target, TargetShape, UncertainInputs, UncertaintyAnalysis,
+};
+use openballistics::units::{Length, Mass, MomentOfInertia, Velocity};
+use openballistics_data::{
+    BorrowWarning, BorrowedCoefficients, BySpeedRegime, Cell, Coefficient, CoefficientNode, Error,
+    Note, OwnProjectile, Printed, ReferenceProjectile, Round, YawReduction,
+};
+use rand_chacha::ChaCha20Rng;
+use rand_chacha::rand_core::{Rng, SeedableRng};
 use serde_json::{Map, Value, json};
 
 /// The identifiers the JavaScript package uses, in the order of
@@ -300,11 +312,350 @@ fn scatter() -> Value {
     Value::Object(all)
 }
 
+/// The dimensions of the report's sketch of a projectile, and the centre
+/// of gravity from the nose tip.
+fn external_shape(projectile: ReferenceProjectile) -> Value {
+    let shape = projectile.external_shape();
+    json!({
+        "figure": shape.figure(),
+        "page": shape.page(),
+        "totalLengthCalibers": shape.total_length_calibers(),
+        "noseLengthCalibers": shape.nose_length_calibers(),
+        "ogiveRadiusCalibers": shape.ogive_radius_calibers(),
+        "meplatDiameterCalibers": shape.meplat_diameter_calibers(),
+        "boattailLengthCalibers": shape.boattail_length_calibers(),
+        "boattailAngle": shape.boattail_angle().map(|angle| angle.radians()),
+        "centerOfGravityFromNoseCalibers": projectile
+            .physical_characteristics()
+            .center_of_gravity_from_nose_calibers(&shape),
+    })
+}
+
+/// An illustrative .308 inch bullet (not a real one) for the borrowing:
+/// the same numbers as the test of the JavaScript package.
+fn own_projectile() -> Result<OwnProjectile, Error> {
+    let diameter = Length::from_meters(0.007_823_2);
+    let geometry =
+        ProjectileGeometry::new(diameter, 4.0, 2.25, 0.95, BoundaryLayer::LaminarTurbulent)?
+            .with_boattail(0.55, 0.78)?
+            .with_meplat_diameter(0.22)?;
+    OwnProjectile::new(geometry, Length::from_meters(1.6 * 0.007_823_2))
+}
+
+/// A coefficient table as the package writes it: the origin is left out
+/// for a table that is not borrowed.
+fn table_with_origin(table: &CoefficientTable) -> Value {
+    let mut object = Map::new();
+    object.insert(
+        "points".into(),
+        json!(table.points().map(|(m, c)| [m, c]).collect::<Vec<_>>()),
+    );
+    object.insert("interpolation".into(), json!("linear"));
+    if let CoefficientOrigin::Borrowed { reference } = table.origin() {
+        object.insert(
+            "origin".into(),
+            json!({ "kind": "borrowed", "reference": reference }),
+        );
+    }
+    Value::Object(object)
+}
+
+fn coefficient_name(coefficient: Coefficient) -> &'static str {
+    match coefficient {
+        Coefficient::OverturningMoment => "overturningMoment",
+        Coefficient::LiftForce => "liftForce",
+        _ => "other",
+    }
+}
+
+fn warning(warning: &BorrowWarning) -> Value {
+    let difference = |kind: &str, difference: f64, study_span: f64| json!({ "kind": kind, "difference": difference, "studySpan": study_span });
+    match *warning {
+        BorrowWarning::TotalLengthDifferenceOutsideStudy {
+            difference: d,
+            study_span,
+        } => difference("totalLengthDifferenceOutsideStudy", d, study_span),
+        BorrowWarning::NoseLengthDifferenceOutsideStudy {
+            difference: d,
+            study_span,
+        } => difference("noseLengthDifferenceOutsideStudy", d, study_span),
+        BorrowWarning::BoattailLengthDifferenceOutsideStudy {
+            difference: d,
+            study_span,
+        } => difference("boattailLengthDifferenceOutsideStudy", d, study_span),
+        BorrowWarning::BoattailAngleDifferenceOutsideStudy {
+            difference: d,
+            study_span,
+        } => difference(
+            "boattailAngleDifferenceOutsideStudy",
+            d.radians(),
+            study_span.radians(),
+        ),
+        BorrowWarning::MeplatDifferenceOutsideStudy {
+            difference: d,
+            study_span,
+        } => difference("meplatDifferenceOutsideStudy", d, study_span),
+        BorrowWarning::OgiveRadiusDifferenceOutsideStudy {
+            difference: d,
+            study_span,
+        } => difference("ogiveRadiusDifferenceOutsideStudy", d, study_span),
+        BorrowWarning::CenterOfGravityShiftOutsideStudy { shift, study_span } => {
+            json!({ "kind": "centerOfGravityShiftOutsideStudy", "shift": shift, "studySpan": study_span })
+        }
+        BorrowWarning::DifferentDiameter { ratio } => {
+            json!({ "kind": "differentDiameter", "ratio": ratio })
+        }
+        BorrowWarning::BoattailShapeNotComparable => {
+            json!({ "kind": "boattailShapeNotComparable" })
+        }
+        BorrowWarning::ReferenceNodesNotReducedToZeroYaw => {
+            json!({ "kind": "referenceNodesNotReducedToZeroYaw" })
+        }
+        BorrowWarning::SingleRoundNodes { coefficient, count } => json!({
+            "kind": "singleRoundNodes",
+            "coefficient": coefficient_name(coefficient),
+            "count": count,
+        }),
+        BorrowWarning::LargestNodeGap {
+            coefficient,
+            from,
+            to,
+        } => json!({
+            "kind": "largestNodeGap",
+            "coefficient": coefficient_name(coefficient),
+            "from": from,
+            "to": to,
+        }),
+        _ => json!({ "kind": "other" }),
+    }
+}
+
+fn borrowed_json(id: &str, borrowed: &BorrowedCoefficients, own: &OwnProjectile) -> Value {
+    let differences = borrowed.differences();
+    let (low, high) = borrowed.mach_range();
+    let nodes = |coefficient| {
+        borrowed
+            .nodes(coefficient)
+            .iter()
+            .map(node)
+            .collect::<Vec<_>>()
+    };
+    json!({
+        "reference": id,
+        "referenceName": borrowed.reference().name(),
+        "shift": borrowed.shift().calibers(),
+        "machRange": [low, high],
+        "liftForce": table_with_origin(borrowed.lift_force_table()),
+        "overturningMoment": table_with_origin(borrowed.overturning_moment_table()),
+        "normalForce": table_with_origin(borrowed.normal_force_table()),
+        "nodes": {
+            "overturningMoment": nodes(Coefficient::OverturningMoment),
+            "liftForce": nodes(Coefficient::LiftForce),
+        },
+        "differences": {
+            "totalLengthCalibers": differences.total_length_calibers(),
+            "noseLengthCalibers": differences.nose_length_calibers(),
+            "boattailLengthCalibers": differences.boattail_length_calibers(),
+            "boattailAngle": differences.boattail_angle().map(|angle| angle.radians()),
+            "meplatDiameterCalibers": differences.meplat_diameter_calibers(),
+            "ogiveRadiusCalibers": differences.ogive_radius_calibers(),
+            "diameterRatio": differences.diameter_ratio(),
+            "centerOfGravityShift": differences.center_of_gravity_shift().calibers(),
+            "ownCenterOfGravityFromNoseCalibers":
+                differences.own_center_of_gravity_from_nose_calibers(),
+            "referenceCenterOfGravityFromNoseCalibers":
+                differences.reference_center_of_gravity_from_nose_calibers(),
+        },
+        "ownOgiveRadiusCalibers": own.ogive_radius_calibers(),
+        "warnings": borrowed.warnings().iter().map(warning).collect::<Vec<_>>(),
+        "withinStudySpan": borrowed.within_study_span(),
+    })
+}
+
+fn uncertainty_json(u: &CoefficientUncertainty) -> Value {
+    let profile = match u.profile().constant_value() {
+        Some(value) => json!(value),
+        None => json!(u.profile().points()),
+    };
+    json!({
+        "scale": match u.scale() {
+            CoefficientScale::Relative => "relative",
+            CoefficientScale::Absolute => "absolute",
+            _ => "other",
+        },
+        "profile": profile,
+        "acrossMach": match u.across_mach() {
+            MachCorrelation::Full => "full",
+            MachCorrelation::Independent => "independent",
+            _ => "other",
+        },
+        "deviate": match u.deviate() {
+            Deviate::Normal => json!({ "kind": "normal" }),
+            _ => json!({ "kind": "other" }),
+        },
+    })
+}
+
+fn kind_name(kind: CoefficientKind) -> &'static str {
+    match kind {
+        CoefficientKind::SpinDamping => "spinDamping",
+        CoefficientKind::OverturningMoment => "overturningMoment",
+        CoefficientKind::LiftForce => "liftForce",
+        CoefficientKind::MagnusMoment => "magnusMoment",
+        CoefficientKind::MagnusForce => "magnusForce",
+        _ => "other",
+    }
+}
+
+fn terms_json(terms: &CoefficientUncertainties) -> Value {
+    Value::Array(
+        terms
+            .terms()
+            .iter()
+            .map(|term| {
+                let members: Vec<Value> = term
+                    .members()
+                    .iter()
+                    .map(|(kind, uncertainty)| {
+                        json!({
+                            "coefficient": kind_name(*kind),
+                            "uncertainty": uncertainty_json(uncertainty),
+                        })
+                    })
+                    .collect();
+                json!({ "members": members })
+            })
+            .collect(),
+    )
+}
+
+fn origins_json(origins: CoefficientOrigins) -> Value {
+    json!({
+        "borrowed": origins.borrowed().map(kind_name).collect::<Vec<_>>(),
+        "estimated": origins.estimated().map(kind_name).collect::<Vec<_>>(),
+    })
+}
+
+/// The borrowing for the illustrative bullet from every projectile, the
+/// terms of the node scatter (round standard deviations 0.1 for the lift
+/// force and 0.05 for the overturning moment), and a modified point-mass
+/// trajectory, a Monte Carlo analysis and an error budget of the bullet
+/// with the tables borrowed from the 168 Grain Sierra International,
+/// SPIN-73 estimates of its own geometry and illustrative mass properties
+/// and drag.
+fn borrowing() -> Result<(Value, Value, Value), Error> {
+    let own = own_projectile()?;
+    let mut all = Map::new();
+    let mut scatter = Map::new();
+    for projectile in ReferenceProjectile::all() {
+        if projectile.rounds().is_empty() {
+            continue;
+        }
+        let borrowed = projectile.borrow_for(&own)?;
+        all.insert(
+            id(*projectile).into(),
+            borrowed_json(id(*projectile), &borrowed, &own),
+        );
+        scatter.insert(
+            id(*projectile).into(),
+            terms_json(&borrowed.node_scatter_uncertainties(0.1, 0.05)?),
+        );
+    }
+
+    let borrowed = ReferenceProjectile::Sierra168International.borrow_for(&own)?;
+    let diameter = own.geometry().reference_diameter();
+    let mass = Mass::from_kilograms(0.0113);
+    let spin = borrowed.apply_to(SpinProperties::new(
+        mass,
+        diameter,
+        MomentOfInertia::from_kilogram_square_meters(7.2e-8),
+        MomentOfInertia::from_kilogram_square_meters(7.2e-7),
+        Twist::right_hand(Length::from_meters(0.3048))?,
+    )?);
+    let geometry = Spin73Geometry::new(diameter, 4.0, 2.25, 2.4)?
+        .with_boattail(0.55)?
+        .with_meplat_diameter(0.22)?;
+    let estimate = estimate_coefficients(&geometry);
+    let estimated = |coefficient| {
+        estimate.coefficient_table_between(coefficient, 0.8, 2.5, Interpolation::Linear)
+    };
+    let spin = spin
+        .with_spin_damping(estimated(Spin73Coefficient::SpinDamping)?)
+        .with_magnus_force(estimated(Spin73Coefficient::MagnusForce)?)
+        .with_magnus_moment(estimated(Spin73Coefficient::MagnusMoment)?);
+    let projectile =
+        Projectile::from_mass_and_diameter(G7Drag::new(), mass, diameter, 1.0)?.with_spin(spin);
+    let shot = Shot::new(
+        projectile,
+        StandardAtmosphere::new(),
+        Velocity::from_meters_per_second(700.0),
+    )
+    .with_model(Model::ModifiedPointMass {
+        yaw_of_repose: YawOfRepose::LieskeReiter,
+    });
+    let ranges: Vec<Length> = (0..=5)
+        .map(|i| Length::from_meters(100.0 * f64::from(i)))
+        .collect();
+    let points: Vec<Value> = shot
+        .trajectory(&ranges)?
+        .iter()
+        .map(|point| {
+            json!({
+                "range": point.range.meters(),
+                "height": point.height.meters(),
+                "windage": point.windage.meters(),
+                "mach": point.mach,
+                "time": point.time.seconds(),
+                "gyroscopicStability": point.gyroscopic_stability,
+                "coefficientOrigins": origins_json(point.coefficient_origins),
+            })
+        })
+        .collect();
+
+    let terms = borrowed.node_scatter_uncertainties(0.1, 0.05)?.with(
+        CoefficientKind::OverturningMoment,
+        borrowed.shift_uncertainty(0.03)?,
+    );
+    let target = Target::new(
+        Length::from_meters(500.0),
+        TargetShape::Circle {
+            radius: Length::from_meters(5.0),
+        },
+    );
+    let analysis = UncertaintyAnalysis::new(&shot, target, UncertainInputs::new())
+        .with_coefficient_uncertainties(terms)
+        .with_failed_samples(FailedSamples::Count);
+    let mut rng = ChaCha20Rng::seed_from_u64(5);
+    let result = analysis.monte_carlo(40, &mut || rng.next_u64())?;
+    let budget = analysis.error_budget()?;
+    let flagged = json!({
+        "points": points,
+        "shiftUncertainty": uncertainty_json(&borrowed.shift_uncertainty(0.03)?),
+        "monteCarlo": {
+            "samples": result.samples,
+            "failures": result.failures.len(),
+            "meanHeight": result.mean.height.meters(),
+            "meanWindage": result.mean.windage.meters(),
+            "windageVariance": result.covariance[1][1].square_meters(),
+            "coefficientOrigins": origins_json(result.coefficient_origins),
+        },
+        "errorBudget": {
+            "rows": budget.contributions.len(),
+            "heightVariance": budget.height_variance.square_meters(),
+            "windageVariance": budget.windage_variance.square_meters(),
+            "coefficientOrigins": origins_json(budget.coefficient_origins),
+        },
+    });
+    Ok((Value::Object(all), Value::Object(scatter), flagged))
+}
+
 fn main() -> Result<(), Error> {
     let mut all = Map::new();
     let mut spins = Map::new();
     let mut list = Vec::new();
+    let mut shapes = Map::new();
     for projectile in ReferenceProjectile::all() {
+        shapes.insert(id(*projectile).into(), external_shape(*projectile));
         list.push(json!({
             "id": id(*projectile),
             "name": projectile.name(),
@@ -322,12 +673,27 @@ fn main() -> Result<(), Error> {
             );
         }
     }
+    let (borrowed, borrowed_scatter, flagged) = borrowing()?;
     let output = json!({
         "projectiles": list,
         "data": all,
         "spinProperties": spins,
         "trajectory": trajectory()?,
         "scatter": scatter(),
+        "externalShapes": shapes,
+        "borrowed": borrowed,
+        "borrowedNodeScatter": borrowed_scatter,
+        "borrowedTrajectory": flagged,
+        "borrowStudySpans": {
+            "totalLengthCalibers": openballistics_data::STUDY_SPAN_TOTAL_LENGTH_CALIBERS,
+            "noseLengthCalibers": openballistics_data::STUDY_SPAN_NOSE_LENGTH_CALIBERS,
+            "boattailLengthCalibers": openballistics_data::STUDY_SPAN_BOATTAIL_LENGTH_CALIBERS,
+            "boattailAngleDegrees": openballistics_data::STUDY_SPAN_BOATTAIL_ANGLE_DEGREES,
+            "meplatDiameterCalibers": openballistics_data::STUDY_SPAN_MEPLAT_DIAMETER_CALIBERS,
+            "ogiveRadiusCalibers": openballistics_data::STUDY_SPAN_OGIVE_RADIUS_CALIBERS,
+            "centerOfGravityShiftCalibers":
+                openballistics_data::STUDY_SPAN_CENTER_OF_GRAVITY_SHIFT_CALIBERS,
+        },
     });
     println!("{output}");
     Ok(())

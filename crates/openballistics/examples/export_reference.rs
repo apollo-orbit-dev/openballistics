@@ -39,8 +39,10 @@ use openballistics::estimation::{
 use openballistics::gravity::{NormalGravity, normal_gravity};
 use openballistics::stability::CoefficientKind;
 use openballistics::stability::{
-    AerodynamicCoefficients, CoefficientTable, LinearStability, SpinProperties,
-    StabilityParameters, Twist, YawCoefficientTable, linear_stability,
+    AerodynamicCoefficients, CenterOfGravityShift, CoefficientOrigin, CoefficientOrigins,
+    CoefficientTable, EstimationMethod, LinearStability, SpinProperties, StabilityParameters,
+    Twist, YawCoefficientTable, linear_stability, normal_force_table, shift_uncertainty,
+    transfer_moment_coefficient,
 };
 use openballistics::statistics::standard_deviation_from_probable_error;
 use openballistics::trajectory::{
@@ -147,10 +149,23 @@ fn points(table: &[TrajectoryPoint]) -> Value {
                         row.insert("axisLengthError".into(), json!(e));
                     }
                 }
+                row.insert(
+                    "coefficientOrigins".into(),
+                    origins_json(p.coefficient_origins),
+                );
                 Value::Object(row)
             })
             .collect(),
     )
+}
+
+/// The coefficients whose table is borrowed and those whose table is
+/// estimated.
+fn origins_json(origins: CoefficientOrigins) -> Value {
+    json!({
+        "borrowed": origins.borrowed().map(coefficient_name).collect::<Vec<_>>(),
+        "estimated": origins.estimated().map(coefficient_name).collect::<Vec<_>>(),
+    })
 }
 
 fn meters(step: f64, count: u32) -> Vec<Length> {
@@ -1091,6 +1106,7 @@ fn main() -> Result<(), Error> {
 
     analysis_scenarios(&mut out)?;
     coefficient_uncertainty_scenarios(&mut out)?;
+    coefficient_origin_scenarios(&mut out)?;
 
     println!("{}", Value::Object(out));
     Ok(())
@@ -1277,6 +1293,7 @@ fn monte_carlo_json(mc: &MonteCarloResult, quantiles: &[f64]) -> Result<Value, E
             "dynamicallyUnstable": f.dynamically_unstable,
         })).collect::<Vec<_>>(),
         "failureFraction": { "estimate": fraction, "clopperPearson": [interval.0, interval.1] },
+        "coefficientOrigins": origins_json(mc.coefficient_origins),
     });
     // A criterion that was not evaluated has no count: the key is absent.
     if let Some(object) = result.as_object_mut() {
@@ -1352,7 +1369,149 @@ fn budget_json(budget: &ErrorBudget, terms: &CoefficientUncertainties) -> Value 
         "contributions": budget.contributions.iter().map(contribution).collect::<Vec<_>>(),
         "heightVariance": budget.height_variance.square_meters(),
         "windageVariance": budget.windage_variance.square_meters(),
+        "coefficientOrigins": origins_json(budget.coefficient_origins),
     })
+}
+
+/// A coefficient table as the bindings write it: the origin is left out
+/// for a table of the caller's own numbers.
+fn coefficient_table_json(table: &CoefficientTable) -> Value {
+    let mut object = Map::new();
+    object.insert(
+        "points".into(),
+        json!(table.points().map(|(m, c)| [m, c]).collect::<Vec<_>>()),
+    );
+    object.insert(
+        "interpolation".into(),
+        json!(match table.interpolation() {
+            Interpolation::MonotoneCubic => "monotoneCubic",
+            Interpolation::Linear => "linear",
+            _ => "other",
+        }),
+    );
+    match table.origin() {
+        CoefficientOrigin::Given => {}
+        CoefficientOrigin::Estimated { method } => {
+            object.insert(
+                "origin".into(),
+                json!({
+                    "kind": "estimated",
+                    "method": match method {
+                        EstimationMethod::Spin73 => "spin73",
+                        EstimationMethod::Moore72 => "moore72",
+                        _ => "other",
+                    },
+                }),
+            );
+        }
+        CoefficientOrigin::Borrowed { reference } => {
+            object.insert(
+                "origin".into(),
+                json!({ "kind": "borrowed", "reference": reference }),
+            );
+        }
+        _ => {
+            object.insert("origin".into(), json!({ "kind": "other" }));
+        }
+    }
+    Value::Object(object)
+}
+
+/// Tables that are not the caller's own numbers: a lift force and an
+/// overturning moment table marked as borrowed, the normal force formed
+/// from the lift force and a drag table, the overturning moment
+/// transferred to another centre of gravity, SPIN-73 estimates of the spin
+/// damping and the Magnus force, and what a trajectory, a Monte Carlo
+/// analysis and an error budget computed with them say about their origin.
+/// The curves are arbitrary (not data for any real bullet).
+fn coefficient_origin_scenarios(out: &mut Map<String, Value>) -> Result<(), Error> {
+    let linear = Interpolation::Linear;
+    let lift = CoefficientTable::with_interpolation(&[(0.0, 1.7), (1.0, 1.4), (3.0, 3.0)], linear)?
+        .marked_borrowed("Reference A");
+    let drag =
+        CoefficientTable::with_interpolation(&[(0.0, 0.25), (1.1, 0.45), (3.0, 0.3)], linear)?;
+    let moment = CoefficientTable::with_interpolation(
+        &[(0.0, 3.0), (0.95, 3.45), (1.2, 3.1), (3.0, 2.5)],
+        linear,
+    )?
+    .marked_borrowed("Reference A");
+    let normal = normal_force_table(&lift, &drag, linear)?;
+    let moved = transfer_moment_coefficient(
+        &moment,
+        &normal,
+        CenterOfGravityShift::from_calibers(-0.07)?,
+        linear,
+    )?;
+    let shift_term = shift_uncertainty(&normal, 0.03)?;
+
+    let geometry =
+        Spin73Geometry::new(Length::from_inches(0.308), 4.0, 2.25, 2.4)?.with_boattail(0.55)?;
+    let estimate = estimate_coefficients(&geometry);
+    let spin_damping = estimate.coefficient_table(Spin73Coefficient::SpinDamping, linear)?;
+    let magnus_force = estimate.coefficient_table(Spin73Coefficient::MagnusForce, linear)?;
+    let spin = modified_point_mass_properties()?
+        .with_lift_force(lift)
+        .with_overturning_moment(moved.clone())
+        .with_spin_damping(spin_damping.clone())
+        .with_magnus_force(magnus_force);
+    let projectile = Projectile::from_mass_and_diameter(
+        table(Interpolation::MonotoneCubic)?,
+        Mass::from_grains(168.0),
+        Length::from_inches(0.308),
+        1.05,
+    )?
+    .with_spin(spin);
+    let shot = Shot::new(
+        projectile,
+        StandardAtmosphere::new(),
+        Velocity::from_feet_per_second(2650.0),
+    )
+    .with_elevation(Angle::from_milliradians(9.0))
+    .with_model(Model::ModifiedPointMass {
+        yaw_of_repose: YawOfRepose::LieskeReiter,
+    });
+
+    let terms = CoefficientUncertainties::new()
+        .with(CoefficientKind::OverturningMoment, shift_term.clone())
+        .with(
+            CoefficientKind::LiftForce,
+            CoefficientUncertainty::relative(0.05),
+        );
+    let target = Target::new(
+        Length::from_meters(400.0),
+        TargetShape::Circle {
+            radius: Length::from_meters(0.3),
+        },
+    )
+    .with_center(Length::from_meters(2.06), Length::from_meters(0.015));
+    let analysis = UncertaintyAnalysis::new(&shot, target, UncertainInputs::new())
+        .with_coefficient_uncertainties(terms.clone())
+        .with_failed_samples(FailedSamples::Count);
+    let mut rng = ChaCha20Rng::seed_from_u64(11);
+    let mc = analysis.monte_carlo(32, &mut || rng.next_u64())?;
+
+    let boattailed = ProjectileGeometry::new(
+        Length::from_inches(0.308),
+        4.0,
+        2.25,
+        0.9,
+        BoundaryLayer::LaminarTurbulent,
+    )?
+    .with_boattail(0.55, 0.78)?;
+    out.insert(
+        "coefficientOrigins".into(),
+        json!({
+            "normalForce": coefficient_table_json(&normal),
+            "overturningMoment": coefficient_table_json(&moved),
+            "spinDamping": coefficient_table_json(&spin_damping),
+            "shiftUncertainty": uncertainty_json(&shift_term),
+            "boattailAngle": boattailed.boattail_angle().map(|angle| angle.radians()),
+            "trajectory": trajectory(&shot, &yards(100.0, 5))?,
+            "monteCarlo": monte_carlo_json(&mc, &[0.05, 0.5, 0.95])?,
+            "errorBudget": budget_json(&analysis.error_budget()?, &terms),
+        }),
+    );
+    Ok(())
 }
 
 /// Uncertain coefficient tables: shared, independent and uniform terms on

@@ -15,16 +15,18 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use openballistics::stability::CoefficientTable;
+use openballistics::units::Length;
 use openballistics_data::{
-    BySpeedRegime, Cell, Coefficient, CoefficientNode, Error, Note, PhysicalCharacteristics,
-    Printed, REPEAT_SHOT_MACH_WIDTH, ReferenceProjectile, Round, Source, TracerDragRound,
-    YawReduction,
+    BorrowWarning, BorrowedCoefficients, BySpeedRegime, Cell, Coefficient, CoefficientNode, Error,
+    ExternalShape, Note, OwnProjectile, PhysicalCharacteristics, Printed, REPEAT_SHOT_MACH_WIDTH,
+    ReferenceProjectile, Round, ShapeDifferences, Source, TracerDragRound, YawReduction,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::analysis::{CoefficientName, CoefficientUncertaintyValue};
+use crate::analysis::{CoefficientName, CoefficientTermInput, CoefficientUncertaintyValue};
 use crate::error::BindingError;
-use crate::input::TwistInput;
+use crate::input::{OriginValue, ProjectileGeometryInput, TwistInput};
+use crate::output::Spin73CoefficientTableOutput;
 
 /// The identifier of a projectile in the bindings: its variant name in
 /// camelCase.
@@ -529,14 +531,21 @@ pub struct CoefficientTableOutput {
     pub points: Vec<(f64, f64)>,
     /// Always `linear`.
     pub interpolation: &'static str,
+    /// Where the numbers come from; left out for a table of measured
+    /// nodes of the projectile itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<OriginValue>,
 }
 
-impl From<&CoefficientTable> for CoefficientTableOutput {
-    fn from(table: &CoefficientTable) -> Self {
-        Self {
+impl TryFrom<&CoefficientTable> for CoefficientTableOutput {
+    type Error = BindingError;
+
+    fn try_from(table: &CoefficientTable) -> Result<Self, BindingError> {
+        Ok(Self {
             points: table.points().collect(),
             interpolation: "linear",
-        }
+            origin: OriginValue::of_table(table)?,
+        })
     }
 }
 
@@ -681,8 +690,8 @@ pub fn reference_spin_properties(
                 "left"
             },
         },
-        overturning_moment: overturning_moment.into(),
-        lift_force: lift_force.into(),
+        overturning_moment: overturning_moment.try_into()?,
+        lift_force: lift_force.try_into()?,
     })
 }
 
@@ -754,4 +763,418 @@ pub fn reference_node_scatter_uncertainty(
         .node_scatter_uncertainty(measured_coefficient(coefficient)?, round_standard_deviation)
         .map_err(data_error)?;
     CoefficientUncertaintyValue::from_core(&uncertainty)
+}
+
+/// The dimensions of the report's dimensioned sketch of a projectile, in
+/// calibres, and the centre of gravity measured from the nose tip.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalShapeOutput {
+    /// The number of the figure in the report.
+    pub figure: u8,
+    /// The printed page of the figure.
+    pub page: u8,
+    /// Total length, calibres.
+    pub total_length_calibers: f64,
+    /// Nose length, calibres.
+    pub nose_length_calibers: f64,
+    /// Radius of the ogive, calibres.
+    pub ogive_radius_calibers: f64,
+    /// Meplat diameter, calibres, or `null` where the sketch gives none.
+    pub meplat_diameter_calibers: Option<f64>,
+    /// Boattail length, calibres.
+    pub boattail_length_calibers: f64,
+    /// Boattail angle, rad, or `null` where the sketch gives none.
+    pub boattail_angle: Option<f64>,
+    /// Centre of gravity, calibres from the nose tip: the total length of
+    /// the sketch minus the measured distance from the base.
+    pub center_of_gravity_from_nose_calibers: f64,
+}
+
+impl ExternalShapeOutput {
+    fn new(shape: &ExternalShape, physical: &PhysicalCharacteristics) -> Self {
+        Self {
+            figure: shape.figure(),
+            page: shape.page(),
+            total_length_calibers: shape.total_length_calibers(),
+            nose_length_calibers: shape.nose_length_calibers(),
+            ogive_radius_calibers: shape.ogive_radius_calibers(),
+            meplat_diameter_calibers: shape.meplat_diameter_calibers(),
+            boattail_length_calibers: shape.boattail_length_calibers(),
+            boattail_angle: shape.boattail_angle().map(|angle| angle.radians()),
+            center_of_gravity_from_nose_calibers: physical
+                .center_of_gravity_from_nose_calibers(shape),
+        }
+    }
+}
+
+/// The dimensions of the sketch of the projectile `id`. See
+/// `openballistics_data::ReferenceProjectile::external_shape`.
+///
+/// # Errors
+///
+/// [`BindingError::InvalidInput`] for an unknown identifier.
+pub fn reference_external_shape(id: &str) -> Result<ExternalShapeOutput, BindingError> {
+    let projectile = projectile_of(id)?;
+    Ok(ExternalShapeOutput::new(
+        &projectile.external_shape(),
+        &projectile.physical_characteristics(),
+    ))
+}
+
+/// The caller's own projectile for borrowing: its geometry and its centre
+/// of gravity.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OwnProjectileInput {
+    /// The geometry.
+    pub geometry: ProjectileGeometryInput,
+    /// Centre of gravity, m from the base.
+    pub center_of_gravity_from_base: f64,
+}
+
+impl OwnProjectileInput {
+    /// Builds the value of the data crate.
+    ///
+    /// # Errors
+    ///
+    /// Any error building the geometry or of the constructor.
+    pub fn build(&self) -> Result<OwnProjectile, BindingError> {
+        OwnProjectile::new(
+            self.geometry.build()?,
+            Length::from_meters(self.center_of_gravity_from_base),
+        )
+        .map_err(data_error)
+    }
+}
+
+/// The differences between the caller's projectile and the reference: the
+/// caller's value minus the reference's.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShapeDifferencesOutput {
+    /// Total length, calibres.
+    pub total_length_calibers: f64,
+    /// Nose length, calibres.
+    pub nose_length_calibers: f64,
+    /// Boattail length, calibres.
+    pub boattail_length_calibers: f64,
+    /// Boattail angle, rad, or `null` where one of the two has none.
+    pub boattail_angle: Option<f64>,
+    /// Meplat diameter, calibres, or `null` where the sketch gives none.
+    pub meplat_diameter_calibers: Option<f64>,
+    /// Ogive radius, calibres, or `null` for a conical nose.
+    pub ogive_radius_calibers: Option<f64>,
+    /// The caller's diameter divided by the reference's.
+    pub diameter_ratio: f64,
+    /// The shift of the centre of gravity, calibres, positive toward the
+    /// tail.
+    pub center_of_gravity_shift: f64,
+    /// The caller's centre of gravity, calibres from the nose tip.
+    pub own_center_of_gravity_from_nose_calibers: f64,
+    /// The reference's centre of gravity, calibres from the nose tip.
+    pub reference_center_of_gravity_from_nose_calibers: f64,
+}
+
+impl From<ShapeDifferences> for ShapeDifferencesOutput {
+    fn from(d: ShapeDifferences) -> Self {
+        Self {
+            total_length_calibers: d.total_length_calibers(),
+            nose_length_calibers: d.nose_length_calibers(),
+            boattail_length_calibers: d.boattail_length_calibers(),
+            boattail_angle: d.boattail_angle().map(|angle| angle.radians()),
+            meplat_diameter_calibers: d.meplat_diameter_calibers(),
+            ogive_radius_calibers: d.ogive_radius_calibers(),
+            diameter_ratio: d.diameter_ratio(),
+            center_of_gravity_shift: d.center_of_gravity_shift().calibers(),
+            own_center_of_gravity_from_nose_calibers: d.own_center_of_gravity_from_nose_calibers(),
+            reference_center_of_gravity_from_nose_calibers: d
+                .reference_center_of_gravity_from_nose_calibers(),
+        }
+    }
+}
+
+/// A statement about borrowed coefficients, with the values it concerns.
+/// Lengths are in calibres and angles in radians.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum BorrowWarningOutput {
+    /// The total lengths differ by more than the comparison spans.
+    TotalLengthDifferenceOutsideStudy {
+        /// The caller's value minus the reference's.
+        difference: f64,
+        /// The span.
+        study_span: f64,
+    },
+    /// The nose lengths differ by more than the comparison spans.
+    NoseLengthDifferenceOutsideStudy {
+        /// The caller's value minus the reference's.
+        difference: f64,
+        /// The span.
+        study_span: f64,
+    },
+    /// The boattail lengths differ by more than the comparison spans.
+    BoattailLengthDifferenceOutsideStudy {
+        /// The caller's value minus the reference's.
+        difference: f64,
+        /// The span.
+        study_span: f64,
+    },
+    /// The boattail angles differ by more than the comparison spans.
+    BoattailAngleDifferenceOutsideStudy {
+        /// The caller's value minus the reference's, rad.
+        difference: f64,
+        /// The span, rad.
+        study_span: f64,
+    },
+    /// The meplat diameters differ by more than the comparison spans.
+    MeplatDifferenceOutsideStudy {
+        /// The caller's value minus the reference's.
+        difference: f64,
+        /// The span.
+        study_span: f64,
+    },
+    /// The ogive radii differ by more than the comparison spans.
+    OgiveRadiusDifferenceOutsideStudy {
+        /// The caller's value minus the reference's.
+        difference: f64,
+        /// The span.
+        study_span: f64,
+    },
+    /// The centre of gravity is shifted by more than the comparison spans.
+    CenterOfGravityShiftOutsideStudy {
+        /// The shift, positive toward the tail.
+        shift: f64,
+        /// The span.
+        study_span: f64,
+    },
+    /// The diameters differ.
+    DifferentDiameter {
+        /// The caller's diameter divided by the reference's.
+        ratio: f64,
+    },
+    /// The boattail angles cannot be compared.
+    BoattailShapeNotComparable {},
+    /// The reference's nodes are range values at yaw.
+    ReferenceNodesNotReducedToZeroYaw {},
+    /// Nodes of a single round.
+    SingleRoundNodes {
+        /// The coefficient.
+        coefficient: CoefficientName,
+        /// How many.
+        count: usize,
+    },
+    /// The widest gap in Mach number between neighbouring nodes.
+    LargestNodeGap {
+        /// The coefficient.
+        coefficient: CoefficientName,
+        /// Mach number of the node below the gap.
+        from: f64,
+        /// Mach number of the node above it.
+        to: f64,
+    },
+    /// A kind added to the data crate after this binding.
+    Other {},
+}
+
+/// The name of a coefficient of the reference data.
+fn coefficient_name(coefficient: Coefficient) -> Result<CoefficientName, BindingError> {
+    match coefficient {
+        Coefficient::OverturningMoment => Ok(CoefficientName::OverturningMoment),
+        Coefficient::LiftForce => Ok(CoefficientName::LiftForce),
+        _ => Err(BindingError::Unsupported("reference data coefficient")),
+    }
+}
+
+impl TryFrom<&BorrowWarning> for BorrowWarningOutput {
+    type Error = BindingError;
+
+    fn try_from(warning: &BorrowWarning) -> Result<Self, BindingError> {
+        Ok(match *warning {
+            BorrowWarning::TotalLengthDifferenceOutsideStudy {
+                difference,
+                study_span,
+            } => Self::TotalLengthDifferenceOutsideStudy {
+                difference,
+                study_span,
+            },
+            BorrowWarning::NoseLengthDifferenceOutsideStudy {
+                difference,
+                study_span,
+            } => Self::NoseLengthDifferenceOutsideStudy {
+                difference,
+                study_span,
+            },
+            BorrowWarning::BoattailLengthDifferenceOutsideStudy {
+                difference,
+                study_span,
+            } => Self::BoattailLengthDifferenceOutsideStudy {
+                difference,
+                study_span,
+            },
+            BorrowWarning::BoattailAngleDifferenceOutsideStudy {
+                difference,
+                study_span,
+            } => Self::BoattailAngleDifferenceOutsideStudy {
+                difference: difference.radians(),
+                study_span: study_span.radians(),
+            },
+            BorrowWarning::MeplatDifferenceOutsideStudy {
+                difference,
+                study_span,
+            } => Self::MeplatDifferenceOutsideStudy {
+                difference,
+                study_span,
+            },
+            BorrowWarning::OgiveRadiusDifferenceOutsideStudy {
+                difference,
+                study_span,
+            } => Self::OgiveRadiusDifferenceOutsideStudy {
+                difference,
+                study_span,
+            },
+            BorrowWarning::CenterOfGravityShiftOutsideStudy { shift, study_span } => {
+                Self::CenterOfGravityShiftOutsideStudy { shift, study_span }
+            }
+            BorrowWarning::DifferentDiameter { ratio } => Self::DifferentDiameter { ratio },
+            BorrowWarning::BoattailShapeNotComparable => Self::BoattailShapeNotComparable {},
+            BorrowWarning::ReferenceNodesNotReducedToZeroYaw => {
+                Self::ReferenceNodesNotReducedToZeroYaw {}
+            }
+            BorrowWarning::SingleRoundNodes { coefficient, count } => Self::SingleRoundNodes {
+                coefficient: coefficient_name(coefficient)?,
+                count,
+            },
+            BorrowWarning::LargestNodeGap {
+                coefficient,
+                from,
+                to,
+            } => Self::LargestNodeGap {
+                coefficient: coefficient_name(coefficient)?,
+                from,
+                to,
+            },
+            _ => Self::Other {},
+        })
+    }
+}
+
+/// The coefficients of a reference projectile taken over for the caller's
+/// projectile. The three tables are in the form of the coefficient table
+/// input.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BorrowedCoefficientsOutput {
+    /// The identifier of the reference.
+    pub reference: &'static str,
+    /// The name of the reference as its report prints it.
+    pub reference_name: &'static str,
+    /// The shift of the centre of gravity, calibres, positive toward the
+    /// tail.
+    pub shift: f64,
+    /// The lowest and highest Mach number of the borrowed tables.
+    pub mach_range: [f64; 2],
+    /// Lift force coefficient C_Lα: the reference's, unchanged.
+    pub lift_force: Spin73CoefficientTableOutput,
+    /// Overturning moment coefficient C_Mα, transferred to the caller's
+    /// centre of gravity.
+    pub overturning_moment: Spin73CoefficientTableOutput,
+    /// The reference's normal force coefficient C_Nα used in the transfer.
+    pub normal_force: Spin73CoefficientTableOutput,
+    /// The nodes of the reference that the borrowed tables rest on.
+    pub nodes: NodesOutput,
+    /// The differences between the two bodies.
+    pub differences: ShapeDifferencesOutput,
+    /// The radius of the ogive of the caller's nose, calibres, or `null`
+    /// for a conical nose.
+    pub own_ogive_radius_calibers: Option<f64>,
+    /// What the caller should know.
+    pub warnings: Vec<BorrowWarningOutput>,
+    /// Whether no difference is outside the spans of the comparison and
+    /// the diameters agree. It says nothing about accuracy.
+    pub within_study_span: bool,
+}
+
+fn borrowed(
+    id: &str,
+    own: &OwnProjectileInput,
+) -> Result<(BorrowedCoefficients, OwnProjectile), BindingError> {
+    let own = own.build()?;
+    let borrowed = projectile_of(id)?.borrow_for(&own).map_err(data_error)?;
+    Ok((borrowed, own))
+}
+
+/// The lift force and overturning moment coefficients of the projectile
+/// `id` taken over for the caller's projectile. See
+/// `openballistics_data::ReferenceProjectile::borrow_for`.
+///
+/// # Errors
+///
+/// [`BindingError::InvalidInput`] for an unknown identifier,
+/// [`BindingError::ReferenceDataNotAvailable`] for a projectile without
+/// coefficient tables, and any core error for the caller's projectile.
+pub fn borrow_coefficients(
+    id: &str,
+    own: &OwnProjectileInput,
+) -> Result<BorrowedCoefficientsOutput, BindingError> {
+    let (borrowed, own) = borrowed(id, own)?;
+    let nodes = |coefficient| {
+        borrowed
+            .nodes(coefficient)
+            .iter()
+            .map(NodeOutput::try_from)
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let (low, high) = borrowed.mach_range();
+    Ok(BorrowedCoefficientsOutput {
+        reference: id_of(borrowed.reference())?,
+        reference_name: borrowed.reference().name(),
+        shift: borrowed.shift().calibers(),
+        mach_range: [low, high],
+        lift_force: Spin73CoefficientTableOutput::from_core(borrowed.lift_force_table())?,
+        overturning_moment: Spin73CoefficientTableOutput::from_core(
+            borrowed.overturning_moment_table(),
+        )?,
+        normal_force: Spin73CoefficientTableOutput::from_core(borrowed.normal_force_table())?,
+        nodes: NodesOutput {
+            overturning_moment: nodes(Coefficient::OverturningMoment)?,
+            lift_force: nodes(Coefficient::LiftForce)?,
+        },
+        differences: borrowed.differences().into(),
+        own_ogive_radius_calibers: own.ogive_radius_calibers(),
+        warnings: borrowed
+            .warnings()
+            .iter()
+            .map(BorrowWarningOutput::try_from)
+            .collect::<Result<_, _>>()?,
+        within_study_span: borrowed.within_study_span(),
+    })
+}
+
+/// The scatter of the reference's nodes as terms of an uncertainty
+/// analysis of the borrowed tables. See
+/// `openballistics_data::BorrowedCoefficients::node_scatter_uncertainties`.
+///
+/// # Errors
+///
+/// As [`borrow_coefficients`], and a core error unless both standard
+/// deviations are finite and positive.
+pub fn borrowed_node_scatter_uncertainties(
+    id: &str,
+    own: &OwnProjectileInput,
+    lift_round_standard_deviation: f64,
+    moment_round_standard_deviation: f64,
+) -> Result<Vec<CoefficientTermInput>, BindingError> {
+    let (borrowed, _) = borrowed(id, own)?;
+    let terms = borrowed
+        .node_scatter_uncertainties(
+            lift_round_standard_deviation,
+            moment_round_standard_deviation,
+        )
+        .map_err(data_error)?;
+    CoefficientTermInput::from_core(&terms)
 }

@@ -7,6 +7,7 @@
 use alloc::vec::Vec;
 use openballistics::atmosphere::Air;
 
+use openballistics::drag::Interpolation;
 use openballistics::effects::AerodynamicJump;
 use openballistics::estimation::moore72::{
     MACH_RANGE as MOORE72_MACH_RANGE, Moore72Estimate, Moore72Geometry, Moore72Node,
@@ -19,11 +20,41 @@ use openballistics::estimation::{
     Curvature, DragComponents, DragEstimate, DragEstimateWarning, MassProperties, Profile,
     ProfileSegment,
 };
-use openballistics::stability::{EpicyclicMode, LinearStability};
+use openballistics::stability::{
+    CoefficientOrigins, CoefficientTable, EpicyclicMode, LinearStability,
+};
 use openballistics::trajectory::{Lead, TrajectoryPoint, ZeroSolution};
 use serde::Serialize;
+use serde::ser::{Error as _, SerializeStruct, Serializer};
 
+use crate::analysis::CoefficientName;
 use crate::error::BindingError;
+use crate::input::OriginValue;
+
+/// Which coefficient tables behind a result are not the caller's own
+/// numbers: an object with the lists `borrowed` and `estimated` of
+/// coefficient names. Both lists are always present, and empty when every
+/// table is the caller's own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CoefficientOriginsOutput(pub CoefficientOrigins);
+
+impl Serialize for CoefficientOriginsOutput {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let names = |kinds: &mut dyn Iterator<Item = _>| {
+            kinds
+                .map(|kind| {
+                    CoefficientName::from_core(kind).ok_or_else(|| {
+                        S::Error::custom("a coefficient this binding has no name for")
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()
+        };
+        let mut object = serializer.serialize_struct("CoefficientOrigins", 2)?;
+        object.serialize_field("borrowed", &names(&mut self.0.borrowed())?)?;
+        object.serialize_field("estimated", &names(&mut self.0.estimated())?)?;
+        object.end()
+    }
+}
 
 /// One row of a trajectory table.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -87,6 +118,9 @@ pub struct TrajectoryPointOutput {
     /// Largest |x·x − 1| of the axis vector so far.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub axis_length_error: Option<f64>,
+    /// The coefficients whose table is borrowed and those whose table is
+    /// estimated.
+    pub coefficient_origins: CoefficientOriginsOutput,
 }
 
 impl From<&TrajectoryPoint> for TrajectoryPointOutput {
@@ -120,6 +154,7 @@ impl From<&TrajectoryPoint> for TrajectoryPointOutput {
                 ]
             }),
             axis_length_error: p.axis_length_error,
+            coefficient_origins: CoefficientOriginsOutput(p.coefficient_origins),
         }
     }
 }
@@ -621,6 +656,30 @@ pub struct Spin73CoefficientTableOutput {
     pub points: Vec<(f64, f64)>,
     /// `monotoneCubic` or `linear`.
     pub interpolation: &'static str,
+    /// Where the numbers come from; left out for the caller's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<OriginValue>,
+}
+
+impl Spin73CoefficientTableOutput {
+    /// The object for a core table: its points, its interpolation and its
+    /// origin.
+    ///
+    /// # Errors
+    ///
+    /// [`BindingError::Unsupported`] for an interpolation or an origin
+    /// added to the core after this binding was written.
+    pub fn from_core(table: &CoefficientTable) -> Result<Self, BindingError> {
+        Ok(Self {
+            points: table.points().collect(),
+            interpolation: match table.interpolation() {
+                Interpolation::MonotoneCubic => "monotoneCubic",
+                Interpolation::Linear => "linear",
+                _ => return Err(BindingError::Unsupported("interpolation method")),
+            },
+            origin: OriginValue::of_table(table)?,
+        })
+    }
 }
 
 /// The Moore 1972 estimate at one Mach number.

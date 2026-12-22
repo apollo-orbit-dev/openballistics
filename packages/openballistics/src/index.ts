@@ -24,6 +24,11 @@ import type {
   Air,
   Atmosphere,
   Body,
+  BorrowedCoefficients,
+  CoefficientTerm,
+  Interpolation,
+  OwnProjectile,
+  ReferenceExternalShape,
   DragEstimate,
   DragModel,
   EstimatedDragTableOptions,
@@ -1230,6 +1235,269 @@ export function referenceNodeScatterUncertainty(
   roundStandardDeviation: number,
 ): CoefficientUncertainty {
   return call(() => wasm.referenceNodeScatterUncertainty(id, coefficient, roundStandardDeviation));
+}
+
+/**
+ * The angle between the cylinder and the surface of the conical boattail
+ * of a geometry: atan(½ (1 − base diameter)/boattail length), negative for
+ * a flare.
+ *
+ * @param geometry - The projectile geometry.
+ * @returns The angle, rad, or `undefined` for a geometry without a
+ *   boattail or flare.
+ * @throws {@link InvalidInputError} for an invalid geometry.
+ */
+export function boattailAngle(geometry: ProjectileGeometry): number | undefined {
+  return call(() => wasm.boattailAngle(geometry));
+}
+
+/**
+ * The normal force coefficient C_Nα of a body as a table, from its lift
+ * force coefficient and its drag coefficient: C_Nα = C_Lα + C_D
+ * (R. L. McCoy, *Modern Exterior Ballistics*, (13.72)). Experimental.
+ *
+ * The relation is that of the linear aerodynamic force at small yaw. With
+ * a drag coefficient measured at yaw (a range value) the result is the
+ * normal force at that yaw level, not at zero yaw.
+ *
+ * The result covers the Mach numbers common to both tables and nothing
+ * beyond them: its ends are the ends of the common interval, and it has a
+ * point at every Mach number of either table inside it. Its origin is the
+ * strongest of the two (borrowed before estimated before given).
+ *
+ * @param liftForce - The lift force coefficient table.
+ * @param drag - The drag coefficient of the same body as a table against
+ *   Mach number, for the same reference area.
+ * @param interpolation - The interpolation of the result.
+ * @returns The normal force table.
+ * @throws {@link InvalidInputError}: kind `CoefficientTablesDoNotOverlap`
+ *   if the tables have no interval in common, kind
+ *   `InvalidCoefficientTable` for an invalid table.
+ */
+export function normalForceTable(
+  liftForce: CoefficientTable,
+  drag: CoefficientTable,
+  interpolation: Interpolation,
+): CoefficientTable {
+  return call(() => wasm.normalForceTable(liftForce, drag, interpolation));
+}
+
+/**
+ * A moment coefficient about a centre of gravity shifted by `shift` on
+ * the same external shape, as a table: Ĉ_M = C_M + Δ C_N (R. L. McCoy,
+ * *Modern Exterior Ballistics*, Table 2.1). Experimental.
+ *
+ * It applies to the pair of the overturning moment and the normal force,
+ * and to the pair of the Magnus moment and the Magnus force. **It is
+ * exact only for one external shape**: the two centres of gravity must
+ * belong to bodies with the same exterior, which nothing here can check.
+ * The pitch damping moment is not transferred by this relation and no
+ * function of this package transfers it.
+ *
+ * The result covers the Mach numbers common to both tables and nothing
+ * beyond them, with a point at every Mach number of either table inside
+ * the common interval; its origin is the strongest of the two. With
+ * `"linear"` interpolation of all three tables it equals the transfer of
+ * the two inputs at every Mach number; otherwise at its points only.
+ *
+ * @param moment - The moment coefficient table.
+ * @param force - The force coefficient table of the same body
+ *   ({@link normalForceTable} for the overturning moment).
+ * @param shift - The shift of the centre of gravity in calibres, positive
+ *   toward the tail: the new position minus the old one, both measured
+ *   from the nose tip.
+ * @param interpolation - The interpolation of the result.
+ * @returns The transferred moment coefficient table.
+ * @throws {@link InvalidInputError}: kind `CoefficientTablesDoNotOverlap`
+ *   if the tables have no interval in common, kind `InvalidParameter` for
+ *   a shift that is not finite, kind `InvalidCoefficientTable` for an
+ *   invalid table.
+ */
+export function transferMomentCoefficient(
+  moment: CoefficientTable,
+  force: CoefficientTable,
+  shift: number,
+  interpolation: Interpolation,
+): CoefficientTable {
+  return call(() => wasm.transferMomentCoefficient(moment, force, shift, interpolation));
+}
+
+/**
+ * The uncertainty of a transferred moment coefficient that comes from an
+ * uncertain shift of the centre of gravity: an absolute term, fully
+ * correlated across Mach number, with the profile σ C_N(M) at the points
+ * of `force`. The transfer is linear in the shift, so no linearisation is
+ * involved. Experimental.
+ *
+ * @param force - The force coefficient table used in the transfer.
+ * @param shiftStandardDeviation - The standard deviation of the shift,
+ *   calibres: finite and positive. It is yours: there is no default. It
+ *   contains the error of both centres of gravity.
+ * @returns The uncertainty, for the transferred coefficient in an
+ *   {@link UncertaintyAnalysis}.
+ * @throws {@link InvalidInputError} for invalid input.
+ */
+export function shiftUncertainty(force: CoefficientTable, shiftStandardDeviation: number): CoefficientUncertainty {
+  return call(() => wasm.shiftUncertainty(force, shiftStandardDeviation));
+}
+
+/**
+ * The largest differences within the three groups of similar projectiles
+ * of the reference data (the three caliber .50 projectiles, the two
+ * 5.56 mm ball projectiles and the three 7.62 mm match bullets), beyond
+ * which {@link borrowCoefficients} raises an `…OutsideStudy` warning:
+ * lengths and the shift of the centre of gravity in calibres, the
+ * boattail angle in degrees. They say how far the comparison of
+ * {@link borrowCoefficients} looked, and nothing about accuracy.
+ * Experimental.
+ */
+export const BORROW_STUDY_SPANS: {
+  readonly totalLengthCalibers: number;
+  readonly noseLengthCalibers: number;
+  readonly boattailLengthCalibers: number;
+  readonly boattailAngleDegrees: number;
+  readonly meplatDiameterCalibers: number;
+  readonly ogiveRadiusCalibers: number;
+  readonly centerOfGravityShiftCalibers: number;
+} = Object.freeze({
+  totalLengthCalibers: 0.33,
+  noseLengthCalibers: 0.17,
+  boattailLengthCalibers: 0.23,
+  boattailAngleDegrees: 3.5,
+  meplatDiameterCalibers: 0.07,
+  ogiveRadiusCalibers: 1.8,
+  centerOfGravityShiftCalibers: 0.11,
+});
+
+/**
+ * The dimensions of the dimensioned sketch of a reference projectile in
+ * its report, in calibres, and the centre of gravity measured from the
+ * nose tip. Experimental.
+ *
+ * @param id - The projectile's identifier.
+ * @returns The dimensions; `null` for one the sketch does not give.
+ * @throws {@link InvalidInputError} (kind `InvalidInput`) for an unknown
+ *   identifier.
+ */
+export function referenceExternalShape(id: ReferenceProjectileId): ReferenceExternalShape {
+  return call(() => wasm.referenceExternalShape(id));
+}
+
+/**
+ * Takes the measured lift force and overturning moment coefficients of a
+ * reference projectile for your own projectile. Experimental.
+ *
+ * **This is a named approximation, and nothing in this package uses it
+ * unless you call it. The coefficients are another projectile's.** That
+ * the two projectiles are similar enough is your claim: the library does
+ * not verify it, does not choose the reference and refuses nothing.
+ *
+ * What is done, and only this:
+ *
+ * - the lift force coefficient C_Lα is the reference's, unchanged;
+ * - the overturning moment coefficient C_Mα is the reference's,
+ *   transferred to your centre of gravity: C_Mα + Δ C_Nα
+ *   ({@link transferMomentCoefficient}), with C_Nα the reference's lift
+ *   force plus its own printed drag coefficient at the same rounds (a
+ *   range value, measured at the yaw of the rounds) and Δ your centre of
+ *   gravity minus the reference's, both in calibres from the nose tip;
+ * - nothing else is taken: mass, moments of inertia, drag and every other
+ *   coefficient stay yours.
+ *
+ * The transfer is exact for two bodies of one external shape. For a
+ * different shape nothing is exact: no correction for length, nose,
+ * boattail, diameter or Reynolds number is made, and laying the nose tips
+ * on one another is a choice. `differences` gives the differences between
+ * the two bodies as numbers and `warnings` what you should know
+ * ({@link BorrowWarning}).
+ *
+ * How far this was compared with measurements: only by predicting one
+ * projectile of the reference data from another. For similar shapes of
+ * one calibre (eight ordered pairs, one to five nodes each) the
+ * transferred C_Mα differed from the measured one by 0.1 to 2.8 % (root
+ * mean square, worst node 3.2 %) above Mach 1.2 and by 1.7 to 6.5 % (worst
+ * node 8.6 %) below; C_Lα by 3 to 15 % (worst node 26 %), which is the
+ * size of the scatter of the measured C_Lα itself; with a nose longer or
+ * shorter by half a calibre the transferred C_Mα was wrong by 12 to 15 %.
+ * These are measured disagreements between ten projectiles from one
+ * range, not a bound and not a validation for any other bullet; they
+ * support no threshold of similarity and no default uncertainty. The
+ * project's README has the full table.
+ *
+ * **Nothing is extrapolated.** The tables exist only over `machRange`,
+ * the Mach numbers where the reference has both coefficients (for the
+ * 7.62 mm references at most Mach 2.21, about 752 m/s at sea level and
+ * 15 °C). A trajectory that leaves it stops with an
+ * {@link OutOfRangeError}.
+ *
+ * To use the tables, spread them into your spin description:
+ * `{ ...spin, liftForce: borrowed.liftForce, overturningMoment:
+ * borrowed.overturningMoment }`. They carry their `origin`, so every
+ * {@link TrajectoryPoint}, {@link MonteCarloResult} and
+ * {@link ErrorBudget} computed with them lists the two coefficients as
+ * borrowed. For an uncertainty analysis see
+ * {@link borrowedNodeScatterUncertainties} and {@link shiftUncertainty}
+ * (with `normalForce`); the difference of the two shapes has no
+ * constructor and no default.
+ *
+ * @param id - The identifier of the reference projectile.
+ * @param own - Your projectile: its geometry and centre of gravity.
+ * @returns The borrowed tables, the differences and the warnings.
+ * @throws {@link InvalidInputError} for an unknown identifier or an
+ *   invalid projectile (kind `InvalidParameter` for a centre of gravity
+ *   outside the body).
+ * @throws {@link NotAvailableError} (kind `ReferenceDataNotAvailable`)
+ *   for a reference without coefficient tables or without a printed drag
+ *   for a round of a lift force node.
+ */
+export function borrowCoefficients(id: ReferenceProjectileId, own: OwnProjectile): BorrowedCoefficients {
+  return call(() => wasm.borrowCoefficients(id, own));
+}
+
+/**
+ * The scatter of the reference's nodes as terms of an uncertainty
+ * analysis of the tables of {@link borrowCoefficients}, from standard
+ * deviations of a single round that you give. Experimental.
+ *
+ * The first term is the scatter of the overturning moment nodes
+ * (independent from node to node, `momentRoundStandardDeviation`/√n for a
+ * node of n rounds). Then one term for each lift force node of the
+ * reference, in increasing order of Mach number: the error
+ * `liftRoundStandardDeviation`/√n of that node, which changes the
+ * borrowed C_Lα near the node and, through the normal force of the
+ * transfer, the borrowed C_Mα by Δ times as much, with one deviate and
+ * the sign of Δ. Each such term falls linearly to zero at the
+ * neighbouring nodes. With a shift of zero these terms contain the lift
+ * force only.
+ *
+ * There are no defaults for the two numbers: they can be the pooled
+ * {@link referenceRepeatShotScatter} of the reference (with its few
+ * degrees of freedom in mind) or your own. The terms cover the random
+ * part of the reference's nodes only. They do not contain the scatter of
+ * the drag in the normal force, the bias of nodes not reduced to zero
+ * yaw, the error of the straight lines between nodes, the uncertainty of
+ * the shift ({@link shiftUncertainty}), or the difference of the two
+ * shapes.
+ *
+ * @param id - The identifier of the reference projectile.
+ * @param own - Your projectile, as given to {@link borrowCoefficients}.
+ * @param liftRoundStandardDeviation - The standard deviation of C_Lα of
+ *   one round: finite and positive.
+ * @param momentRoundStandardDeviation - The standard deviation of C_Mα of
+ *   one round: finite and positive.
+ * @returns The terms, to put first in `coefficientUncertainties`.
+ * @throws As {@link borrowCoefficients}, and {@link InvalidInputError}
+ *   unless both numbers are finite and positive.
+ */
+export function borrowedNodeScatterUncertainties(
+  id: ReferenceProjectileId,
+  own: OwnProjectile,
+  liftRoundStandardDeviation: number,
+  momentRoundStandardDeviation: number,
+): CoefficientTerm[] {
+  return call(() =>
+    wasm.borrowedNodeScatterUncertainties(id, own, liftRoundStandardDeviation, momentRoundStandardDeviation),
+  );
 }
 
 /**

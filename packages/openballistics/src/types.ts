@@ -126,6 +126,44 @@ export interface CoefficientTable {
   readonly points: readonly Pair[];
   /** Interpolation method; default `"monotoneCubic"`. */
   readonly interpolation?: Interpolation;
+  /**
+   * Where the numbers come from; absent for your own. The tables this
+   * package returns carry it, so keep it when passing such a table on.
+   * Experimental.
+   */
+  readonly origin?: CoefficientOrigin;
+}
+
+/**
+ * Where the numbers of a coefficient table come from. Experimental.
+ *
+ * - `given`: the caller's own numbers (the same as leaving `origin` out).
+ * - `estimated`: the estimate of a method of this library
+ *   ({@link spin73CoefficientTable}, {@link moore72CoefficientTable}).
+ * - `borrowed`: measured on another projectile, named by `reference`, and
+ *   taken over ({@link borrowCoefficients}).
+ *
+ * The mark records what a function of this library did, and results
+ * computed with the table repeat it ({@link CoefficientOrigins}). It
+ * cannot record what you do with the numbers: a table built again from
+ * the points alone is your own. It is not a measure of quality.
+ */
+export type CoefficientOrigin =
+  | { readonly kind: "given" }
+  | { readonly kind: "estimated"; readonly method: "spin73" | "moore72" }
+  | { readonly kind: "borrowed"; readonly reference: string };
+
+/**
+ * Which coefficient tables behind a result are not the caller's own
+ * numbers. Both lists are always present, and empty when every table of
+ * the projectile's spin properties is the caller's own. A table is listed
+ * whether or not the selected model reads it. Experimental.
+ */
+export interface CoefficientOrigins {
+  /** The coefficients whose table is borrowed from another projectile. */
+  readonly borrowed: readonly CoefficientName[];
+  /** The coefficients whose table is an estimate of this library. */
+  readonly estimated: readonly CoefficientName[];
 }
 
 /**
@@ -688,6 +726,11 @@ export interface TrajectoryPoint {
    * the six-degree-of-freedom model.
    */
   readonly axisLengthError?: number;
+  /**
+   * The coefficients whose table is borrowed and those whose table is
+   * estimated. Experimental.
+   */
+  readonly coefficientOrigins: CoefficientOrigins;
 }
 
 /** The desired point of impact relative to the line of sight, m. */
@@ -1255,6 +1298,12 @@ export interface MonteCarloResult {
   readonly dynamicallyUnstableSamples?: number;
   /** failed/samples with its Clopper–Pearson interval at the confidence level. */
   readonly failureFraction: { readonly estimate: number; readonly clopperPearson: Pair };
+  /**
+   * The coefficients whose table is borrowed and those whose table is
+   * estimated: the samples change the values of such a table, not where
+   * it came from. Experimental.
+   */
+  readonly coefficientOrigins: CoefficientOrigins;
 }
 
 /**
@@ -1340,6 +1389,11 @@ export interface ErrorBudget {
   readonly heightVariance: number;
   /** Linearised variance of the windage, m². */
   readonly windageVariance: number;
+  /**
+   * The coefficients whose table is borrowed and those whose table is
+   * estimated. Experimental.
+   */
+  readonly coefficientOrigins: CoefficientOrigins;
 }
 
 /**
@@ -1896,6 +1950,173 @@ export type ReferenceSpinProperties = SpinProperties & {
   readonly overturningMoment: CoefficientTable;
   readonly liftForce: CoefficientTable;
 };
+
+/**
+ * The dimensions of the dimensioned sketch of a reference projectile in
+ * its report, in calibres, with the figure and printed page they are
+ * taken from. These are six numbers of a drawing, not a profile. A
+ * dimension a sketch does not give is `null`. Experimental.
+ */
+export interface ReferenceExternalShape {
+  /** The number of the figure in the report. */
+  readonly figure: number;
+  /** The printed page of the figure. */
+  readonly page: number;
+  /** Total length, calibres. */
+  readonly totalLengthCalibers: number;
+  /** Nose length, calibres. */
+  readonly noseLengthCalibers: number;
+  /** Radius of the ogive, calibres. */
+  readonly ogiveRadiusCalibers: number;
+  /** Meplat diameter, calibres, or `null`. */
+  readonly meplatDiameterCalibers: number | null;
+  /** Boattail length, calibres. */
+  readonly boattailLengthCalibers: number;
+  /** Boattail angle, rad, or `null`. */
+  readonly boattailAngle: number | null;
+  /**
+   * Centre of gravity, calibres from the nose tip: the total length of
+   * the sketch minus the measured distance from the base.
+   */
+  readonly centerOfGravityFromNoseCalibers: number;
+}
+
+/**
+ * The caller's own projectile for {@link borrowCoefficients}: the geometry
+ * of the drag estimator and the centre of gravity. Experimental.
+ */
+export interface OwnProjectile {
+  /** The geometry (lengths in calibres, the reference diameter in m). */
+  readonly geometry: ProjectileGeometry;
+  /** Centre of gravity, m from the base: more than 0 and less than the total length. */
+  readonly centerOfGravityFromBase: number;
+}
+
+/**
+ * The differences between the caller's projectile and a reference: the
+ * caller's value minus the reference's, lengths in calibres of each body.
+ * Experimental.
+ */
+export interface ShapeDifferences {
+  /** Total length, calibres. */
+  readonly totalLengthCalibers: number;
+  /** Nose length, calibres. */
+  readonly noseLengthCalibers: number;
+  /** Boattail length, calibres. */
+  readonly boattailLengthCalibers: number;
+  /** Boattail angle, rad; `null` where one of the two bodies has no angle to compare. */
+  readonly boattailAngle: number | null;
+  /** Meplat diameter, calibres; `null` where the reference's sketch gives none. */
+  readonly meplatDiameterCalibers: number | null;
+  /** Ogive radius, calibres; `null` for a conical nose. */
+  readonly ogiveRadiusCalibers: number | null;
+  /** The caller's reference diameter divided by the reference's. */
+  readonly diameterRatio: number;
+  /** The shift of the centre of gravity, calibres, positive toward the tail. */
+  readonly centerOfGravityShift: number;
+  /** The caller's centre of gravity, calibres from the nose tip. */
+  readonly ownCenterOfGravityFromNoseCalibers: number;
+  /** The reference's centre of gravity, calibres from the nose tip. */
+  readonly referenceCenterOfGravityFromNoseCalibers: number;
+}
+
+/**
+ * A statement about borrowed coefficients that the caller should know.
+ * Lengths are in calibres and angles in radians. Experimental.
+ *
+ * The `…OutsideStudy` kinds say that a difference between the two bodies
+ * is larger than any within a group of similar projectiles of the
+ * reference data (`studySpan`; see {@link BORROW_STUDY_SPANS}). They say
+ * how far that comparison looked. **They are not statements about
+ * accuracy**: a difference inside every span does not make the borrowed
+ * coefficients right, and nothing is refused because of one outside.
+ *
+ * - `differentDiameter`: the diameters differ by more than 0.005 mm; no
+ *   correction for diameter or Reynolds number is made.
+ * - `boattailShapeNotComparable`: one of the two has no boattail angle.
+ * - `referenceNodesNotReducedToZeroYaw`: the reference's nodes are range
+ *   values at yaw (the caliber .50 projectiles), biased by it.
+ * - `singleRoundNodes`: `count` nodes behind the table of `coefficient`
+ *   are single rounds, with the scatter of one flight.
+ * - `largestNodeGap`: the widest gap in Mach number between neighbouring
+ *   nodes behind the table of `coefficient`, which a straight line spans.
+ *   Always present for both coefficients.
+ */
+export type BorrowWarning =
+  | {
+      readonly kind:
+        | "totalLengthDifferenceOutsideStudy"
+        | "noseLengthDifferenceOutsideStudy"
+        | "boattailLengthDifferenceOutsideStudy"
+        | "boattailAngleDifferenceOutsideStudy"
+        | "meplatDifferenceOutsideStudy"
+        | "ogiveRadiusDifferenceOutsideStudy";
+      /** The caller's value minus the reference's. */
+      readonly difference: number;
+      /** The span of the comparison. */
+      readonly studySpan: number;
+    }
+  | { readonly kind: "centerOfGravityShiftOutsideStudy"; readonly shift: number; readonly studySpan: number }
+  | { readonly kind: "differentDiameter"; readonly ratio: number }
+  | { readonly kind: "boattailShapeNotComparable" }
+  | { readonly kind: "referenceNodesNotReducedToZeroYaw" }
+  | { readonly kind: "singleRoundNodes"; readonly coefficient: CoefficientName; readonly count: number }
+  | {
+      readonly kind: "largestNodeGap";
+      readonly coefficient: CoefficientName;
+      readonly from: number;
+      readonly to: number;
+    }
+  | { readonly kind: "other" };
+
+/**
+ * The lift force and overturning moment coefficients of a reference
+ * projectile, taken over for the caller's projectile
+ * ({@link borrowCoefficients}). Experimental.
+ */
+export interface BorrowedCoefficients {
+  /** The identifier of the reference. */
+  readonly reference: ReferenceProjectileId;
+  /** The name of the reference as its report prints it. */
+  readonly referenceName: string;
+  /**
+   * The shift of the centre of gravity the overturning moment was
+   * transferred by: the caller's position minus the reference's, both in
+   * calibres from the nose tip, positive toward the tail.
+   */
+  readonly shift: number;
+  /** The lowest and highest Mach number of the borrowed tables. Nothing exists outside. */
+  readonly machRange: Pair;
+  /** Lift force coefficient C_Lα: the reference's measured nodes, unchanged. */
+  readonly liftForce: CoefficientTable;
+  /** Overturning moment coefficient C_Mα, transferred to the caller's centre of gravity. */
+  readonly overturningMoment: CoefficientTable;
+  /**
+   * The reference's normal force coefficient C_Nα used in the transfer:
+   * its lift force nodes plus the mean printed drag coefficient of the
+   * same rounds (measured at the yaw of the rounds).
+   */
+  readonly normalForce: CoefficientTable;
+  /**
+   * The nodes of the reference that the borrowed tables rest on: those
+   * inside the Mach range and the node bounding it beyond each end.
+   */
+  readonly nodes: {
+    readonly overturningMoment: readonly ReferenceNode[];
+    readonly liftForce: readonly ReferenceNode[];
+  };
+  /** The differences between the two bodies. */
+  readonly differences: ShapeDifferences;
+  /** The radius of the ogive of the caller's nose, calibres, or `null` for a conical nose. */
+  readonly ownOgiveRadiusCalibers: number | null;
+  /** What the caller should know. */
+  readonly warnings: readonly BorrowWarning[];
+  /**
+   * Whether no difference is outside the spans of the comparison and the
+   * diameters agree. **It says nothing about accuracy.**
+   */
+  readonly withinStudySpan: boolean;
+}
 
 /**
  * Projectile geometry for {@link estimateSpin73}, as the SPIN-73 method

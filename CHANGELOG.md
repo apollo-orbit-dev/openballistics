@@ -69,6 +69,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `estimation::ProjectileGeometry::boattail_angle`: the angle between
   the cylinder and the surface of the conical boattail (negative for a
   flare, absent without either).
+- `CoefficientTable::marked_estimated`: marks a table as the estimate of
+  a method of this library, for code that rebuilds such a table from its
+  points (the bindings use it).
+- JavaScript and TypeScript: everything above. A `CoefficientTable` has
+  the optional field `origin` (`CoefficientOrigin`: `given`, `estimated`
+  with a `method`, or `borrowed` with a `reference`), which the tables
+  returned by `spin73CoefficientTable`, `moore72CoefficientTable` and the
+  new functions carry; new functions `normalForceTable`,
+  `transferMomentCoefficient`, `shiftUncertainty`, `boattailAngle`,
+  `referenceExternalShape`, `borrowCoefficients` and
+  `borrowedNodeScatterUncertainties`, the constant `BORROW_STUDY_SPANS`,
+  the types `CoefficientOrigins`, `ReferenceExternalShape`,
+  `OwnProjectile`, `ShapeDifferences`, `BorrowWarning` and
+  `BorrowedCoefficients`, and the error kind
+  `CoefficientTablesDoNotOverlap` (an `InvalidInputError`).
 
 ### Changed
 
@@ -81,6 +96,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `TrajectoryPoint`, `MonteCarloResult` or `ErrorBudget` the new field
   `coefficient_origins`. Input without these fields is read as before
   (the caller's own numbers; nothing borrowed or estimated).
+- JavaScript and TypeScript: every `TrajectoryPoint`, `MonteCarloResult`
+  and `ErrorBudget` has the new field `coefficientOrigins` (two lists,
+  empty when every table is the caller's own), and the tables returned by
+  `spin73CoefficientTable` and `moore72CoefficientTable` the new field
+  `origin`. No other value changes.
 
 ## [0.12.0] - 2026-12-22
 

@@ -1147,6 +1147,15 @@ lists the overturning moment and the lift force as borrowed
 the tables and after serialization. The record says where the tables came
 from; it is not a measure of quality.
 
+In JavaScript and TypeScript, `borrowCoefficients(id, own)` returns the
+same tables, differences and warnings as plain objects,
+`referenceExternalShape` the sketch dimensions, and
+`borrowedNodeScatterUncertainties` and `shiftUncertainty` (with the
+returned `normalForce` table) the terms of an analysis; spread
+`liftForce` and `overturningMoment` into the shot's `spin`. A table's
+optional `origin` field carries the mark, and results list the marked
+coefficients in `coefficientOrigins`.
+
 ### Uncertain aerodynamic coefficients
 
 Spin drift from the modified point-mass or six-degree-of-freedom model is
@@ -1422,8 +1431,13 @@ projectile, atmosphere, wind, sight geometry and integrator, and
 `ballisticCoefficientFromVelocities`, `monteCarlo`, `sensitivities`,
 `errorBudget`, `nominalImpact`, `standardDeviationFromProbableError`,
 `spin73PitchDampingUncertainty`, `spin73MagnusMomentUncertainty`,
-`referenceRepeatShotScatter` and `referenceNodeScatterUncertainty` mirror
-the Rust functions. An analysis takes its uncertain coefficient tables as
+`referenceRepeatShotScatter`, `referenceNodeScatterUncertainty`,
+`boattailAngle`, `normalForceTable`, `transferMomentCoefficient`,
+`shiftUncertainty`, `referenceExternalShape`, `borrowCoefficients` and
+`borrowedNodeScatterUncertainties` mirror the Rust functions. A
+coefficient table may carry an `origin` (absent for your own numbers), and
+every trajectory point, Monte Carlo result and error budget lists the
+coefficients whose table is borrowed or estimated in `coefficientOrigins`. An analysis takes its uncertain coefficient tables as
 `coefficientUncertainties` and its treatment of failed samples as
 `failedSamples`. `monteCarlo`
 takes a numeric seed for its ChaCha20 generator. The reference projectile

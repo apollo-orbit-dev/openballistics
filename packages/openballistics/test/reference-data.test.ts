@@ -16,16 +16,28 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
+  type CoefficientTerm,
+  type OwnProjectile,
   type ReferenceProjectileId,
   type Shot,
+  type SpinProperties,
+  BORROW_STUDY_SPANS,
   InvalidInputError,
   NotAvailableError,
   OpenBallisticsError,
   OutOfRangeError,
   airAt,
+  borrowCoefficients,
+  borrowedNodeScatterUncertainties,
+  errorBudget,
   init,
   linearStability,
+  monteCarlo,
   referenceData,
+  referenceExternalShape,
+  shiftUncertainty,
+  spin73CoefficientTable,
+  transferMomentCoefficient,
   referenceNodeScatterUncertainty,
   referenceProjectiles,
   referenceRepeatShotScatter,
@@ -516,5 +528,281 @@ describe("agreement with the native build", () => {
     expect(numbers).toBe(36);
     // A left-hand twist drifts to the left.
     expect(points[5]!.windage).toBeLessThan(0);
+  });
+});
+
+// An illustrative .308 inch bullet (not a real one): the same numbers as
+// the native program.
+const OWN: OwnProjectile = {
+  geometry: {
+    referenceDiameter: 0.0078232,
+    totalLength: 4.0,
+    noseLength: 2.25,
+    headshape: 0.95,
+    boundaryLayer: "laminarTurbulent",
+    boattailLength: 0.55,
+    baseDiameter: 0.78,
+    meplatDiameter: 0.22,
+  },
+  centerOfGravityFromBase: 1.6 * 0.0078232,
+};
+
+describe("borrowed coefficients", () => {
+  it("reproduces the sketch dimensions of the native build", () => {
+    const shapes = native["externalShapes"] as { [id: string]: Json };
+    const failures: string[] = [];
+    let numbers = 0;
+    for (const id of IDS) numbers += compare(`externalShapes.${id}`, referenceExternalShape(id), shapes[id]!, failures);
+    expect(failures).toEqual([]);
+    expect(numbers).toBeGreaterThan(80);
+    // BRL-MR-3733, Figure 5, p. 13: the 168 Grain Sierra International is
+    // 3.98 calibres long; Table 1: centre of gravity 1.54 calibres from
+    // the base, so 3.98 − 1.54 = 2.44 from the nose.
+    const sierra = referenceExternalShape("sierra168International");
+    expect(sierra.figure).toBe(5);
+    expect(sierra.page).toBe(13);
+    expect(sierra.totalLengthCalibers).toBe(3.98);
+    expect(sierra.centerOfGravityFromNoseCalibers).toBe(2.44);
+    expect(thrown(() => referenceExternalShape("sierra168" as ReferenceProjectileId))).toBeInstanceOf(
+      InvalidInputError,
+    );
+    expect(compare("spans", BORROW_STUDY_SPANS, native["borrowStudySpans"]!, [])).toBe(7);
+    const spanFailures: string[] = [];
+    compare("spans", BORROW_STUDY_SPANS, native["borrowStudySpans"]!, spanFailures);
+    expect(spanFailures).toEqual([]);
+  });
+
+  it("reproduces the borrowed tables, differences, warnings and node scatter terms of the native build", () => {
+    const borrowed = native["borrowed"] as { [id: string]: Json };
+    const scatter = native["borrowedNodeScatter"] as { [id: string]: Json };
+    const failures: string[] = [];
+    let numbers = 0;
+    for (const id of IDS) {
+      if (id === "apitM20LiveTracer") {
+        expect(borrowed[id]).toBeUndefined();
+        expect(thrown(() => borrowCoefficients(id, OWN))).toBeInstanceOf(NotAvailableError);
+        expect(thrown(() => borrowedNodeScatterUncertainties(id, OWN, 0.1, 0.05))).toBeInstanceOf(NotAvailableError);
+        continue;
+      }
+      numbers += compare(`borrowed.${id}`, borrowCoefficients(id, OWN), borrowed[id]!, failures);
+      numbers += compare(
+        `borrowedNodeScatter.${id}`,
+        borrowedNodeScatterUncertainties(id, OWN, 0.1, 0.05),
+        scatter[id]!,
+        failures,
+      );
+    }
+    expect(failures).toEqual([]);
+    expect(numbers).toBeGreaterThan(2000);
+  });
+
+  it("transfers the overturning moment as the relation says, by hand", () => {
+    // Ĉ_Mα = C_Mα + Δ C_Nα (R. L. McCoy, Modern Exterior Ballistics,
+    // Table 2.1), at a node common to the reference's two tables, from
+    // what the package itself returns for the reference.
+    const borrowed = borrowCoefficients("sierra168International", OWN);
+    // 4.00 − 1.60 = 2.40 calibres from the nose against 2.44.
+    expect(Math.abs(borrowed.shift + 0.04)).toBeLessThan(1e-12);
+    expect(borrowed.differences.centerOfGravityShift).toBe(borrowed.shift);
+    expect(borrowed.referenceName).toBe("168 Grain Sierra International");
+    expect(borrowed.liftForce.origin).toEqual({ kind: "borrowed", reference: borrowed.referenceName });
+    expect(borrowed.overturningMoment.origin).toEqual({ kind: "borrowed", reference: borrowed.referenceName });
+    // The lift force is the reference's, inside the common range.
+    const reference = referenceSpinProperties("sierra168International", { length: 0.3, direction: "right" });
+    const lift = new Map(reference.liftForce.points.map(([mach, value]) => [mach, value]));
+    // Straight lines between the points of a table.
+    const at = (points: readonly (readonly [number, number])[], mach: number): number => {
+      for (let i = 1; i < points.length; i++) {
+        const [m0, c0] = points[i - 1]!;
+        const [m1, c1] = points[i]!;
+        if (mach >= m0 && mach <= m1) return c0 + ((c1 - c0) * (mach - m0)) / (m1 - m0);
+      }
+      throw new Error(`Mach ${mach} is outside the table`);
+    };
+    const moment = new Map(reference.overturningMoment.points.map(([mach, value]) => [mach, value]));
+    let measuredNodes = 0;
+    for (const [mach, value] of borrowed.overturningMoment.points) {
+      const measured = at(reference.overturningMoment.points, mach);
+      const force = at(borrowed.normalForce.points, mach);
+      if (moment.has(mach)) measuredNodes++;
+      expect(Math.abs(value - (measured + borrowed.shift * force))).toBeLessThan(1e-13);
+      // Δ is negative (the centre of gravity is nearer the nose) and
+      // C_Nα positive: the moment is smaller than the reference's.
+      expect(value).toBeLessThan(measured);
+    }
+    // Every measured node of the reference inside the range is a point.
+    const inside = reference.overturningMoment.points.filter(
+      ([mach]) => mach >= borrowed.machRange[0] && mach <= borrowed.machRange[1],
+    );
+    expect(inside.length).toBeGreaterThan(0);
+    expect(measuredNodes).toBe(inside.length);
+    let unchanged = 0;
+    for (const [mach, value] of borrowed.liftForce.points) {
+      if (lift.has(mach)) {
+        unchanged++;
+        expect(value).toBe(lift.get(mach));
+      }
+    }
+    expect(unchanged).toBeGreaterThan(5);
+    // Nothing outside the reference's Mach numbers.
+    const [low, high] = borrowed.machRange;
+    for (const table of [borrowed.liftForce, borrowed.overturningMoment]) {
+      expect(table.points[0]![0]).toBe(low);
+      expect(table.points[table.points.length - 1]![0]).toBe(high);
+    }
+    expect(low).toBeGreaterThanOrEqual(reference.liftForce.points[0]![0]);
+    expect(high).toBeLessThanOrEqual(2.2105);
+    // The generic transfer of the reference's own table gives the same
+    // values at the borrowed table's points.
+    const moved = transferMomentCoefficient(reference.overturningMoment, borrowed.normalForce, borrowed.shift, "linear");
+    for (const [mach, value] of borrowed.overturningMoment.points) {
+      expect(Math.abs(at(moved.points, mach) - value)).toBeLessThan(1e-13);
+    }
+    // The same centre of gravity changes nothing.
+    const same = borrowCoefficients("sierra168International", {
+      geometry: { ...OWN.geometry, totalLength: 3.98 },
+      centerOfGravityFromBase: 1.54 * 0.0078232,
+    });
+    if (same.shift === 0) {
+      for (const [mach, value] of same.overturningMoment.points) {
+        if (moment.has(mach)) expect(value).toBe(moment.get(mach));
+      }
+    } else {
+      // The product 1.54 × d need not divide back exactly.
+      expect(Math.abs(same.shift)).toBeLessThan(1e-14);
+    }
+  });
+
+  it("says where the tables behind a trajectory, a Monte Carlo analysis and an error budget come from", () => {
+    // The same shot as the native program; every input of the bullet is
+    // illustrative.
+    const borrowed = borrowCoefficients("sierra168International", OWN);
+    const diameter = OWN.geometry.referenceDiameter;
+    const geometry = {
+      referenceDiameter: diameter,
+      totalLength: 4.0,
+      noseLength: 2.25,
+      centerOfGravity: 2.4,
+      boattailLength: 0.55,
+      meplatDiameter: 0.22,
+    };
+    const estimated = (coefficient: "spinDamping" | "magnusForce" | "magnusMoment") =>
+      spin73CoefficientTable(geometry, coefficient, { interpolation: "linear", machRange: [0.8, 2.5] });
+    const spin: SpinProperties = {
+      mass: 0.0113,
+      diameter,
+      axialMomentOfInertia: 7.2e-8,
+      transverseMomentOfInertia: 7.2e-7,
+      twist: { length: 0.3048, direction: "right" },
+      liftForce: borrowed.liftForce,
+      overturningMoment: borrowed.overturningMoment,
+      spinDamping: estimated("spinDamping"),
+      magnusForce: estimated("magnusForce"),
+      magnusMoment: estimated("magnusMoment"),
+    };
+    expect(spin.spinDamping!.origin).toEqual({ kind: "estimated", method: "spin73" });
+    const shot: Shot = {
+      projectile: { drag: { kind: "g7" }, mass: 0.0113, diameter, formFactor: 1, spin },
+      atmosphere: { kind: "standard" },
+      muzzleVelocity: 700,
+      model: { kind: "modifiedPointMass", yawOfRepose: "lieskeReiter" },
+    };
+    const origins = {
+      borrowed: ["overturningMoment", "liftForce"],
+      estimated: ["spinDamping", "magnusMoment", "magnusForce"],
+    };
+    const expected = native["borrowedTrajectory"] as { [key: string]: Json };
+    const points = trajectory(shot, [0, 100, 200, 300, 400, 500]).map((p) => ({
+      range: p.range,
+      height: p.height,
+      windage: p.windage,
+      mach: p.mach,
+      time: p.time,
+      gyroscopicStability: p.gyroscopicStability ?? null,
+      coefficientOrigins: p.coefficientOrigins,
+    }));
+    const failures: string[] = [];
+    expect(compare("points", points, expected["points"]!, failures)).toBe(36);
+    for (const point of points) expect(point.coefficientOrigins).toEqual(origins);
+
+    const shift = shiftUncertainty(borrowed.normalForce, 0.03);
+    compare("shiftUncertainty", shift, expected["shiftUncertainty"]!, failures);
+    const terms: CoefficientTerm[] = [
+      ...borrowedNodeScatterUncertainties("sierra168International", OWN, 0.1, 0.05),
+      { members: [{ coefficient: "overturningMoment", uncertainty: shift }] },
+    ];
+    const analysis = {
+      shot,
+      target: { distance: 500, shape: { kind: "circle", radius: 5 } } as const,
+      inputs: {},
+      coefficientUncertainties: terms,
+      failedSamples: "count",
+    } as const;
+    const result = monteCarlo(analysis, 40, 5);
+    const budget = errorBudget(analysis);
+    compare(
+      "monteCarlo",
+      {
+        samples: result.samples,
+        failures: result.failures.length,
+        meanHeight: result.mean.height,
+        meanWindage: result.mean.windage,
+        windageVariance: result.covariance[1]![1]!,
+        coefficientOrigins: result.coefficientOrigins,
+      },
+      expected["monteCarlo"]!,
+      failures,
+    );
+    compare(
+      "errorBudget",
+      {
+        rows: budget.contributions.length,
+        heightVariance: budget.heightVariance,
+        windageVariance: budget.windageVariance,
+        coefficientOrigins: budget.coefficientOrigins,
+      },
+      expected["errorBudget"]!,
+      failures,
+    );
+    expect(failures).toEqual([]);
+    expect(result.coefficientOrigins).toEqual(origins);
+    expect(budget.coefficientOrigins).toEqual(origins);
+
+    // A table whose origin is left out is the caller's own, and the
+    // numbers do not depend on the mark.
+    const { origin: _lift, ...ownLift } = borrowed.liftForce;
+    const { origin: _moment, ...ownMoment } = borrowed.overturningMoment;
+    const unmarked = trajectory(
+      { ...shot, projectile: { ...shot.projectile, spin: { ...spin, liftForce: ownLift, overturningMoment: ownMoment } } },
+      [0, 100, 200, 300, 400, 500],
+    )[5]!;
+    expect(unmarked.coefficientOrigins).toEqual({ borrowed: [], estimated: origins.estimated });
+    expect(unmarked.windage).toBe(points[5]!.windage);
+    expect(unmarked.height).toBe(points[5]!.height);
+
+    // Nothing is extrapolated: a muzzle velocity above the borrowed range
+    // is an error, not a guess.
+    expect(thrown(() => trajectory({ ...shot, muzzleVelocity: 800 }, [100]))).toBeInstanceOf(OutOfRangeError);
+  });
+
+  it("rejects what cannot be borrowed", () => {
+    expect(
+      thrown(() => borrowCoefficients("sierra168International", { ...OWN, centerOfGravityFromBase: 0.05 })),
+    ).toBeInstanceOf(InvalidInputError);
+    expect(
+      thrown(() => borrowCoefficients("sierra168International", { ...OWN, centerOfGravityFromBase: Number.NaN })),
+    ).toBeInstanceOf(InvalidInputError);
+    expect(thrown(() => borrowCoefficients("sierra168" as ReferenceProjectileId, OWN))).toBeInstanceOf(
+      InvalidInputError,
+    );
+    expect(
+      thrown(() => borrowCoefficients("sierra168International", { ...OWN, extra: 1 } as unknown as OwnProjectile)),
+    ).toBeInstanceOf(InvalidInputError);
+    expect(
+      thrown(() => borrowedNodeScatterUncertainties("sierra168International", OWN, 0, 0.05)),
+    ).toBeInstanceOf(InvalidInputError);
+    expect(
+      thrown(() => borrowedNodeScatterUncertainties("sierra168International", OWN, 0.1, Number.NaN)),
+    ).toBeInstanceOf(InvalidInputError);
   });
 });

@@ -373,3 +373,241 @@ fn errors_keep_their_kind_and_fields() {
     let object = ErrorObject::from(&reference_spin_properties("ballM33", &flat).unwrap_err());
     assert_eq!(object.kind, "InvalidParameter");
 }
+
+/// The sketch dimensions are those of the data crate.
+#[test]
+fn the_external_shape_carries_what_the_data_crate_returns() {
+    use openballistics_wasm::reference::reference_external_shape;
+
+    for (id, projectile) in IDS.iter().zip(ReferenceProjectile::all()) {
+        let output = reference_external_shape(id).unwrap();
+        let shape = projectile.external_shape();
+        assert_eq!(output.figure, shape.figure());
+        assert_eq!(output.page, shape.page());
+        assert_eq!(output.total_length_calibers, shape.total_length_calibers());
+        assert_eq!(output.nose_length_calibers, shape.nose_length_calibers());
+        assert_eq!(output.ogive_radius_calibers, shape.ogive_radius_calibers());
+        assert_eq!(
+            output.meplat_diameter_calibers,
+            shape.meplat_diameter_calibers()
+        );
+        assert_eq!(
+            output.boattail_length_calibers,
+            shape.boattail_length_calibers()
+        );
+        assert_eq!(
+            output.boattail_angle,
+            shape.boattail_angle().map(|angle| angle.radians())
+        );
+        assert_eq!(
+            output.center_of_gravity_from_nose_calibers,
+            projectile
+                .physical_characteristics()
+                .center_of_gravity_from_nose_calibers(&shape)
+        );
+    }
+    // BRL-MR-3733, Figure 5, p. 13 and Table 1: 3.98 − 1.54 = 2.44.
+    let object =
+        serde_json::to_value(reference_external_shape("sierra168International").unwrap()).unwrap();
+    assert_eq!(object["figure"], 5);
+    assert_eq!(object["totalLengthCalibers"], 3.98);
+    assert_eq!(object["centerOfGravityFromNoseCalibers"], 2.44);
+    assert!(matches!(
+        reference_external_shape("sierra168"),
+        Err(BindingError::InvalidInput(_))
+    ));
+}
+
+/// Borrowed coefficients are those of the data crate, and the tables read
+/// back through the spin input with their origin.
+#[test]
+fn borrowed_coefficients_carry_what_the_data_crate_returns() {
+    use openballistics::estimation::{BoundaryLayer, ProjectileGeometry};
+    use openballistics::stability::{CoefficientKind, CoefficientOrigin};
+    use openballistics_data::OwnProjectile;
+    use openballistics_wasm::analysis::CoefficientTermInput;
+    use openballistics_wasm::input::CoefficientTableInput;
+    use openballistics_wasm::reference::{
+        OwnProjectileInput, borrow_coefficients, borrowed_node_scatter_uncertainties,
+    };
+
+    // Illustrative body.
+    let own_json = json!({
+        "geometry": {
+            "referenceDiameter": 0.007_823_2, "totalLength": 4.0, "noseLength": 2.25,
+            "headshape": 0.95, "boundaryLayer": "laminarTurbulent",
+            "boattailLength": 0.55, "baseDiameter": 0.78, "meplatDiameter": 0.22
+        },
+        "centerOfGravityFromBase": 1.6 * 0.007_823_2
+    });
+    let own_input: OwnProjectileInput = read(own_json);
+    let own = OwnProjectile::new(
+        ProjectileGeometry::new(
+            Length::from_meters(0.007_823_2),
+            4.0,
+            2.25,
+            0.95,
+            BoundaryLayer::LaminarTurbulent,
+        )
+        .unwrap()
+        .with_boattail(0.55, 0.78)
+        .unwrap()
+        .with_meplat_diameter(0.22)
+        .unwrap(),
+        Length::from_meters(1.6 * 0.007_823_2),
+    )
+    .unwrap();
+
+    for (id, projectile) in IDS.iter().zip(ReferenceProjectile::all()) {
+        if *projectile == ReferenceProjectile::ApitM20LiveTracer {
+            let object = ErrorObject::from(&borrow_coefficients(id, &own_input).unwrap_err());
+            assert_eq!(object.kind, "ReferenceDataNotAvailable");
+            continue;
+        }
+        let core = projectile.borrow_for(&own).unwrap();
+        let output = borrow_coefficients(id, &own_input).unwrap();
+        assert_eq!(output.reference, *id);
+        assert_eq!(output.reference_name, projectile.name());
+        assert_eq!(output.shift, core.shift().calibers());
+        assert_eq!(
+            output.mach_range,
+            [core.mach_range().0, core.mach_range().1]
+        );
+        assert_eq!(output.within_study_span, core.within_study_span());
+        assert_eq!(output.warnings.len(), core.warnings().len());
+        assert_eq!(
+            output.own_ogive_radius_calibers,
+            own.ogive_radius_calibers()
+        );
+        let differences = core.differences();
+        assert_eq!(
+            output.differences.total_length_calibers,
+            differences.total_length_calibers()
+        );
+        assert_eq!(
+            output.differences.boattail_angle,
+            differences.boattail_angle().map(|angle| angle.radians())
+        );
+        assert_eq!(
+            output.differences.ogive_radius_calibers,
+            differences.ogive_radius_calibers()
+        );
+        assert_eq!(
+            output.differences.center_of_gravity_shift,
+            core.shift().calibers()
+        );
+        assert_eq!(
+            output.nodes.lift_force.len(),
+            core.nodes(Coefficient::LiftForce).len()
+        );
+        assert_eq!(
+            output.nodes.overturning_moment.len(),
+            core.nodes(Coefficient::OverturningMoment).len()
+        );
+
+        // The three tables read back as the data crate's, origin included.
+        let object = serde_json::to_value(&output).unwrap();
+        for (key, table) in [
+            ("liftForce", core.lift_force_table()),
+            ("overturningMoment", core.overturning_moment_table()),
+            ("normalForce", core.normal_force_table()),
+        ] {
+            let input: CoefficientTableInput = read(object[key].clone());
+            assert_eq!(&input.build().unwrap(), table, "{id} {key}");
+        }
+        assert_eq!(
+            object["liftForce"]["origin"],
+            json!({ "kind": "borrowed", "reference": projectile.name() })
+        );
+        assert!(object["normalForce"].get("origin").is_none());
+
+        // Set on a spin object, they are reported as borrowed.
+        let twist = TwistInput {
+            length: 0.3048,
+            direction: TwistDirection::Right,
+        };
+        let mut spin =
+            serde_json::to_value(reference_spin_properties(id, &twist).unwrap()).unwrap();
+        spin["liftForce"] = object["liftForce"].clone();
+        spin["overturningMoment"] = object["overturningMoment"].clone();
+        let spin: SpinInput = read(spin);
+        let spin = spin.build().unwrap();
+        for kind in [
+            CoefficientKind::LiftForce,
+            CoefficientKind::OverturningMoment,
+        ] {
+            assert_eq!(
+                spin.coefficient_origin(kind),
+                Some(&CoefficientOrigin::Borrowed {
+                    reference: projectile.name().into()
+                })
+            );
+        }
+
+        // The terms of the node scatter, in the shape of the analysis
+        // input, are the data crate's.
+        let core_terms = core.node_scatter_uncertainties(0.1, 0.05).unwrap();
+        let terms = borrowed_node_scatter_uncertainties(id, &own_input, 0.1, 0.05).unwrap();
+        assert_eq!(terms.len(), core_terms.terms().len());
+        for (term, core_term) in terms.iter().zip(core_terms.terms()) {
+            let term: CoefficientTermInput = read(serde_json::to_value(term).unwrap());
+            assert_eq!(term.members.len(), core_term.members().len());
+            for (member, (kind, uncertainty)) in term.members.iter().zip(core_term.members()) {
+                assert_eq!(member.coefficient.build(), *kind);
+                assert_eq!(&member.uncertainty.build().unwrap(), uncertainty);
+            }
+        }
+        let object = ErrorObject::from(
+            &borrowed_node_scatter_uncertainties(id, &own_input, 0.0, 0.05).unwrap_err(),
+        );
+        assert_eq!(object.kind, "InvalidParameter");
+    }
+
+    // The warnings are tagged objects with their values.
+    let output = borrow_coefficients("ballM33", &own_input).unwrap();
+    let warnings = serde_json::to_value(&output.warnings).unwrap();
+    let kinds: Vec<&str> = warnings
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|warning| warning["kind"].as_str().unwrap())
+        .collect();
+    assert!(kinds.contains(&"differentDiameter"));
+    assert!(kinds.contains(&"referenceNodesNotReducedToZeroYaw"));
+    assert!(kinds.contains(&"largestNodeGap"));
+    assert!(!kinds.contains(&"other"));
+    let total = warnings
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|warning| warning["kind"] == "totalLengthDifferenceOutsideStudy")
+        .unwrap();
+    // 4.00 − 4.46 calibres against a span of 0.33.
+    assert!((total["difference"].as_f64().unwrap() + 0.46).abs() < 1e-12);
+    assert_eq!(total["studySpan"], 0.33);
+    let gap = warnings
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|warning| warning["kind"] == "largestNodeGap")
+        .unwrap();
+    assert!(gap["coefficient"] == "overturningMoment" || gap["coefficient"] == "liftForce");
+    assert!(gap["from"].as_f64().unwrap() < gap["to"].as_f64().unwrap());
+
+    // A centre of gravity outside the body.
+    let outside: OwnProjectileInput = read(json!({
+        "geometry": {
+            "referenceDiameter": 0.007_823_2, "totalLength": 4.0, "noseLength": 2.25,
+            "headshape": 0.95, "boundaryLayer": "laminarTurbulent"
+        },
+        "centerOfGravityFromBase": 0.05
+    }));
+    let object =
+        ErrorObject::from(&borrow_coefficients("sierra168International", &outside).unwrap_err());
+    assert_eq!(object.kind, "InvalidParameter");
+    assert_eq!(object.parameter, Some("centre of gravity from the base"));
+    assert!(matches!(
+        borrow_coefficients("sierra168", &own_input),
+        Err(BindingError::InvalidInput(_))
+    ));
+}

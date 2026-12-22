@@ -57,6 +57,9 @@
  * - `RegionNotNested`: an insert or cavity of a body is not inside it: it
  *   extends beyond the outer profile, or crosses the surface of an earlier
  *   insert or cavity that it enters (`axialPosition`, m; see `reason`).
+ * - `CoefficientTablesDoNotOverlap`: two coefficient tables that one
+ *   table is to be formed from have no interval of Mach numbers in common
+ *   (`first` and `second`: the lowest and highest Mach number of each).
  * - `ReferenceDataNotAvailable`: the report of a reference projectile does
  *   not give what was asked for (`projectile`, as the report names it;
  *   `quantity`; `reason`). Nothing is estimated in its place. Thrown as
@@ -180,6 +183,11 @@ export type ErrorDetails =
   | { readonly kind: "Moore72GeometryWithheld"; readonly feature: string; readonly reason: string }
   | { readonly kind: "Moore72SpeedOfSoundMissing" }
   | { readonly kind: "Moore72LiftForceStep"; readonly mach: number }
+  | {
+      readonly kind: "CoefficientTablesDoNotOverlap";
+      readonly first: readonly [number, number];
+      readonly second: readonly [number, number];
+    }
   | { readonly kind: "Other" };
 
 /** The kind of an error: a stable name. */
@@ -208,7 +216,7 @@ export class OpenBallisticsError extends Error {
  * An input object or value is invalid (kinds `InvalidInput`,
  * `InvalidParameter`, `InvalidDragTable`, `InvalidCoefficientTable`,
  * `MissingProjectileData`, `RegionNotNested`, `Moore72SpeedOfSoundMissing`,
- * `Moore72LiftForceStep`), or a fit's observations cannot determine its
+ * `Moore72LiftForceStep`, `CoefficientTablesDoNotOverlap`), or a fit's observations cannot determine its
  * parameters (`ParametersNotIdentifiable`).
  */
 export class InvalidInputError extends OpenBallisticsError {}
@@ -291,6 +299,7 @@ const CATEGORY: { readonly [K in ErrorKind]: typeof OpenBallisticsError } = {
   Moore72GeometryWithheld: NotAvailableError,
   Moore72SpeedOfSoundMissing: InvalidInputError,
   Moore72LiftForceStep: InvalidInputError,
+  CoefficientTablesDoNotOverlap: InvalidInputError,
   Other: OpenBallisticsError,
 };
 
