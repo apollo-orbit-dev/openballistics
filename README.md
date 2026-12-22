@@ -1476,11 +1476,12 @@ after building the package:
 node examples/typescript/quick-start.ts
 node examples/typescript/spin-drift-band.ts
 node examples/typescript/moore72-coefficients.ts
+node examples/typescript/borrowed-coefficients.ts
 npm run check-bundle --workspace openballistics-examples
 ```
 
-`borrowed_coefficients` borrows the coefficients of the closest 7.62 mm
-reference for an illustrative .308 bullet and prints the differences, the
+`borrowed_coefficients` (in Rust and, as `borrowed-coefficients`, in
+TypeScript) borrows the coefficients of the closest 7.62 mm reference for an illustrative .308 bullet and prints the differences, the
 warnings, the record on the results and a spin drift band.
 `spin-drift-band` (in Rust and in TypeScript) gives the spin drift of a
 measured bullet as a band, with the share of each coefficient's

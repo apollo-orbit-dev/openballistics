@@ -83,7 +83,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the types `CoefficientOrigins`, `ReferenceExternalShape`,
   `OwnProjectile`, `ShapeDifferences`, `BorrowWarning` and
   `BorrowedCoefficients`, and the error kind
-  `CoefficientTablesDoNotOverlap` (an `InvalidInputError`).
+  `CoefficientTablesDoNotOverlap` (an `InvalidInputError`). New example
+  `borrowed-coefficients.ts`.
 
 ### Changed
 
