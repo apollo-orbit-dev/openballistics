@@ -283,19 +283,29 @@ pub struct CoefficientTableInput {
     /// Where the numbers come from; the caller's own when absent.
     #[serde(default)]
     pub origin: Option<OriginValue>,
+    /// Whether a fit of this library to observations has corrected the
+    /// table; not when absent.
+    #[serde(default)]
+    pub fitted: bool,
 }
 
 impl CoefficientTableInput {
-    /// Builds the core table, marked with its origin.
+    /// Builds the core table, marked with its origin and, if it is
+    /// fitted, with that.
     ///
     /// # Errors
     ///
     /// Any error of the core constructor.
     pub fn build(&self) -> Result<CoefficientTable, BindingError> {
         let table = CoefficientTable::with_interpolation(&self.points, self.interpolation.build())?;
-        Ok(match &self.origin {
+        let table = match &self.origin {
             Some(origin) => origin.mark(table),
             None => table,
+        };
+        Ok(if self.fitted {
+            table.marked_fitted()
+        } else {
+            table
         })
     }
 }

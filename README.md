@@ -1422,7 +1422,7 @@ that example's, not general constants.
 
 The wind's share does not shrink with more ranges in one string; only
 strings fired in independent wind average it down.
-`Truing::expected_precision`
+`Truing::expected_precision` (`expectedTruingPrecision` in JavaScript)
 computes such numbers for your own shot, distances and uncertainties
 before a shot is fired: it reads the kinds, distances and uncertainties
 of the observations and ignores their values.
@@ -1624,6 +1624,8 @@ projectile, atmosphere, wind, sight geometry and integrator, and
 `estimateMoore72`, `moore72CoefficientsAt`, `moore72CoefficientTable`,
 `convertBallisticCoefficient`, `muzzleVelocityAt`, `linearStability`,
 `linearStabilityFromParameters`, `aerodynamicJump`, `fitTruing`,
+`expectedTruingPrecision`, `correctedSpinProperties`,
+`truedCoefficientUncertainties`,
 `ballisticCoefficientFromVelocities`, `monteCarlo`, `sensitivities`,
 `errorBudget`, `nominalImpact`, `standardDeviationFromProbableError`,
 `spin73PitchDampingUncertainty`, `spin73MagnusMomentUncertainty`,
@@ -1633,7 +1635,9 @@ projectile, atmosphere, wind, sight geometry and integrator, and
 `borrowedNodeScatterUncertainties` mirror the Rust functions. A
 coefficient table may carry an `origin` (absent for your own numbers), and
 every trajectory point, Monte Carlo result and error budget lists the
-coefficients whose table is borrowed or estimated in `coefficientOrigins`. An analysis takes its uncertain coefficient tables as
+coefficients whose table is borrowed or estimated in `coefficientOrigins`
+(and, under `fitted`, present only then, those whose table a fit has
+corrected; such a table carries `fitted: true`). An analysis takes its uncertain coefficient tables as
 `coefficientUncertainties` and its treatment of failed samples as
 `failedSamples`. `monteCarlo`
 takes a numeric seed for its ChaCha20 generator. The reference projectile
@@ -1674,6 +1678,7 @@ node examples/typescript/quick-start.ts
 node examples/typescript/spin-drift-band.ts
 node examples/typescript/moore72-coefficients.ts
 node examples/typescript/borrowed-coefficients.ts
+node examples/typescript/trued-spin-drift.ts
 npm run check-bundle --workspace openballistics-examples
 ```
 
@@ -1683,7 +1688,7 @@ warnings, the record on the results and a spin drift band.
 `spin-drift-band` (in Rust and in TypeScript) gives the spin drift of a
 measured bullet as a band, with the share of each coefficient's
 uncertainty, and says where each figure comes from.
-`trued_spin_drift`
+`trued_spin_drift` (in Rust and, as `trued-spin-drift`, in TypeScript)
 fits a correction of the lift-to-moment ratio of that illustrative bullet
 to synthetic windages: it prints what the windage at 800 m is made of,
 the precision that a set of observations can give, a fit that is refused

@@ -27,6 +27,7 @@ import {
   type Moore72Geometry,
   type Spin73Geometry,
   type SpinProperties,
+  type TruingConfiguration,
   type YawOfRepose,
   VERSION,
   aerodynamicJump,
@@ -37,6 +38,8 @@ import {
   airAt,
   ballisticCoefficientFromVelocities,
   convertBallisticCoefficient,
+  coefficientOrigins,
+  correctedSpinProperties,
   dragCoefficient,
   estimateDrag,
   MOORE72_MACH_RANGE,
@@ -52,6 +55,7 @@ import {
   SPIN73_MAGNUS_MOMENT_PROBABLE_ERRORS,
   SPIN73_PITCH_DAMPING_PROBABLE_ERRORS,
   errorBudget,
+  expectedTruingPrecision,
   fitTruing,
   init,
   lead,
@@ -70,6 +74,7 @@ import {
   standardDeviationFromProbableError,
   spin73CoefficientTable,
   trajectory,
+  truedCoefficientUncertainties,
   units,
   zero,
   zeroRanges,
@@ -976,6 +981,62 @@ scenarios.coefficientOrigins = () => {
     trajectory: trajectory(shot, yards(100, 5)),
     monteCarlo: monteCarlo(analysis, 32, 11, [0.05, 0.5, 0.95]),
     errorBudget: errorBudget(analysis),
+  };
+};
+
+// Truing of the lift-to-moment ratio against windages, as the native
+// program does it (arbitrary tables; the observations are fixed synthetic
+// numbers, not data for any real bullet).
+scenarios.truingSpinDrift = () => {
+  const lift: CoefficientTable = {
+    points: [[0, 1.7], [1, 1.4], [3, 3.0]],
+    interpolation: "linear",
+    origin: { kind: "borrowed", reference: "Reference A" },
+  };
+  const drag: CoefficientTable = { points: [[0, 0.25], [1.1, 0.45], [3, 0.3]], interpolation: "linear" };
+  const normal = normalForceTable(lift, drag, "linear");
+  const spinProperties: SpinProperties = { ...modifiedSpin, liftForce: lift };
+  const still: Shot = {
+    projectile: { ...modifiedShot("lieskeReiter").projectile, spin: spinProperties },
+    atmosphere: { kind: "standard" },
+    muzzleVelocity: units.fromFeetPerSecond(2650),
+    elevation: units.fromMilliradians(9),
+    model: { kind: "modifiedPointMass", yawOfRepose: "lieskeReiter" },
+  };
+  const shot: Shot = {
+    ...still,
+    earthRotation: { latitude: units.fromDegrees(47), azimuth: units.fromDegrees(250) },
+  };
+  const windy: Shot = { ...shot, wind: { kind: "constant", crossrange: 1 } };
+  const string = (values: readonly number[]): Observation[] =>
+    values.map((value, i) => ({ distance: 100 * (i + 1), kind: "windage", value, uncertainty: 0.002 }));
+  const configurations: TruingConfiguration[] = [
+    { shot, observations: string([0.0071, 0.0158, 0.0362, 0.0569, 0.0911, 0.1287]) },
+    { shot: windy, observations: string([0.0102, 0.0423, 0.0886, 0.1629, 0.2561, 0.3859]) },
+  ];
+  const settings = {
+    liftMomentCorrection: { kind: "liftForceScale" },
+    windageOffset: true,
+    crosswindUncertainties: [null, 0.05],
+  } as const;
+  const fit = fitTruing(configurations, settings);
+  const corrected = correctedSpinProperties(spinProperties, fit);
+  const correctedShot: Shot = { ...still, projectile: { ...still.projectile, spin: corrected } };
+  const shiftFit = fitTruing(configurations.slice(0, 1), {
+    liftMomentCorrection: { kind: "centerOfGravityShift", normalForce: normal },
+    earthRotationRequired: false,
+    confidenceLevel: 0.9,
+  });
+  return {
+    precision: expectedTruingPrecision(configurations, settings),
+    fit,
+    liftForce: corrected.liftForce,
+    uncertainties: truedCoefficientUncertainties(fit),
+    origins: coefficientOrigins(correctedShot),
+    trajectory: trajectory(correctedShot, meters(200, 3)),
+    shiftFit,
+    overturningMoment: correctedSpinProperties(spinProperties, shiftFit).overturningMoment,
+    shiftUncertainties: truedCoefficientUncertainties(shiftFit),
   };
 };
 

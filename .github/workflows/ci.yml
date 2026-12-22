@@ -92,6 +92,7 @@ jobs:
       - run: node examples/typescript/spin-drift-band.ts
       - run: node examples/typescript/moore72-coefficients.ts
       - run: node examples/typescript/borrowed-coefficients.ts
+      - run: node examples/typescript/trued-spin-drift.ts
       - run: npm run check-bundle --workspace openballistics-examples
 
   deny:

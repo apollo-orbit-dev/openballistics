@@ -15,8 +15,9 @@ use alloc::vec::Vec;
 use openballistics::atmosphere::{Humidity, SiteConditions};
 use openballistics::stability::CoefficientKind;
 use openballistics::truing::{
-    Configuration, Estimate, Observation, ObservationUncertainty, Parameter, ParameterEstimate,
-    Truing, TruingResult, ballistic_coefficient_from_velocities as core_velocity_pair,
+    Configuration, Estimate, ExpectedPrecision, LiftMomentCorrection, Observation,
+    ObservationUncertainty, Parameter, ParameterEstimate, ParameterStandardError, Truing,
+    TruingResult, ballistic_coefficient_from_velocities as core_velocity_pair,
 };
 use openballistics::uncertainty::{
     CoefficientUncertainties, CoefficientUncertainty, Contribution, Deviate, Distribution,
@@ -29,9 +30,9 @@ use rand_chacha::rand_core::{Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
 
 use crate::error::BindingError;
-use crate::input::{AnyShot, IntegratorInput, ShotInput};
+use crate::input::{AnyShot, CoefficientTableInput, IntegratorInput, ShotInput, SpinInput};
 use crate::models::{AnyAtmosphere, AnyDrag, AnyWind};
-use crate::output::CoefficientOriginsOutput;
+use crate::output::{CoefficientOriginsOutput, Spin73CoefficientTableOutput};
 
 fn invalid(message: &str) -> BindingError {
     BindingError::InvalidInput(message.into())
@@ -111,6 +112,89 @@ pub enum ObservationUncertaintyInput {
     RelativeOnly,
 }
 
+/// The table that carries a correction of the ratio of the lift force to
+/// the overturning moment coefficient, as given in the settings of a fit.
+/// See `openballistics::truing::LiftMomentCorrection`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum LiftMomentCorrectionInput {
+    /// A factor on the lift force coefficient table.
+    LiftForceScale {},
+    /// A factor on the overturning moment coefficient table.
+    OverturningMomentScale {},
+    /// A shift of the centre of gravity, calibres toward the tail.
+    CenterOfGravityShift {
+        /// The normal force coefficient table.
+        normal_force: CoefficientTableInput,
+    },
+}
+
+impl LiftMomentCorrectionInput {
+    /// The core correction.
+    ///
+    /// # Errors
+    ///
+    /// Any error building the normal force table.
+    pub fn build(&self) -> Result<LiftMomentCorrection, BindingError> {
+        Ok(match self {
+            Self::LiftForceScale {} => LiftMomentCorrection::LiftForceScale,
+            Self::OverturningMomentScale {} => LiftMomentCorrection::OverturningMomentScale,
+            Self::CenterOfGravityShift { normal_force } => {
+                LiftMomentCorrection::CenterOfGravityShift {
+                    normal_force: normal_force.build()?,
+                }
+            }
+        })
+    }
+}
+
+/// The correction of a result, in the shape of
+/// [`LiftMomentCorrectionInput`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum LiftMomentCorrectionOutput {
+    /// A factor on the lift force coefficient table.
+    LiftForceScale {},
+    /// A factor on the overturning moment coefficient table.
+    OverturningMomentScale {},
+    /// A shift of the centre of gravity, calibres toward the tail.
+    CenterOfGravityShift {
+        /// The normal force coefficient table.
+        normal_force: Spin73CoefficientTableOutput,
+    },
+}
+
+impl LiftMomentCorrectionOutput {
+    /// The object for a core correction.
+    ///
+    /// # Errors
+    ///
+    /// [`BindingError::Unsupported`] for a correction added to the core
+    /// after this binding was written, or for a table that has no
+    /// representation here.
+    pub fn from_core(correction: &LiftMomentCorrection) -> Result<Self, BindingError> {
+        Ok(match correction {
+            LiftMomentCorrection::LiftForceScale => Self::LiftForceScale {},
+            LiftMomentCorrection::OverturningMomentScale => Self::OverturningMomentScale {},
+            LiftMomentCorrection::CenterOfGravityShift { normal_force } => {
+                Self::CenterOfGravityShift {
+                    normal_force: Spin73CoefficientTableOutput::from_core(normal_force)?,
+                }
+            }
+            _ => return Err(BindingError::Unsupported("lift-to-moment correction")),
+        })
+    }
+}
+
 /// The settings of a fit; absent fields keep the core defaults.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -136,6 +220,21 @@ pub struct TruingInput {
     /// Iteration limit.
     #[serde(default)]
     pub max_iterations: Option<usize>,
+    /// The table that carries a fitted correction of the ratio of the
+    /// lift force to the overturning moment coefficient.
+    #[serde(default)]
+    pub lift_moment_correction: Option<LiftMomentCorrectionInput>,
+    /// Fit one windage zero offset shared by all configurations.
+    #[serde(default)]
+    pub windage_offset: bool,
+    /// Standard uncertainty of the crosswind of each configuration, m/s,
+    /// in the order of the configurations; `null` for none.
+    #[serde(default)]
+    pub crosswind_uncertainties: Option<Vec<Option<f64>>>,
+    /// Whether a fit of the correction requires earth rotation on every
+    /// shot with a windage observation.
+    #[serde(default)]
+    pub earth_rotation_required: Option<bool>,
 }
 
 impl TruingInput {
@@ -166,6 +265,23 @@ impl TruingInput {
         if let Some(n) = self.max_iterations {
             truing = truing.with_max_iterations(n);
         }
+        if let Some(correction) = &self.lift_moment_correction {
+            truing = truing.with_lift_moment_correction(correction.build()?);
+        }
+        truing = truing.with_windage_offset(self.windage_offset);
+        for (configuration, uncertainty) in
+            self.crosswind_uncertainties.iter().flatten().enumerate()
+        {
+            if let Some(uncertainty) = *uncertainty {
+                truing = truing.with_crosswind_uncertainty(
+                    configuration,
+                    Velocity::from_meters_per_second(uncertainty),
+                );
+            }
+        }
+        if let Some(required) = self.earth_rotation_required {
+            truing = truing.with_earth_rotation_required(required);
+        }
         Ok(truing)
     }
 }
@@ -193,8 +309,37 @@ pub enum ParameterOutput {
         /// The knot's Mach number.
         mach: f64,
     },
+    /// The factor on the lift force coefficient table.
+    LiftForceScale,
+    /// The factor on the overturning moment coefficient table.
+    OverturningMomentScale,
+    /// The shift of the centre of gravity, calibres.
+    CenterOfGravityShift,
+    /// The windage zero offset, rad.
+    WindageOffset,
+    /// The crosswind added to a configuration's wind, m/s.
+    Crosswind {
+        /// The index of the configuration.
+        configuration: usize,
+    },
     /// A parameter kind added to the core after this binding was written.
     Other,
+}
+
+impl From<&Parameter> for ParameterOutput {
+    fn from(parameter: &Parameter) -> Self {
+        match *parameter {
+            Parameter::MuzzleVelocity => Self::MuzzleVelocity,
+            Parameter::BallisticCoefficientScale => Self::BallisticCoefficientScale,
+            Parameter::DragCorrection { mach } => Self::DragCorrection { mach },
+            Parameter::LiftForceScale => Self::LiftForceScale,
+            Parameter::OverturningMomentScale => Self::OverturningMomentScale,
+            Parameter::CenterOfGravityShift => Self::CenterOfGravityShift,
+            Parameter::WindageOffset => Self::WindageOffset,
+            Parameter::Crosswind { configuration } => Self::Crosswind { configuration },
+            _ => Self::Other,
+        }
+    }
 }
 
 /// An estimate.
@@ -223,8 +368,10 @@ impl From<&Estimate<f64>> for EstimateOutput {
 }
 
 impl EstimateOutput {
-    /// The estimate in SI units (m/s for the muzzle velocity). `None` for a
-    /// parameter kind added to the core after this binding was written.
+    /// The estimate in SI units (m/s for the muzzle velocity and a
+    /// crosswind, rad for the windage zero offset; the shift of the centre
+    /// of gravity in calibres). `None` for a parameter kind added to the
+    /// core after this binding was written.
     fn from_parameter(e: &ParameterEstimate) -> Option<Self> {
         Some(match *e {
             ParameterEstimate::MuzzleVelocity(v) => Self {
@@ -235,6 +382,21 @@ impl EstimateOutput {
             },
             ParameterEstimate::BallisticCoefficientScale(k) => (&k).into(),
             ParameterEstimate::DragCorrection { estimate, .. } => (&estimate).into(),
+            ParameterEstimate::LiftForceScale(k)
+            | ParameterEstimate::OverturningMomentScale(k)
+            | ParameterEstimate::CenterOfGravityShift(k) => (&k).into(),
+            ParameterEstimate::WindageOffset(a) => Self {
+                value: a.value.radians(),
+                standard_error: a.standard_error.radians(),
+                lower: a.lower.radians(),
+                upper: a.upper.radians(),
+            },
+            ParameterEstimate::Crosswind { estimate: w, .. } => Self {
+                value: w.value.meters_per_second(),
+                standard_error: w.standard_error.meters_per_second(),
+                lower: w.lower.meters_per_second(),
+                upper: w.upper.meters_per_second(),
+            },
             _ => return None,
         })
     }
@@ -264,23 +426,28 @@ pub struct TruingOutput {
     pub residuals: Vec<Vec<f64>>,
     /// Number of iterations.
     pub iterations: usize,
+    /// Normalized residuals of the crosswinds, in the order of the
+    /// crosswind parameters; empty without any.
+    pub prior_residuals: Vec<f64>,
+    /// The correction of the lift-to-moment ratio that was fitted; left
+    /// out without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lift_moment_correction: Option<LiftMomentCorrectionOutput>,
 }
 
-impl From<TruingResult> for TruingOutput {
-    fn from(r: TruingResult) -> Self {
-        Self {
-            parameters: r
-                .parameters
-                .iter()
-                .map(|p| match *p {
-                    Parameter::MuzzleVelocity => ParameterOutput::MuzzleVelocity,
-                    Parameter::BallisticCoefficientScale => {
-                        ParameterOutput::BallisticCoefficientScale
-                    }
-                    Parameter::DragCorrection { mach } => ParameterOutput::DragCorrection { mach },
-                    _ => ParameterOutput::Other,
-                })
-                .collect(),
+impl TruingOutput {
+    /// The object for a core result.
+    ///
+    /// # Errors
+    ///
+    /// As [`LiftMomentCorrectionOutput::from_core`].
+    pub fn from_core(r: TruingResult) -> Result<Self, BindingError> {
+        let lift_moment_correction = r
+            .lift_moment_correction()
+            .map(LiftMomentCorrectionOutput::from_core)
+            .transpose()?;
+        Ok(Self {
+            parameters: r.parameters.iter().map(ParameterOutput::from).collect(),
             estimates: r
                 .estimates()
                 .iter()
@@ -294,8 +461,71 @@ impl From<TruingResult> for TruingOutput {
             condition_number: r.condition_number,
             residuals: r.residuals,
             iterations: r.iterations,
-        }
+            prior_residuals: r.prior_residuals,
+            lift_moment_correction,
+        })
     }
+}
+
+/// The precision that a set of configurations can give.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpectedPrecisionOutput {
+    /// The parameters.
+    pub parameters: Vec<ParameterOutput>,
+    /// Their standard errors, SI units (the units of the estimates of a
+    /// fit).
+    pub standard_errors: Vec<f64>,
+    /// The correlation matrix.
+    pub correlation: Vec<Vec<f64>>,
+    /// Condition number of the column-scaled Jacobian.
+    pub condition_number: f64,
+}
+
+impl ExpectedPrecisionOutput {
+    /// The object for a core result.
+    ///
+    /// # Errors
+    ///
+    /// [`BindingError::Unsupported`] for a parameter kind added to the
+    /// core after this binding was written.
+    pub fn from_core(p: ExpectedPrecision) -> Result<Self, BindingError> {
+        let standard_errors = p
+            .standard_errors()
+            .iter()
+            .map(|e| {
+                Ok(match *e {
+                    ParameterStandardError::MuzzleVelocity(v) => v.meters_per_second(),
+                    ParameterStandardError::BallisticCoefficientScale(k)
+                    | ParameterStandardError::LiftForceScale(k)
+                    | ParameterStandardError::OverturningMomentScale(k)
+                    | ParameterStandardError::CenterOfGravityShift(k) => k,
+                    ParameterStandardError::DragCorrection { standard_error, .. } => standard_error,
+                    ParameterStandardError::WindageOffset(a) => a.radians(),
+                    ParameterStandardError::Crosswind { standard_error, .. } => {
+                        standard_error.meters_per_second()
+                    }
+                    _ => return Err(BindingError::Unsupported("fitted parameter")),
+                })
+            })
+            .collect::<Result<_, BindingError>>()?;
+        Ok(Self {
+            parameters: p.parameters.iter().map(ParameterOutput::from).collect(),
+            standard_errors,
+            correlation: p.correlation,
+            condition_number: p.condition_number,
+        })
+    }
+}
+
+/// The table of a projectile's spin properties that a correction changes.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CorrectedTableOutput {
+    /// The coefficient whose table is corrected.
+    pub coefficient: CoefficientName,
+    /// The corrected table, marked fitted.
+    pub table: Spin73CoefficientTableOutput,
 }
 
 /// Fits the settings' parameters to the configurations' observations.
@@ -320,7 +550,80 @@ pub fn fit_truing(
         .zip(&observations)
         .map(|(s, o)| Configuration::new(s, o))
         .collect();
-    Ok(settings.build()?.fit(&core)?.into())
+    TruingOutput::from_core(settings.build()?.fit(&core)?)
+}
+
+/// The standard errors that the configurations' observations would give
+/// the settings' parameters. See
+/// `openballistics::truing::Truing::expected_precision`.
+///
+/// # Errors
+///
+/// Any error building the inputs or of the core function.
+pub fn expected_truing_precision(
+    configurations: &[ConfigurationInput],
+    settings: &TruingInput,
+) -> Result<ExpectedPrecisionOutput, BindingError> {
+    let shots: Vec<AnyShot> = configurations
+        .iter()
+        .map(|c| c.shot.build())
+        .collect::<Result<_, _>>()?;
+    let observations: Vec<Vec<Observation>> = configurations
+        .iter()
+        .map(|c| c.observations.iter().map(ObservationInput::build).collect())
+        .collect();
+    let core: Vec<Configuration<'_, _, _, _>> = shots
+        .iter()
+        .zip(&observations)
+        .map(|(s, o)| Configuration::new(s, o))
+        .collect();
+    ExpectedPrecisionOutput::from_core(settings.build()?.expected_precision(&core)?)
+}
+
+/// The table of `spin` that carries `correction`, corrected by `value`
+/// (the factor, or the shift in calibres) and marked fitted. See
+/// `openballistics::truing::LiftMomentCorrection::applied_to`.
+///
+/// # Errors
+///
+/// Any error building the inputs or of the core function.
+pub fn corrected_coefficient_table(
+    spin: &SpinInput,
+    correction: &LiftMomentCorrectionInput,
+    value: f64,
+) -> Result<CorrectedTableOutput, BindingError> {
+    let correction = correction.build()?;
+    let corrected = correction.applied_to(&spin.build()?, value)?;
+    let (coefficient, table) = match correction {
+        LiftMomentCorrection::LiftForceScale => {
+            (CoefficientName::LiftForce, corrected.lift_force())
+        }
+        _ => (
+            CoefficientName::OverturningMoment,
+            corrected.overturning_moment(),
+        ),
+    };
+    Ok(CorrectedTableOutput {
+        coefficient,
+        table: Spin73CoefficientTableOutput::from_core(
+            table.ok_or(BindingError::Unsupported("lift-to-moment correction"))?,
+        )?,
+    })
+}
+
+/// The uncertainty of the table corrected by `value` with the standard
+/// error `standard_error`, as terms of an analysis. See
+/// `openballistics::truing::LiftMomentCorrection::uncertainty`.
+///
+/// # Errors
+///
+/// Any error building the correction or of the core function.
+pub fn trued_coefficient_uncertainties(
+    correction: &LiftMomentCorrectionInput,
+    value: f64,
+    standard_error: f64,
+) -> Result<Vec<CoefficientTermInput>, BindingError> {
+    CoefficientTermInput::from_core(&correction.build()?.uncertainty(value, standard_error)?)
 }
 
 /// Fits muzzle velocity and ballistic-coefficient scale to two velocities.
@@ -340,13 +643,12 @@ pub fn ballistic_coefficient_from_velocities(
             Velocity::from_meters_per_second(v.velocity),
         )
     };
-    Ok(core_velocity_pair(
+    TruingOutput::from_core(core_velocity_pair(
         &shot.build()?,
         pair(near),
         pair(far),
         Velocity::from_meters_per_second(uncertainty),
-    )?
-    .into())
+    )?)
 }
 
 /// A distribution of an input, SI units.

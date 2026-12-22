@@ -132,6 +132,14 @@ export interface CoefficientTable {
    * Experimental.
    */
   readonly origin?: CoefficientOrigin;
+  /**
+   * `true` on a table that a fit of this library to observations has
+   * corrected ({@link correctedSpinProperties}); absent otherwise. It is
+   * independent of `origin`: a borrowed table that was corrected is still
+   * borrowed, and is fitted in addition. Keep it when passing such a table
+   * on. Experimental.
+   */
+  readonly fitted?: boolean;
 }
 
 /**
@@ -155,9 +163,15 @@ export type CoefficientOrigin =
 
 /**
  * Which coefficient tables behind a result are not the caller's own
- * numbers. Both lists are always present, and empty when every table of
- * the projectile's spin properties is the caller's own. A table is listed
- * whether or not the selected model reads it. Experimental.
+ * numbers. The lists `borrowed` and `estimated` are always present, and
+ * empty when every table of the projectile's spin properties is the
+ * caller's own. A table is listed whether or not the selected model reads
+ * it. Experimental.
+ *
+ * `fitted` lists the coefficients whose table a fit to observations has
+ * corrected ({@link correctedSpinProperties}). It is present only when
+ * there is such a table, and a coefficient listed there is also listed as
+ * borrowed or estimated if its table was.
  *
  * Three results carry it: {@link TrajectoryPoint},
  * {@link MonteCarloResult} and {@link ErrorBudget}. Results that are plain
@@ -169,6 +183,11 @@ export interface CoefficientOrigins {
   readonly borrowed: readonly CoefficientName[];
   /** The coefficients whose table is an estimate of this library. */
   readonly estimated: readonly CoefficientName[];
+  /**
+   * The coefficients whose table a fit to observations has corrected;
+   * absent when there is none.
+   */
+  readonly fitted?: readonly CoefficientName[];
 }
 
 /**
@@ -923,6 +942,26 @@ export interface TruingConfiguration {
  * - `integrator`: for every trajectory of the fit; default adaptive with
  *   relative tolerance 1e-12.
  * - `maxIterations`: default 100.
+ * - `liftMomentCorrection`: fit one correction of the ratio of the lift
+ *   force to the overturning moment coefficient of a spinning projectile
+ *   to observed windages, carried by the named table
+ *   ({@link LiftMomentCorrection}). Experimental.
+ * - `windageOffset`: fit one windage zero offset (rad), shared by all
+ *   configurations and added to the windage angle of every shot. Its
+ *   effect is proportional to the distance, so only windages over a span
+ *   of distances tell it from the spin drift: windages at one distance
+ *   are refused, and a short span leaves a wide interval.
+ * - `crosswindUncertainties`: the standard uncertainty (m/s, finite and
+ *   positive) of the mean crosswind of each configuration, in the order of
+ *   the configurations; `null` for a configuration whose wind is taken as
+ *   exact. A uniform crosswind is then fitted for the configuration, added
+ *   to the wind of its shot, with the observation "0 ± the uncertainty".
+ *   A crosswind is never fitted freely.
+ * - `earthRotationRequired`: default `true`. A fit of a correction then
+ *   throws unless every shot has `earthRotation`: the horizontal Coriolis
+ *   deflection is a large part of the spin drift and would go into the
+ *   correction. `false` is the statement that the observations do not
+ *   contain the deflection (synthetic data computed without it).
  */
 export interface TruingSettings {
   readonly muzzleVelocity?: boolean;
@@ -932,13 +971,69 @@ export interface TruingSettings {
   readonly confidenceLevel?: number;
   readonly integrator?: Integrator;
   readonly maxIterations?: number;
+  readonly liftMomentCorrection?: LiftMomentCorrection;
+  readonly windageOffset?: boolean;
+  readonly crosswindUncertainties?: readonly (number | null)[];
+  readonly earthRotationRequired?: boolean;
 }
 
-/** A fitted parameter. */
+/**
+ * The table that carries a fitted correction of the ratio of the lift
+ * force coefficient C_Lα to the overturning moment coefficient C_Mα.
+ * Experimental.
+ *
+ * The spin drift of the modified point-mass model is, to first order,
+ * proportional to (I_x p / (m d)) · C_Lα / C_Mα along the flight. Observed
+ * windages therefore determine **one factor on that combination and
+ * nothing finer**: they cannot tell an error of C_Lα from an error of
+ * C_Mα, of the position of the centre of gravity, of the axial moment of
+ * inertia, of the twist rate or of the spin damping. The three kinds are
+ * three ways to carry that one factor and fit the same observations
+ * equally well. The choice is your statement of which table is believed
+ * to be in error, not something the fit finds, and it decides what the
+ * corrected projectile predicts wherever one of the two tables is read
+ * alone (the gyroscopic stability factor, for example). Only one can be
+ * selected, because no observation of this kind separates two of them.
+ *
+ * - `liftForceScale`: the lift force table is multiplied by a fitted
+ *   factor (start 1).
+ * - `overturningMomentScale`: the overturning moment table is multiplied
+ *   by a fitted factor (start 1). The windage changes nearly as 1 over the
+ *   factor, so its linearised interval is only indicative when wide.
+ * - `centerOfGravityShift`: the overturning moment becomes
+ *   C_Mα + Δ C_Nα with a fitted shift Δ of the centre of gravity, in
+ *   calibres toward the tail (start 0), as
+ *   {@link transferMomentCoefficient} does it, with `normalForce` the
+ *   normal force coefficient table ({@link normalForceTable}). Only the
+ *   overturning moment is changed.
+ *
+ * The reported standard error is conditional on that choice and on the
+ * twist, the moments of inertia, the spin damping, the Magnus
+ * coefficients, the cant and everything else that is not fitted being
+ * exact: their errors go into the fitted value. The correction applies to
+ * the whole table, though the observations probe only the Mach numbers
+ * flown; nothing is extended beyond the Mach range of the tables.
+ */
+export type LiftMomentCorrection =
+  | { readonly kind: "liftForceScale" }
+  | { readonly kind: "overturningMomentScale" }
+  | { readonly kind: "centerOfGravityShift"; readonly normalForce: CoefficientTable };
+
+/**
+ * A fitted parameter. The estimate of `centerOfGravityShift` is in
+ * calibres, of `windageOffset` in rad, and of `crosswind` (the uniform
+ * crosswind added to the wind of the configuration with that index) in
+ * m/s.
+ */
 export type FittedParameter =
   | { readonly kind: "muzzleVelocity" }
   | { readonly kind: "ballisticCoefficientScale" }
   | { readonly kind: "dragCorrection"; readonly mach: number }
+  | { readonly kind: "liftForceScale" }
+  | { readonly kind: "overturningMomentScale" }
+  | { readonly kind: "centerOfGravityShift" }
+  | { readonly kind: "windageOffset" }
+  | { readonly kind: "crosswind"; readonly configuration: number }
   | { readonly kind: "other" };
 
 /** An estimate with its standard error and two-sided confidence interval. */
@@ -954,8 +1049,10 @@ export interface TruingResult {
   /** The fitted parameters, in the order of `estimates`. */
   readonly parameters: readonly FittedParameter[];
   /**
-   * Estimates in the order of `parameters`: m/s for the muzzle velocity,
-   * dimensionless for the scale factor and drag corrections.
+   * Estimates in the order of `parameters`: m/s for the muzzle velocity
+   * and a crosswind, rad for the windage zero offset, calibres for a shift
+   * of the centre of gravity, dimensionless for the scale factors and drag
+   * corrections.
    */
   readonly estimates: readonly Estimate[];
   /**
@@ -977,6 +1074,38 @@ export interface TruingResult {
   readonly residuals: readonly (readonly number[])[];
   /** Iterations taken. */
   readonly iterations: number;
+  /**
+   * Normalized residuals (0 − w)/σ_w of the fitted crosswinds, in the
+   * order of the crosswind parameters; empty without any. They are part
+   * of `chiSquared` and of the count of observations.
+   */
+  readonly priorResiduals: readonly number[];
+  /**
+   * The correction of the lift-to-moment ratio that was fitted; absent
+   * without one.
+   */
+  readonly liftMomentCorrection?: LiftMomentCorrection;
+}
+
+/**
+ * The precision that a set of configurations can give
+ * ({@link expectedTruingPrecision}): the standard errors and correlations
+ * of the parameters if the observations equalled the predictions of the
+ * shots as given. Experimental.
+ */
+export interface ExpectedPrecision {
+  /** The parameters, in the order of `standardErrors`. */
+  readonly parameters: readonly FittedParameter[];
+  /**
+   * Standard errors in the units of the estimates of a fit, with the
+   * observation uncertainties as given. That of a scale factor, whose
+   * starting value is 1, is also its relative standard error.
+   */
+  readonly standardErrors: readonly number[];
+  /** Correlation matrix of the parameters (dimensionless). */
+  readonly correlation: readonly (readonly number[])[];
+  /** Condition number of the column-scaled Jacobian at the starting point. */
+  readonly conditionNumber: number;
 }
 
 /** A speed measured at a distance along the line of sight. */

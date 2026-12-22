@@ -535,6 +535,10 @@ pub struct CoefficientTableOutput {
     /// nodes of the projectile itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<OriginValue>,
+    /// Whether a fit to observations has corrected the table; left out
+    /// when not.
+    #[serde(skip_serializing_if = "core::ops::Not::not")]
+    pub fitted: bool,
 }
 
 impl TryFrom<&CoefficientTable> for CoefficientTableOutput {
@@ -545,6 +549,7 @@ impl TryFrom<&CoefficientTable> for CoefficientTableOutput {
             points: table.points().collect(),
             interpolation: "linear",
             origin: OriginValue::of_table(table)?,
+            fitted: table.is_fitted(),
         })
     }
 }

@@ -1772,3 +1772,206 @@ fn the_origins_of_a_shot_are_those_of_its_rows() {
         serde_json::json!({ "borrowed": [], "estimated": [] })
     );
 }
+
+/// A fit of the lift-to-moment correction through the binding equals the
+/// core fit of the same inputs bit for bit, the corrected table is the
+/// core's and carries the fitted mark across the binding, and the settings
+/// are checked. The tables are arbitrary constants (not data for any
+/// bullet); the observations are the windages of the same shot with the
+/// lift force table multiplied by 1.2, which the fit must return.
+#[test]
+fn spin_drift_truing_crosses_the_binding() {
+    use openballistics::truing::{Configuration, LiftMomentCorrection, Observation, Truing};
+    use openballistics_wasm::analysis::{
+        self, ConfigurationInput, LiftMomentCorrectionInput, TruingInput,
+    };
+    use openballistics_wasm::input::SpinInput;
+
+    let table = |value: f64, extra: &str| {
+        format!(r#"{{ "points": [[0, {value}], [5, {value}]], "interpolation": "linear"{extra} }}"#)
+    };
+    let spin_json = |lift: &str| {
+        format!(
+            r#"{{ "mass": 0.0109, "diameter": 0.0078, "axialMomentOfInertia": 7.2e-8,
+                 "transverseMomentOfInertia": 5.4e-7,
+                 "twist": {{ "length": 0.3048, "direction": "right" }},
+                 "spinDamping": {}, "liftForce": {lift}, "overturningMoment": {},
+                 "magnusForce": {}, "magnusMoment": {} }}"#,
+            table(-0.012, ""),
+            table(3.0, ""),
+            table(-0.3, ""),
+            table(-0.5, "")
+        )
+    };
+    let borrowed = r#", "origin": { "kind": "borrowed", "reference": "Reference A" }"#;
+    let shot_json = |lift: &str| {
+        format!(
+            r#"{{ "projectile": {{ "drag": {{ "kind": "constant", "dragCoefficient": 0.3 }},
+                   "mass": 0.0109, "diameter": 0.0078, "formFactor": 1, "spin": {} }},
+                 "atmosphere": {{ "kind": "standard" }}, "muzzleVelocity": 800,
+                 "elevation": 0.004,
+                 "model": {{ "kind": "modifiedPointMass", "yawOfRepose": "lieskeReiter" }},
+                 "earthRotation": {{ "latitude": 0.8, "azimuth": 1.5 }} }}"#,
+            spin_json(lift)
+        )
+    };
+    let nominal = shot_json(&table(2.0, borrowed));
+    let truth: ShotInput = read(&shot_json(&table(2.4, ""))).unwrap();
+    let ranges: Vec<Length> = [200.0, 400.0, 600.0]
+        .iter()
+        .map(|&x| Length::from_meters(x))
+        .collect();
+    let rows = api::trajectory(&truth, &[200.0, 400.0, 600.0]).unwrap();
+    let observations: Vec<String> = rows
+        .iter()
+        .map(|row| {
+            format!(
+                r#"{{ "distance": {}, "kind": "windage", "value": {:e}, "uncertainty": 0.001 }}"#,
+                row.range, row.windage
+            )
+        })
+        .collect();
+    let configuration: ConfigurationInput = read(&format!(
+        r#"{{ "shot": {nominal}, "observations": [{}] }}"#,
+        observations.join(", ")
+    ))
+    .unwrap();
+    let settings: TruingInput = read(
+        r#"{ "liftMomentCorrection": { "kind": "liftForceScale" }, "windageOffset": true,
+             "crosswindUncertainties": [0.05] }"#,
+    )
+    .unwrap();
+    let got = analysis::fit_truing(core::slice::from_ref(&configuration), &settings).unwrap();
+    let precision =
+        analysis::expected_truing_precision(core::slice::from_ref(&configuration), &settings)
+            .unwrap();
+
+    // The core fit of the same shot and the same parsed observations.
+    let shot = configuration.shot.build().unwrap();
+    let core_observations: Vec<Observation> = configuration
+        .observations
+        .iter()
+        .zip(&ranges)
+        .map(|(o, &distance)| {
+            Observation::windage(
+                distance,
+                Length::from_meters(o.value),
+                Length::from_meters(0.001),
+            )
+        })
+        .collect();
+    let truing = Truing::new()
+        .with_lift_moment_correction(LiftMomentCorrection::LiftForceScale)
+        .with_windage_offset(true)
+        .with_crosswind_uncertainty(0, Velocity::from_meters_per_second(0.05));
+    let configurations = [Configuration::new(&shot, &core_observations)];
+    let expected = truing.fit(&configurations).unwrap();
+    let k = expected.lift_force_scale().unwrap();
+    let offset = expected.windage_offset().unwrap();
+    let wind = expected.crosswinds()[0].1;
+    assert_eq!(got.estimates.len(), 3);
+    assert_eq!(got.estimates[0].value, k.value);
+    assert_eq!(got.estimates[0].standard_error, k.standard_error);
+    assert_eq!(got.estimates[1].value, offset.value.radians());
+    assert_eq!(got.estimates[1].upper, offset.upper.radians());
+    assert_eq!(got.estimates[2].value, wind.value.meters_per_second());
+    assert_eq!(
+        got.estimates[2].standard_error,
+        wind.standard_error.meters_per_second()
+    );
+    assert_eq!(got.prior_residuals, expected.prior_residuals);
+    assert_eq!(got.correlation, expected.correlation);
+    assert_eq!(
+        precision.correlation,
+        truing
+            .expected_precision(&configurations)
+            .unwrap()
+            .correlation
+    );
+    // The truth is recovered.
+    assert!((k.value - 1.2).abs() < 1e-6, "k = {}", k.value);
+    let object = serde_json::to_value(&got).unwrap();
+    assert_eq!(
+        object["parameters"],
+        serde_json::json!([
+            { "kind": "liftForceScale" },
+            { "kind": "windageOffset" },
+            { "kind": "crosswind", "configuration": 0 }
+        ])
+    );
+    assert_eq!(
+        object["liftMomentCorrection"],
+        serde_json::json!({ "kind": "liftForceScale" })
+    );
+
+    // The corrected table: the core's, borrowed still, and fitted.
+    let spin: SpinInput = read(&spin_json(&table(2.0, borrowed))).unwrap();
+    let correction: LiftMomentCorrectionInput = read(r#"{ "kind": "liftForceScale" }"#).unwrap();
+    let corrected = analysis::corrected_coefficient_table(&spin, &correction, k.value).unwrap();
+    let core_corrected = expected
+        .corrected_spin_properties(&spin.build().unwrap())
+        .unwrap();
+    let core_table = core_corrected.lift_force().unwrap();
+    assert_eq!(
+        corrected.table.points,
+        core_table.points().collect::<Vec<_>>()
+    );
+    let object = serde_json::to_value(&corrected).unwrap();
+    assert_eq!(object["coefficient"], "liftForce");
+    assert_eq!(object["table"]["fitted"], true);
+    assert_eq!(object["table"]["origin"]["kind"], "borrowed");
+    // Given back as an input, it is the same table, and the shot's record
+    // lists it as borrowed and as fitted.
+    let again = shot_json(&object["table"].to_string());
+    let input: ShotInput = read(&again).unwrap();
+    assert_eq!(
+        input
+            .build()
+            .unwrap()
+            .projectile()
+            .spin()
+            .unwrap()
+            .lift_force(),
+        Some(core_table)
+    );
+    assert_eq!(
+        serde_json::to_value(api::coefficient_origins(&input).unwrap()).unwrap(),
+        serde_json::json!({ "borrowed": ["liftForce"], "estimated": [], "fitted": ["liftForce"] })
+    );
+    // A table without the key is not fitted, and its record has no list.
+    let plain: ShotInput = read(&nominal).unwrap();
+    assert_eq!(
+        serde_json::to_value(api::coefficient_origins(&plain).unwrap()).unwrap(),
+        serde_json::json!({ "borrowed": ["liftForce"], "estimated": [] })
+    );
+
+    // The uncertainty of the corrected table, as the core gives it.
+    let terms =
+        analysis::trued_coefficient_uncertainties(&correction, k.value, k.standard_error).unwrap();
+    assert_eq!(
+        serde_json::to_value(&terms).unwrap()[0]["members"][0]["uncertainty"]["profile"],
+        serde_json::json!(k.standard_error / k.value)
+    );
+
+    // The settings are checked.
+    assert!(read::<TruingInput>(r#"{ "liftMomentCorrection": { "kind": "both" } }"#).is_err());
+    assert!(read::<TruingInput>(r#"{ "liftMomentCorrection": "liftForceScale" }"#).is_err());
+    assert!(
+        read::<TruingInput>(r#"{ "liftMomentCorrection": { "kind": "centerOfGravityShift" } }"#)
+            .is_err()
+    );
+    assert!(read::<TruingInput>(r#"{ "crosswindUncertainty": [0.1] }"#).is_err());
+    let without_rotation: TruingInput =
+        read(r#"{ "liftMomentCorrection": { "kind": "liftForceScale" } }"#).unwrap();
+    let flat: ShotInput = read(&nominal.replace(
+        r#""earthRotation": { "latitude": 0.8, "azimuth": 1.5 }"#,
+        r#""sightHeight": 0"#,
+    ))
+    .unwrap();
+    let flat_configuration = ConfigurationInput {
+        shot: flat,
+        observations: configuration.observations.clone(),
+    };
+    let error = analysis::fit_truing(&[flat_configuration], &without_rotation).unwrap_err();
+    assert!(format!("{error:?}").contains("earth rotation"), "{error:?}");
+}

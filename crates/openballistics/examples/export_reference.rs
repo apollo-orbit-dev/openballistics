@@ -51,8 +51,9 @@ use openballistics::trajectory::{
     ZeroOffset, convert_ballistic_coefficient,
 };
 use openballistics::truing::{
-    Configuration, Observation, ObservationUncertainty, Parameter, ParameterEstimate, Truing,
-    TruingResult, ballistic_coefficient_from_velocities,
+    Configuration, ExpectedPrecision, LiftMomentCorrection, Observation, ObservationUncertainty,
+    Parameter, ParameterEstimate, ParameterStandardError, Truing, TruingResult,
+    ballistic_coefficient_from_velocities,
 };
 use openballistics::uncertainty::{
     CoefficientScale, CoefficientUncertainties, CoefficientUncertainty, Contribution, Deviate,
@@ -162,10 +163,16 @@ fn points(table: &[TrajectoryPoint]) -> Value {
 /// The coefficients whose table is borrowed and those whose table is
 /// estimated.
 fn origins_json(origins: CoefficientOrigins) -> Value {
-    json!({
+    let mut object = json!({
         "borrowed": origins.borrowed().map(coefficient_name).collect::<Vec<_>>(),
         "estimated": origins.estimated().map(coefficient_name).collect::<Vec<_>>(),
-    })
+    });
+    // Present only when a table is fitted.
+    let fitted: Vec<_> = origins.fitted().map(coefficient_name).collect();
+    if let (false, Some(map)) = (fitted.is_empty(), object.as_object_mut()) {
+        map.insert("fitted".into(), json!(fitted));
+    }
+    object
 }
 
 fn meters(step: f64, count: u32) -> Vec<Length> {
@@ -1107,22 +1114,71 @@ fn main() -> Result<(), Error> {
     analysis_scenarios(&mut out)?;
     coefficient_uncertainty_scenarios(&mut out)?;
     coefficient_origin_scenarios(&mut out)?;
+    spin_drift_truing_scenarios(&mut out)?;
 
     println!("{}", Value::Object(out));
     Ok(())
 }
 
-fn truing_json(fit: &TruingResult) -> Value {
-    let parameters: Vec<Value> = fit
-        .parameters
+fn parameters_json(parameters: &[Parameter]) -> Vec<Value> {
+    parameters
         .iter()
         .map(|p| match p {
             Parameter::MuzzleVelocity => json!({ "kind": "muzzleVelocity" }),
             Parameter::BallisticCoefficientScale => json!({ "kind": "ballisticCoefficientScale" }),
             Parameter::DragCorrection { mach } => json!({ "kind": "dragCorrection", "mach": mach }),
+            Parameter::LiftForceScale => json!({ "kind": "liftForceScale" }),
+            Parameter::OverturningMomentScale => json!({ "kind": "overturningMomentScale" }),
+            Parameter::CenterOfGravityShift => json!({ "kind": "centerOfGravityShift" }),
+            Parameter::WindageOffset => json!({ "kind": "windageOffset" }),
+            Parameter::Crosswind { configuration } => {
+                json!({ "kind": "crosswind", "configuration": configuration })
+            }
             _ => json!({ "kind": "other" }),
         })
+        .collect()
+}
+
+fn correction_json(correction: &LiftMomentCorrection) -> Value {
+    match correction {
+        LiftMomentCorrection::LiftForceScale => json!({ "kind": "liftForceScale" }),
+        LiftMomentCorrection::OverturningMomentScale => json!({ "kind": "overturningMomentScale" }),
+        LiftMomentCorrection::CenterOfGravityShift { normal_force } => json!({
+            "kind": "centerOfGravityShift",
+            "normalForce": coefficient_table_json(normal_force),
+        }),
+        _ => json!({ "kind": "other" }),
+    }
+}
+
+fn precision_json(precision: &ExpectedPrecision) -> Value {
+    let standard_errors: Vec<f64> = precision
+        .standard_errors()
+        .iter()
+        .map(|e| match *e {
+            ParameterStandardError::MuzzleVelocity(v) => v.meters_per_second(),
+            ParameterStandardError::BallisticCoefficientScale(k)
+            | ParameterStandardError::LiftForceScale(k)
+            | ParameterStandardError::OverturningMomentScale(k)
+            | ParameterStandardError::CenterOfGravityShift(k) => k,
+            ParameterStandardError::DragCorrection { standard_error, .. } => standard_error,
+            ParameterStandardError::WindageOffset(a) => a.radians(),
+            ParameterStandardError::Crosswind { standard_error, .. } => {
+                standard_error.meters_per_second()
+            }
+            _ => f64::NAN,
+        })
         .collect();
+    json!({
+        "parameters": parameters_json(&precision.parameters),
+        "standardErrors": standard_errors,
+        "correlation": precision.correlation,
+        "conditionNumber": precision.condition_number,
+    })
+}
+
+fn truing_json(fit: &TruingResult) -> Value {
+    let parameters = parameters_json(&fit.parameters);
     let estimates: Vec<Value> = fit
         .estimates()
         .iter()
@@ -1140,6 +1196,23 @@ fn truing_json(fit: &TruingResult) -> Value {
                 ParameterEstimate::DragCorrection { estimate: d, .. } => {
                     (d.value, d.standard_error, d.lower, d.upper)
                 }
+                ParameterEstimate::LiftForceScale(k)
+                | ParameterEstimate::OverturningMomentScale(k)
+                | ParameterEstimate::CenterOfGravityShift(k) => {
+                    (k.value, k.standard_error, k.lower, k.upper)
+                }
+                ParameterEstimate::WindageOffset(a) => (
+                    a.value.radians(),
+                    a.standard_error.radians(),
+                    a.lower.radians(),
+                    a.upper.radians(),
+                ),
+                ParameterEstimate::Crosswind { estimate: w, .. } => (
+                    w.value.meters_per_second(),
+                    w.standard_error.meters_per_second(),
+                    w.lower.meters_per_second(),
+                    w.upper.meters_per_second(),
+                ),
                 _ => (f64::NAN, f64::NAN, f64::NAN, f64::NAN),
             };
             json!({
@@ -1150,7 +1223,7 @@ fn truing_json(fit: &TruingResult) -> Value {
             })
         })
         .collect();
-    json!({
+    let mut object = json!({
         "parameters": parameters,
         "estimates": estimates,
         "correlation": fit.correlation,
@@ -1161,7 +1234,35 @@ fn truing_json(fit: &TruingResult) -> Value {
         "conditionNumber": fit.condition_number,
         "residuals": fit.residuals,
         "iterations": fit.iterations,
-    })
+        "priorResiduals": fit.prior_residuals,
+    });
+    // Present only when a correction of the lift-to-moment ratio is fitted.
+    if let (Some(correction), Some(map)) = (fit.lift_moment_correction(), object.as_object_mut()) {
+        map.insert("liftMomentCorrection".into(), correction_json(correction));
+    }
+    object
+}
+
+fn terms_json(terms: &CoefficientUncertainties) -> Value {
+    Value::Array(
+        terms
+            .terms()
+            .iter()
+            .map(|term| {
+                let members: Vec<Value> = term
+                    .members()
+                    .iter()
+                    .map(|(kind, uncertainty)| {
+                        json!({
+                            "coefficient": coefficient_name(*kind),
+                            "uncertainty": uncertainty_json(uncertainty),
+                        })
+                    })
+                    .collect();
+                json!({ "members": members })
+            })
+            .collect(),
+    )
 }
 
 fn input_name(input: Input) -> &'static str {
@@ -1414,8 +1515,111 @@ fn coefficient_table_json(table: &CoefficientTable) -> Value {
             object.insert("origin".into(), json!({ "kind": "other" }));
         }
     }
+    // Present only on a table that a fit has corrected.
+    if table.is_fitted() {
+        object.insert("fitted".into(), json!(true));
+    }
     Value::Object(object)
 }
+
+/// Truing of the lift-to-moment ratio against windages: the expected
+/// precision, a fit of a scale of the lift force table with a zero offset
+/// and a crosswind of stated uncertainty, a fit of a shift of the centre
+/// of gravity, and the corrected tables with their uncertainty and their
+/// origins. The tables are arbitrary and the observations are fixed
+/// synthetic numbers (not data for any real bullet).
+fn spin_drift_truing_scenarios(out: &mut Map<String, Value>) -> Result<(), Error> {
+    let linear = Interpolation::Linear;
+    let lift = CoefficientTable::with_interpolation(&[(0.0, 1.7), (1.0, 1.4), (3.0, 3.0)], linear)?
+        .marked_borrowed("Reference A");
+    let drag =
+        CoefficientTable::with_interpolation(&[(0.0, 0.25), (1.1, 0.45), (3.0, 0.3)], linear)?;
+    let normal = normal_force_table(&lift, &drag, linear)?;
+    let spin = modified_point_mass_properties()?.with_lift_force(lift);
+    let shot = Shot::new(
+        Projectile::from_mass_and_diameter(
+            table(Interpolation::MonotoneCubic)?,
+            Mass::from_grains(168.0),
+            Length::from_inches(0.308),
+            1.05,
+        )?
+        .with_spin(spin.clone()),
+        StandardAtmosphere::new(),
+        Velocity::from_feet_per_second(2650.0),
+    )
+    .with_elevation(Angle::from_milliradians(9.0))
+    .with_model(Model::ModifiedPointMass {
+        yaw_of_repose: YawOfRepose::LieskeReiter,
+    })
+    .with_earth_rotation(EarthRotation::new(
+        Angle::from_degrees(47.0),
+        Angle::from_degrees(250.0),
+    )?);
+    let windy = shot.clone().with_wind(Wind::new(
+        Velocity::from_meters_per_second(0.0),
+        Velocity::from_meters_per_second(0.0),
+        Velocity::from_meters_per_second(1.0),
+    ));
+    let m = Length::from_meters;
+    let string = |values: [f64; 6]| -> Vec<Observation> {
+        values
+            .iter()
+            .zip([100.0, 200.0, 300.0, 400.0, 500.0, 600.0])
+            .map(|(&value, distance)| Observation::windage(m(distance), m(value), m(0.002)))
+            .collect()
+    };
+    let first = string(FIRST_STRING);
+    let second = string(SECOND_STRING);
+    let configurations = [
+        Configuration::new(&shot, &first),
+        Configuration::new(&windy, &second),
+    ];
+    let truing = Truing::new()
+        .with_lift_moment_correction(LiftMomentCorrection::LiftForceScale)
+        .with_windage_offset(true)
+        .with_crosswind_uncertainty(1, Velocity::from_meters_per_second(0.05));
+    let precision = truing.expected_precision(&configurations)?;
+    let fit = truing.fit(&configurations)?;
+    let corrected = fit.corrected_spin_properties(&spin)?;
+    let corrected_shot = Shot::new(
+        shot.projectile().clone().with_spin(corrected.clone()),
+        StandardAtmosphere::new(),
+        Velocity::from_feet_per_second(2650.0),
+    )
+    .with_elevation(Angle::from_milliradians(9.0))
+    .with_model(Model::ModifiedPointMass {
+        yaw_of_repose: YawOfRepose::LieskeReiter,
+    });
+    let shift_fit = Truing::new()
+        .with_lift_moment_correction(LiftMomentCorrection::CenterOfGravityShift {
+            normal_force: normal,
+        })
+        .with_earth_rotation_required(false)
+        .with_confidence_level(0.9)
+        .fit(&configurations[..1])?;
+    let shifted = shift_fit.corrected_spin_properties(&spin)?;
+    out.insert(
+        "truingSpinDrift".into(),
+        json!({
+            "precision": precision_json(&precision),
+            "fit": truing_json(&fit),
+            "liftForce": corrected.lift_force().map(coefficient_table_json),
+            "uncertainties": terms_json(&fit.coefficient_uncertainties()?),
+            "origins": origins_json(corrected_shot.coefficient_origins()),
+            "trajectory": trajectory(&corrected_shot, &meters(200.0, 3))?,
+            "shiftFit": truing_json(&shift_fit),
+            "overturningMoment": shifted.overturning_moment().map(coefficient_table_json),
+            "shiftUncertainties": terms_json(&shift_fit.coefficient_uncertainties()?),
+        }),
+    );
+    Ok(())
+}
+
+/// Fixed synthetic windages (m) at 100, 200, ..., 600 m of the first
+/// string of the spin drift truing scenario, and of the second, fired in a
+/// crosswind.
+const FIRST_STRING: [f64; 6] = [0.0071, 0.0158, 0.0362, 0.0569, 0.0911, 0.1287];
+const SECOND_STRING: [f64; 6] = [0.0102, 0.0423, 0.0886, 0.1629, 0.2561, 0.3859];
 
 /// Tables that are not the caller's own numbers: a lift force and an
 /// overturning moment table marked as borrowed, the normal force formed

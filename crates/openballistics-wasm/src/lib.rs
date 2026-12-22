@@ -465,8 +465,9 @@ pub fn aerodynamic_jump_js(spin: JsValue, conditions: JsValue) -> Result<JsValue
     to_js(api::aerodynamic_jump(&spin, &conditions))
 }
 
-/// Fits muzzle velocity, ballistic-coefficient scale and drag corrections
-/// to observations. See `openballistics::truing::Truing::fit`.
+/// Fits muzzle velocity, ballistic-coefficient scale, drag corrections and
+/// a correction of the lift-to-moment ratio to observations. See
+/// `openballistics::truing::Truing::fit`.
 ///
 /// # Errors
 ///
@@ -477,6 +478,70 @@ pub fn fit_truing_js(configurations: JsValue, settings: JsValue) -> Result<JsVal
         from_js("configurations", configurations)?;
     let settings: TruingInput = from_js("settings", settings)?;
     to_js(analysis::fit_truing(&configurations, &settings))
+}
+
+/// The standard errors that the observations of the configurations would
+/// give the parameters of the settings. See
+/// `openballistics::truing::Truing::expected_precision`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = expectedTruingPrecision)]
+pub fn expected_truing_precision_js(
+    configurations: JsValue,
+    settings: JsValue,
+) -> Result<JsValue, JsValue> {
+    let configurations: alloc::vec::Vec<ConfigurationInput> =
+        from_js("configurations", configurations)?;
+    let settings: TruingInput = from_js("settings", settings)?;
+    to_js(analysis::expected_truing_precision(
+        &configurations,
+        &settings,
+    ))
+}
+
+/// The table of the spin properties that carries a correction of the
+/// lift-to-moment ratio, corrected by a value and marked fitted. See
+/// `openballistics::truing::LiftMomentCorrection::applied_to`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = correctedCoefficientTable)]
+pub fn corrected_coefficient_table_js(
+    spin: JsValue,
+    correction: JsValue,
+    value: f64,
+) -> Result<JsValue, JsValue> {
+    let spin: SpinInput = from_js("spin", spin)?;
+    let correction: analysis::LiftMomentCorrectionInput = from_js("correction", correction)?;
+    to_js(analysis::corrected_coefficient_table(
+        &spin,
+        &correction,
+        value,
+    ))
+}
+
+/// The uncertainty of a table corrected by a fit, as terms of an
+/// uncertainty analysis. See
+/// `openballistics::truing::LiftMomentCorrection::uncertainty`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = truedCoefficientUncertainties)]
+pub fn trued_coefficient_uncertainties_js(
+    correction: JsValue,
+    value: f64,
+    standard_error: f64,
+) -> Result<JsValue, JsValue> {
+    let correction: analysis::LiftMomentCorrectionInput = from_js("correction", correction)?;
+    to_js(analysis::trued_coefficient_uncertainties(
+        &correction,
+        value,
+        standard_error,
+    ))
 }
 
 /// Fits muzzle velocity and ballistic-coefficient scale to two measured

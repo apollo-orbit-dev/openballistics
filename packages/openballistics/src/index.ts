@@ -17,7 +17,7 @@
  */
 
 import wasmInit, * as wasm from "../wasm/openballistics_wasm.js";
-import { OpenBallisticsError, fromThrown } from "./errors.js";
+import { InvalidInputError, OpenBallisticsError, fromThrown } from "./errors.js";
 import type {
   AerodynamicCoefficients,
   AerodynamicJump,
@@ -34,8 +34,11 @@ import type {
   DragModel,
   EstimatedDragTableOptions,
   ErrorBudget,
+  Estimate,
+  ExpectedPrecision,
   Impact,
   Lead,
+  LiftMomentCorrection,
   MassProperties,
   MonteCarloResult,
   Sensitivity,
@@ -929,6 +932,20 @@ export function aerodynamicJump(spin: SpinProperties, conditions: MuzzleConditio
  * Reports standard errors, the correlation matrix and confidence
  * intervals (linearised). Experimental.
  *
+ * It can also fit one correction of the ratio of the lift force to the
+ * overturning moment coefficient of a spinning projectile to observed
+ * windages (`liftMomentCorrection`), with a shared windage zero offset
+ * and a crosswind of stated uncertainty for each configuration. Windage
+ * determines that one combination and nothing finer, and determines it
+ * weakly: see {@link LiftMomentCorrection} and
+ * {@link expectedTruingPrecision}. Such a fit is refused, with kind
+ * `ParametersNotIdentifiable`, when the windages cannot separate the
+ * correction from the zero offset (windages at one distance), when the
+ * confidence interval of the correction reaches a coefficient of zero,
+ * and when the estimate stops at the edge of what the tables or the
+ * gyroscopic stability of the projectile allow. The cant, the twist, the moments of inertia, the spin
+ * damping and the Magnus coefficients are taken as given.
+ *
  * The result is plain numbers and carries no record of where the
  * coefficient tables of the projectiles come from: see
  * {@link coefficientOrigins}, for each configuration's shot.
@@ -940,7 +957,8 @@ export function aerodynamicJump(spin: SpinProperties, conditions: MuzzleConditio
  * @throws {@link InvalidInputError} for invalid input or when the
  *   observations cannot determine the parameters (kind
  *   `ParametersNotIdentifiable`: too few observations, a parameter with no
- *   effect, or parameters the data cannot tell apart),
+ *   effect, parameters the data cannot tell apart, or a correction whose
+ *   interval reaches a coefficient of zero),
  *   {@link ConvergenceError} if the fit does not converge, and any error of
  *   {@link trajectory}.
  */
@@ -949,6 +967,115 @@ export function fitTruing(
   settings: TruingSettings,
 ): TruingResult {
   return call(() => wasm.fitTruing(configurations, settings));
+}
+
+/**
+ * The standard errors that the observations of the configurations would
+ * give the parameters of the settings, computed before any observation is
+ * used: the values of the observations are ignored, only their kinds,
+ * distances and uncertainties count. It is the fit of observations that
+ * equal the predictions of the shots as given. Experimental.
+ *
+ * Use it to see whether a planned set of observations can determine a
+ * correction at all. Windages determine the spin drift weakly: the whole
+ * drift of a rifle bullet at several hundred metres is of the size of the
+ * deflection by a crosswind of a few tenths of a metre per second.
+ *
+ * @param configurations - The shots and their observations.
+ * @param settings - Which parameters would be fitted and how.
+ * @returns The standard errors and correlations.
+ * @throws As {@link fitTruing}, except that nothing is refused for an
+ *   interval reaching a coefficient of zero.
+ */
+export function expectedTruingPrecision(
+  configurations: readonly TruingConfiguration[],
+  settings: TruingSettings,
+): ExpectedPrecision {
+  return call(() => wasm.expectedTruingPrecision(configurations, settings));
+}
+
+/** The fitted correction of a result and its estimate. */
+function fittedCorrection(result: TruingResult): { correction: LiftMomentCorrection; estimate: Estimate } {
+  const correction = result.liftMomentCorrection;
+  const index = result.parameters.findIndex(
+    (p) => p.kind === "liftForceScale" || p.kind === "overturningMomentScale" || p.kind === "centerOfGravityShift",
+  );
+  const estimate = result.estimates[index];
+  if (correction === undefined || estimate === undefined) {
+    throw new InvalidInputError(
+      { kind: "InvalidInput" },
+      "invalid input: the result is not that of a fit with a correction of the lift-to-moment ratio (liftMomentCorrection)",
+    );
+  }
+  return { correction, estimate };
+}
+
+/**
+ * `spin` with the fitted correction of the lift-to-moment ratio of
+ * `result` applied to the table that carries it. Experimental.
+ *
+ * The corrected table is the one with which the fit computed its last
+ * trajectories. For a scale factor it has the points and the
+ * interpolation of the carrier's table with every value multiplied by the
+ * factor; for a shift of the centre of gravity it is C_Mα + Δ C_Nα on the
+ * Mach interval that the two tables have in common. It keeps its
+ * `origin`: a borrowed table is still borrowed and an estimated one still
+ * estimated. It is marked `fitted: true` in addition, and the results
+ * computed with it list the coefficient under `fitted`
+ * ({@link CoefficientOrigins}). Every other property of `spin` is
+ * returned as it is.
+ *
+ * The fit has determined one factor on the ratio of the two coefficients;
+ * that it is this table which was in error is your attribution
+ * ({@link LiftMomentCorrection}).
+ *
+ * @param spin - The spin properties of the projectile that was fitted.
+ * @param result - The result of {@link fitTruing} with a
+ *   `liftMomentCorrection`.
+ * @returns The corrected spin properties.
+ * @throws {@link InvalidInputError} if no correction was fitted or `spin`
+ *   lacks the carrier's table, and any error of building the corrected
+ *   table.
+ */
+export function correctedSpinProperties(spin: SpinProperties, result: TruingResult): SpinProperties {
+  const { correction, estimate } = fittedCorrection(result);
+  const corrected = call(() => wasm.correctedCoefficientTable(spin, correction, estimate.value)) as {
+    readonly coefficient: "liftForce" | "overturningMoment";
+    readonly table: CoefficientTable;
+  };
+  return { ...spin, [corrected.coefficient]: corrected.table };
+}
+
+/**
+ * The uncertainty of the corrected table that the fit reports, as terms
+ * for an {@link UncertaintyAnalysis} (`coefficientUncertainties`), to be
+ * used with the table of {@link correctedSpinProperties}. Experimental.
+ *
+ * It is one term on the carrier's table, fully correlated across Mach
+ * number, with a normal deviate: for a scale factor k with standard error
+ * SE a relative term of SE/k; for a shift of the centre of gravity the
+ * term of {@link shiftUncertainty} for the correction's normal force
+ * table.
+ *
+ * It is the uncertainty of the **ratio** of the two coefficients as the
+ * observations determine it, placed on the table that carries the
+ * correction. It takes the place of a term you had on that table for how
+ * well the table as a whole fits the projectile; terms for the scatter of
+ * the table from one Mach number to the next stay. An error common to
+ * both tables does not move the drift and is untouched by the fit: where
+ * a quantity depends on one table alone, add a term shared by both. The
+ * correlations with the other fitted parameters are not in it. The
+ * standard error is that of the linearised fit, conditional on everything
+ * that was not fitted.
+ *
+ * @param result - The result of {@link fitTruing} with a
+ *   `liftMomentCorrection`.
+ * @returns The terms (one).
+ * @throws {@link InvalidInputError} if no correction was fitted.
+ */
+export function truedCoefficientUncertainties(result: TruingResult): CoefficientTerm[] {
+  const { correction, estimate } = fittedCorrection(result);
+  return call(() => wasm.truedCoefficientUncertainties(correction, estimate.value, estimate.standardError));
 }
 
 /**

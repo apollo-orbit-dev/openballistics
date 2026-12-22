@@ -34,7 +34,9 @@ use crate::input::OriginValue;
 /// Which coefficient tables behind a result are not the caller's own
 /// numbers: an object with the lists `borrowed` and `estimated` of
 /// coefficient names. Both lists are always present, and empty when every
-/// table is the caller's own.
+/// table is the caller's own. A third list, `fitted`, names the
+/// coefficients whose table a fit to observations has corrected; it is
+/// left out when there is none.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CoefficientOriginsOutput(pub CoefficientOrigins);
 
@@ -49,9 +51,14 @@ impl Serialize for CoefficientOriginsOutput {
                 })
                 .collect::<Result<Vec<_>, _>>()
         };
-        let mut object = serializer.serialize_struct("CoefficientOrigins", 2)?;
+        let fitted = names(&mut self.0.fitted())?;
+        let fields = if fitted.is_empty() { 2 } else { 3 };
+        let mut object = serializer.serialize_struct("CoefficientOrigins", fields)?;
         object.serialize_field("borrowed", &names(&mut self.0.borrowed())?)?;
         object.serialize_field("estimated", &names(&mut self.0.estimated())?)?;
+        if !fitted.is_empty() {
+            object.serialize_field("fitted", &fitted)?;
+        }
         object.end()
     }
 }
@@ -659,11 +666,15 @@ pub struct Spin73CoefficientTableOutput {
     /// Where the numbers come from; left out for the caller's own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<OriginValue>,
+    /// Whether a fit to observations has corrected the table; left out
+    /// when not.
+    #[serde(skip_serializing_if = "core::ops::Not::not")]
+    pub fitted: bool,
 }
 
 impl Spin73CoefficientTableOutput {
-    /// The object for a core table: its points, its interpolation and its
-    /// origin.
+    /// The object for a core table: its points, its interpolation, its
+    /// origin and whether it is fitted.
     ///
     /// # Errors
     ///
@@ -678,6 +689,7 @@ impl Spin73CoefficientTableOutput {
                 _ => return Err(BindingError::Unsupported("interpolation method")),
             },
             origin: OriginValue::of_table(table)?,
+            fitted: table.is_fitted(),
         })
     }
 }

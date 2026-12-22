@@ -60,7 +60,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   there is one. Serialized tables and records written before the mark
   existed read as not fitted, and a table or record without the mark
   serializes as before.
-- Example `trued_spin_drift` (`openballistics-data`): a correction fitted to synthetic
+- JavaScript and TypeScript: the settings `liftMomentCorrection`,
+  `windageOffset`, `crosswindUncertainties` and `earthRotationRequired` of
+  `fitTruing`; the fitted parameter kinds `liftForceScale`,
+  `overturningMomentScale`, `centerOfGravityShift`, `windageOffset` and
+  `crosswind`; `priorResiduals` and `liftMomentCorrection` on the result;
+  `expectedTruingPrecision`, `correctedSpinProperties` and
+  `truedCoefficientUncertainties`; `fitted` on a coefficient table and,
+  when a table is fitted, on `coefficientOrigins`.
+- Examples `trued_spin_drift` (`openballistics-data`) and
+  `trued-spin-drift` (TypeScript): a correction fitted to synthetic
   windages of an illustrative bullet with borrowed coefficients, with the
   precision the observations can give, a fit that is refused, and the band
   of the windage before and after.
