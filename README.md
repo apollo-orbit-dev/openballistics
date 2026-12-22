@@ -496,13 +496,19 @@ the same nodes. Every node names its rounds, so other choices can be
 applied to them.
 
 The caliber .50 nodes are therefore biased by yaw: C_Mα low and C_Lα
-high. Only a bound can be stated, from the extreme ordinates of the
-report's plots of the cubic coefficients and the yaw of the rounds used:
-at most 0.16 in C_Mα (at most 5.1 % of a node) and at most 0.21 in C_Lα,
-which is up to 13.7 % of a node because C_Lα is the smaller number. The
-bound is not an estimate and the actual bias is not known, but the
-caliber .50 C_Lα nodes that contain rounds above about 3° of yaw (seven of
-the twenty-four) can be several percent too high.
+high. The size of the bias is not known. It can be bounded only on the
+assumption that the report's cubic yaw model holds, with cubic
+coefficients no larger than the extreme ordinates of the report's plots:
+at most 0.16 in C_Mα (at most 5.1 % of a node). For C_Lα the report does
+not say which squared yaw belongs to a range value, so the figure
+depends on that choice as well: at most 0.21 (up to 13.7 % of a node,
+because C_Lα is the smaller number) if it is the effective squared yaw
+used for the moment, and at most 0.29 (up to 17.2 %) with the largest of
+five squared yaws that can be formed from the printed yaw amplitudes of
+each round; `YawReduction::RangeValuesBelow` lists them. In plain terms,
+the caliber .50 C_Lα nodes that contain rounds above about 3° of yaw
+(seven of the twenty-four) can be several percent too high, and the worst
+of them possibly more than ten percent.
 `CoefficientNode::largest_total_yaw` gives the largest yaw of a node's
 rounds, so that such nodes can be left out.
 

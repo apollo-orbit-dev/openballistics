@@ -15,7 +15,8 @@
 //! characteristics against values printed elsewhere.
 //!
 //! Origin of the expected values: the counts and sums of `expected` come
-//! from an independent script (see that file); the individual cells below
+//! from a computation independent of this crate (see that file); the
+//! individual cells below
 //! were typed from the tables of the reports, with the table and round
 //! named beside each; the relations are those that hold between the
 //! printed columns by the definitions in the reports' lists of symbols.
@@ -598,9 +599,22 @@ fn tracer_drag_rounds_are_as_printed() {
 ///     δCG + δCP_N + δC_Mα/(N − δN) + C_Mα δN/(N (N − δN)),
 ///     at most 0.021; the worst residual is 0.0076.
 /// - S_g = (φ′_F + φ′_S)²/(4 φ′_F φ′_S), from the linear theory
-///   (P = φ′_F + φ′_S, M = φ′_F φ′_S, S_g = P²/4M): within 0.02
-///   (BRL-MR-3733, worst 0.0197) and 0.04 (the other two, worst 0.0199
-///   and 0.0352); φ′_S has two significant digits.
+///   (P = φ′_F + φ′_S, M = φ′_F φ′_S, S_g = P²/4M). Write
+///   s(F, S) = (F + S)²/(4 F S). Its derivatives are
+///   ∂s/∂F = (F + S)(F − S)/(4 F² S) and ∂s/∂S = −(F + S)(F − S)/(4 F S²),
+///   so while F > S > 0 it increases with F and decreases with S, and
+///   over the box of the two rounded frequencies it is largest at
+///   (φ′_F + δφ′_F, φ′_S − δφ′_S) and smallest at
+///   (φ′_F − δφ′_F, φ′_S + δφ′_S). The residual s − S_g is therefore at
+///   most δS_g plus the larger of the two changes of s from the printed
+///   point to those corners (the test checks that the box stays in
+///   F > S > 0). φ′_S has only two significant digits, which makes this
+///   the loosest relation: for round 16222 of the M855 (Table 5: S_g
+///   2.49, φ′_F .0213, φ′_S .0027), s = 0.0240²/(4 × .0213 × .0027) =
+///   2.5039, at the upper corner 0.0240²/(4 × .02135 × .00265) = 2.5452,
+///   and the bound is 0.005 + 0.0413 = 0.0463. The largest bounds are
+///   0.029 (BRL-MR-3733), 0.033 (BRL-MR-3810) and 0.047 (BRL-MR-3476);
+///   the worst residuals are 0.0197, 0.0199 and 0.0352.
 /// - φ′_F + φ′_S = (I_x/I_y) × spin, where the spin p d/V is printed.
 ///   With r = I_x/I_y of Table 1, the residual φ′_F + φ′_S − r p is at
 ///   most δφ′_F + δφ′_S + r δp + (p + δp) δr, where
@@ -614,12 +628,19 @@ fn tracer_drag_rounds_are_as_printed() {
 ///   (round 18898).
 ///
 /// The worst residuals and the numbers of rows each relation covers were
-/// found by the independent script. Two limits of an earlier form of
-/// this test that are tighter than the rounding bounds, 0.01 calibre for
-/// the centre of pressure of BRL-MR-3733 and 1.5e-4 for its spin
-/// relation, are kept as well: the printed tables meet them, although
-/// rounding alone would not guarantee it, and a changed cell that moves
-/// a residual past them should be looked at.
+/// computed independently of this crate in exact rational arithmetic
+/// from the printed tables.
+///
+/// These relations catch gross errors only. The bounds are several
+/// units of the last printed place wide, so a cell that is wrong by one
+/// unit of its last place usually passes. Changing one cell of a covered
+/// row and testing the centre-of-pressure relation again (the same
+/// independent computation, over the 87 covered rows and both signs, 174
+/// cases): an error of 0.1 in C_Mα, C_Lα or CP_N is noticed in all 174;
+/// an error of 0.01 in CP_N in 29, in C_Lα in 5 and in C_Mα in none; an
+/// error of 0.01 in C_D in 5 and of 0.001 in none. The last digit of
+/// every cell is carried by the tests of the cells and of the column
+/// sums, not by this one.
 #[test]
 fn printed_columns_are_consistent_with_each_other() {
     // δCG: Table 1 of each report prints the centre of gravity to 0.01.
@@ -630,14 +651,11 @@ fn printed_columns_are_consistent_with_each_other() {
         // The largest rounding bound of the centre-of-pressure relation
         // that the comment above states for the report.
         largest_pressure_bound: f64,
-        // A limit tighter than the rounding bound that the printed
-        // tables meet (BRL-MR-3733 only).
-        pressure_limit: Option<f64>,
-        stability_tolerance: f64,
+        // The same for the gyroscopic stability relation.
+        largest_stability_bound: f64,
         // (δI_x, δI_y) of Table 1 in g·cm², where a spin is printed.
         inertia_resolution: (f64, f64),
         largest_spin_bound: f64,
-        spin_limit: Option<f64>,
         rows: (usize, usize, usize),
     }
     let case = |projectile, report: u16, rows| Case {
@@ -648,15 +666,17 @@ fn printed_columns_are_consistent_with_each_other() {
             3810 => 0.049,
             _ => 0.043,
         },
-        pressure_limit: (report == 3733).then_some(0.01),
-        stability_tolerance: if report == 3733 { 0.02 } else { 0.04 },
+        largest_stability_bound: match report {
+            3733 => 0.029,
+            3810 => 0.033,
+            _ => 0.047,
+        },
         inertia_resolution: if report == 3733 {
             (0.0005, 0.005)
         } else {
             (0.005, 0.05)
         },
         largest_spin_bound: if report == 3733 { 2.1e-4 } else { 2.0e-4 },
-        spin_limit: (report == 3733).then_some(1.5e-4),
         rows,
     };
     let cases = [
@@ -720,24 +740,29 @@ fn printed_columns_are_consistent_with_each_other() {
                     residual.abs() <= bound,
                     "{label}: centre of pressure residual {residual}, bound {bound}"
                 );
-                if let Some(limit) = case.pressure_limit {
-                    assert!(
-                        residual.abs() <= limit,
-                        "{label}: centre of pressure residual {residual}"
-                    );
-                }
                 rows.0 += 1;
             }
             if let (Some(fast), Some(slow)) = (
                 round.fast_frequency().printed(),
                 round.slow_frequency().printed(),
             ) {
-                if let Some(stability) = round.gyroscopic_stability().value() {
-                    let sum = fast.value() + slow.value();
-                    let residual = sum * sum / (4.0 * fast.value() * slow.value()) - stability;
+                if let Some(stability) = round.gyroscopic_stability().printed() {
+                    let factor =
+                        |fast: f64, slow: f64| (fast + slow) * (fast + slow) / (4.0 * fast * slow);
+                    let (f, s) = (fast.value(), slow.value());
+                    let (df, ds) = (fast.resolution(), slow.resolution());
+                    assert!(s - ds > 0.0 && f - df > s + ds, "{label}: frequencies");
+                    let printed = factor(f, s);
+                    let bound = stability.resolution()
+                        + (factor(f + df, s - ds) - printed).max(printed - factor(f - df, s + ds));
+                    let residual = printed - stability.value();
                     assert!(
-                        residual.abs() <= case.stability_tolerance,
-                        "{label}: S_g residual {residual}"
+                        bound <= case.largest_stability_bound,
+                        "{label}: S_g bound {bound}"
+                    );
+                    assert!(
+                        residual.abs() <= bound,
+                        "{label}: S_g residual {residual}, bound {bound}"
                     );
                     rows.1 += 1;
                 }
@@ -755,9 +780,6 @@ fn printed_columns_are_consistent_with_each_other() {
                         residual.abs() <= bound,
                         "{label}: spin residual {residual}, bound {bound}"
                     );
-                    if let Some(limit) = case.spin_limit {
-                        assert!(residual.abs() <= limit, "{label}: spin residual {residual}");
-                    }
                     rows.2 += 1;
                 }
             }
@@ -780,6 +802,16 @@ fn printed_columns_are_consistent_with_each_other() {
             .center_of_gravity_calibers(),
         1.79
     );
+    // The bound written out above for round 16222.
+    let printed: f64 = 0.0240 * 0.0240 / (4.0 * 0.0213 * 0.0027);
+    let corner: f64 = 0.0240 * 0.0240 / (4.0 * 0.02135 * 0.00265);
+    assert!((printed - 2.5039).abs() < 5e-5);
+    assert!((corner - 2.5452).abs() < 5e-5);
+    assert!((0.005 + corner - printed - 0.0463).abs() < 5e-5);
+    let m855 = round(BallM855, "16222");
+    assert_eq!(m855.gyroscopic_stability().value(), Some(2.49));
+    assert_eq!(m855.fast_frequency().value(), Some(0.0213));
+    assert_eq!(m855.slow_frequency().value(), Some(0.0027));
     // The bound written out above for the M118 and a spin of 0.2.
     let ratio: f64 = 0.716 / 6.78;
     let ratio_resolution = 0.7165 / 6.775 - ratio;
@@ -906,7 +938,8 @@ fn the_168_grain_bullet_matches_the_values_printed_in_english_units() {
 
 /// BRL-MR-3476 Table 8 (p. 55) prints k_t² − k_a² = (I_y − I_x)/(m d²) as
 /// .77 for the M855 and 1.35 for the M856. From Table 1 the values are
-/// 0.7683 and 1.3443 (independent script). The second differs from the
+/// 0.7683 and 1.3443 (computed independently of this crate in exact
+/// rational arithmetic). The second differs from the
 /// printed 1.35 by 0.0057, a little more than half a unit of the printed
 /// place: the tolerance is that half unit plus the rounding that the
 /// printed Table 1 values allow (mass to 0.005 g, diameter to 0.005 mm

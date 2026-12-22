@@ -1513,12 +1513,18 @@ export interface BySpeedRegime {
  *   its cubic coefficients as plots only. The limit of 6 degrees is a
  *   choice of this library, not a number from the report; it was chosen
  *   because the report's tables have no round between 5.00 and 7.34
- *   degrees. The values are biased: C_Mα low by at most 0.16 (at most
- *   5.1 % of a node), C_Lα high by at most 0.21, which is up to 13.7 % of
- *   a node. These are bounds from the extreme ordinates of the report's
- *   plots, not estimates, but the caliber .50 C_Lα nodes that contain
- *   rounds above about 3 degrees can be several percent too high; use
- *   `largestTotalYaw` of a node to leave such nodes out.
+ *   degrees. The values are biased, C_Mα low and C_Lα high, by an
+ *   amount that is not known. Assuming the report's cubic yaw model, with
+ *   cubic coefficients no larger than the extreme ordinates of its plots:
+ *   C_Mα is low by at most 0.16 (at most 5.1 % of a node). For C_Lα the
+ *   report does not say which squared yaw belongs to a range value, so
+ *   the figure depends on that too: at most 0.21 (up to 13.7 % of a node)
+ *   with the effective squared yaw used for the moment, and at most 0.29
+ *   (up to 17.2 %) with the largest of five squared yaws formed from the
+ *   printed yaw amplitudes of each round. The caliber .50 C_Lα nodes that
+ *   contain rounds above about 3 degrees can be several percent too high,
+ *   the worst possibly more than ten percent; use `largestTotalYaw` of a
+ *   node to leave such nodes out.
  */
 export type ReferenceYawReduction =
   | {
@@ -1535,8 +1541,9 @@ export type ReferenceYawReduction =
  *
  * Two numbers in the forming of nodes are choices of this library and
  * are printed in no report: `repeatShotMachWidth` (0.05) and, for the
- * caliber .50 projectiles, the limit of 6 degrees of total yaw above
- * which a round is left out ({@link ReferenceYawReduction}). Each node
+ * caliber .50 projectiles, the limit of 6 degrees of total yaw: only
+ * rounds below it are used, so a round at exactly 6 degrees or more is
+ * left out ({@link ReferenceYawReduction}). Each node
  * names its rounds, so other choices can be applied to the rounds.
  */
 export interface ReferenceNode {

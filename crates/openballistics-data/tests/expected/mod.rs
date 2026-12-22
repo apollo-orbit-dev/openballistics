@@ -7,15 +7,14 @@
 //! Expected values for the tests of this crate.
 //!
 //! Every number in this file was computed from the printed tables of the
-//! three reports by a script that is independent of this crate: it parses
-//! the transcribed tables with its own reader, works in exact rational
-//! arithmetic and shares no code with the library or with the program
-//! that writes the library's tables. It starts from the same
-//! transcription of the reports as that program, so it guards the
-//! conversion and the arithmetic, not the reading of the reports; that
-//! is covered by the cells typed from the tables in the tests. Each
-//! value is the double nearest the exact result. Nothing here was
-//! produced by running the crate.
+//! three reports independently of this crate, in exact rational
+//! arithmetic, by a computation that shares no code with the library or
+//! with the conversion that produced the library's tables. It starts
+//! from the same transcription of the reports as that conversion, so it
+//! guards the conversion and the arithmetic, not the reading of the
+//! reports; that is covered by the cells typed from the tables in the
+//! tests. Each value is the double nearest the exact result. Nothing
+//! here was produced by running the crate.
 //!
 //! Keep it so. The library's tables are transcribed from the report pages
 //! that their headers cite; a change to a table must be checked against
@@ -4340,3 +4339,167 @@ pub const YAW_BIAS_BOUNDS: &[(&str, &str, f64, f64, f64, f64)] = &[
         0.00750549991231806,
     ),
 ];
+
+/// The caliber .50 lift force nodes with the largest, round by round, of
+/// five squared yaws formed from the printed amplitudes: K_F² + K_S², the
+/// effective squared yaw (for the two rounds above, their bound),
+/// 2 K_F² + K_S², K_F² + 2 K_S² and (K_F + K_S)². `(projectile, node Mach
+/// number, largest of these over the rounds of the node, 20 times it,
+/// that divided by the node value)`.
+pub const LIFT_BIAS_BOUNDS_LARGEST_SQUARED_YAW: &[(&str, f64, f64, f64, f64)] = &[
+    (
+        "Ball, M33",
+        0.551,
+        0.00635209,
+        0.1270418,
+        0.07607293413173653,
+    ),
+    (
+        "Ball, M33",
+        0.888,
+        0.00446883,
+        0.0893766,
+        0.062067083333333335,
+    ),
+    (
+        "Ball, M33",
+        1.011,
+        0.00524176,
+        0.1048352,
+        0.06897052631578947,
+    ),
+    (
+        "Ball, M33",
+        1.158,
+        0.00292681,
+        0.0585362,
+        0.03270178770949721,
+    ),
+    (
+        "Ball, M33",
+        1.222,
+        0.00180867,
+        0.0361734,
+        0.01913936507936508,
+    ),
+    (
+        "Ball, M33",
+        1.475,
+        0.00450241,
+        0.0900482,
+        0.04371271844660194,
+    ),
+    (
+        "Ball, M33",
+        1.9625,
+        0.00719104,
+        0.1438208,
+        0.06094101694915254,
+    ),
+    (
+        "Ball, M33",
+        2.5795,
+        0.00378225,
+        0.075645,
+        0.0328177874186551,
+    ),
+    (
+        "Ball, M33",
+        2.653,
+        0.00156025,
+        0.031205,
+        0.014119909502262443,
+    ),
+    ("API, M8", 0.799, 0.00982081, 0.1964162, 0.1402972857142857),
+    (
+        "API, M8",
+        0.8945,
+        0.01106704,
+        0.2213408,
+        0.15160328767123288,
+    ),
+    ("API, M8", 0.976, 0.00388129, 0.0776258, 0.05008116129032258),
+    (
+        "API, M8",
+        1.1483333333333334,
+        0.01452025,
+        0.290405,
+        0.17183727810650887,
+    ),
+    (
+        "API, M8",
+        1.498,
+        0.00195364,
+        0.0390728,
+        0.017560808988764044,
+    ),
+    ("API, M8", 1.926, 0.001444, 0.02888, 0.012394849785407726),
+    (
+        "API, M8",
+        2.6398,
+        0.01240996,
+        0.2481992,
+        0.09983877715205149,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        0.819,
+        0.00379456,
+        0.0758912,
+        0.05233875862068966,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        1.075,
+        0.00294006,
+        0.0588012,
+        0.03793625806451613,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        1.134,
+        0.00156504,
+        0.0313008,
+        0.020325194805194804,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        1.362,
+        0.00233289,
+        0.0466578,
+        0.022218,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        1.42,
+        0.00085571,
+        0.0171142,
+        0.010248023952095809,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        1.855,
+        0.00054001,
+        0.0108002,
+        0.004029925373134328,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        1.9615,
+        0.001936,
+        0.03872,
+        0.016234800838574422,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        2.309,
+        0.00133225,
+        0.026645,
+        0.011948430493273543,
+    ),
+];
+
+/// Of the rounds used in the caliber .50 nodes, how many have an
+/// effective squared yaw, a 2 K_F² + K_S² or a K_F² + 2 K_S² larger than
+/// (K_F + K_S)²: `(rounds used, effective, 2 K_F² + K_S², K_F² + 2 K_S²)`.
+pub const ROUNDS_EXCEEDING_SQUARED_AMPLITUDE_SUM: (usize, usize, usize, usize) = (44, 2, 2, 12);

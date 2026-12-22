@@ -110,33 +110,57 @@ pub enum YawReduction {
     /// off here. The values of the nodes are therefore biased: C_Mα low
     /// and C_Lα high.
     ///
-    /// Only a bound can be stated. It is the extreme ordinate of the
-    /// figure, 15 or 20, times the effective squared yaw δ_e² of the round
-    /// ([`Round::effective_squared_yaw`]; the report does not print which
-    /// squared-yaw parameter pairs with a range value of C_Lα, and δ_e² is
-    /// used for both). The largest δ_e² of the rounds used is 0.0070 for
-    /// the Ball M33, 0.0104 for the API M8 and 0.0024 for the APIT M20.
-    /// For two rounds of the API M8 that are used, 18875 and 18874, δ_e²
-    /// cannot be formed because the last digit of their φ′_S is not
-    /// legible; whatever that digit is, their δ_e² is at most 0.0083 and
-    /// 0.0008, below the largest of the other rounds, so the bound holds
-    /// for them too.
+    /// The size of the bias can only be bounded, and only on two
+    /// conditions: that the report's cubic model holds (a coefficient
+    /// linear in a squared yaw, with a cubic coefficient no larger than
+    /// the extreme ordinate of its plot, 15 or 20), and that the squared
+    /// yaw that belongs to a range value is known. The bound of a round is
+    /// the extreme ordinate times that squared yaw.
     ///
-    /// - C_Mα: low by at most 0.16, which is at most 5.1 % of the value
-    ///   of any node.
-    /// - C_Lα: high by at most 0.21, which is up to 13.7 % of the value
-    ///   of a node, because C_Lα is the smaller number. For the seven
-    ///   nodes that contain a round of more than 3 degrees the bound is
-    ///   3.6 to 13.7 % of the node (worst: the API M8 nodes at Mach 0.89
-    ///   and 1.15, with rounds of 4.4 and 5.0 degrees); for the other
-    ///   seventeen it is at most 3.3 %.
+    /// **C_Mα.** The squared yaw of a range value of the overturning
+    /// moment is the effective squared yaw δ_e²
+    /// ([`Round::effective_squared_yaw`]; the report's Eq. (8), and R. L.
+    /// McCoy, *Modern Exterior Ballistics*, Ch. 13, (13.16)–(13.17)). The
+    /// largest δ_e² of the rounds used is 0.0070 for the Ball M33, 0.0104
+    /// for the API M8 and 0.0024 for the APIT M20. For two rounds of the
+    /// API M8 that are used, 18875 and 18874, δ_e² cannot be formed
+    /// because the last digit of their φ′_S is not legible; whatever that
+    /// digit is, their δ_e² is at most 0.0083 and 0.0008, below the
+    /// largest of the other rounds. On the two conditions, C_Mα of a node
+    /// is low by at most 0.16, which is at most 5.1 % of the value of any
+    /// node.
     ///
-    /// These are bounds from the extreme ordinates, not estimates: the
-    /// actual coefficients are not known to this crate, and the actual
-    /// bias is smaller where C_2 or a_2 is smaller than the extreme. But
-    /// the caliber .50 C_Lα nodes that contain rounds above about 3
-    /// degrees can be several percent too high.
-    /// [`CoefficientNode::largest_total_yaw`] and
+    /// **C_Lα.** The report does not print which squared yaw belongs to a
+    /// range value of the lift force coefficient, so two figures are
+    /// given, neither of them a measurement:
+    ///
+    /// - If it is δ_e², as for the moment: high by at most 0.21, which is
+    ///   up to 13.7 % of a node, because C_Lα is the smaller number. For
+    ///   the seven nodes that contain a round of more than 3 degrees that
+    ///   is 3.6 to 13.7 % of the node; for the other seventeen at most
+    ///   3.3 %.
+    /// - With the largest, round by round, of five squared yaws that can
+    ///   be formed from the printed amplitudes: the mean squared yaw
+    ///   K_F² + K_S², δ_e², 2 K_F² + K_S², K_F² + 2 K_S², and
+    ///   (K_F + K_S)², the square of the largest yaw that a motion of two
+    ///   modes of these amplitudes reaches: high by at most 0.29, which is
+    ///   up to 17.2 % of a node (the API M8 node at Mach 1.15, with a
+    ///   round of 5.0 degrees). For the seven nodes with a round of more
+    ///   than 3 degrees that is 6.0 to 17.2 %; for the other seventeen at
+    ///   most 6.3 %. (K_F + K_S)² is never less than the mean squared
+    ///   yaw and is the largest of the five for most rounds, but it is
+    ///   not an upper limit of the other three, which exceed it for
+    ///   some rounds; hence the largest of the five is taken. The
+    ///   last three need no frequency, so rounds 18875 and 18874 are
+    ///   included without assumption. A squared-yaw parameter of another
+    ///   form is not covered by this figure.
+    ///
+    /// The actual cubic coefficients are not known to this crate; where
+    /// they are smaller than the extreme ordinate the bias is smaller.
+    /// The plain consequence: the caliber .50 C_Lα nodes that contain
+    /// rounds above about 3 degrees can be several percent too high, and
+    /// those of the API M8 near Mach 0.8 to 1.15 possibly more than ten
+    /// percent. [`CoefficientNode::largest_total_yaw`] and
     /// [`CoefficientNode::largest_effective_squared_yaw`] say how large
     /// the yaw of a node was, so that a caller can leave such nodes out.
     RangeValuesBelow {
