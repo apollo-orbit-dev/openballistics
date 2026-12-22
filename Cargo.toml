@@ -1,6 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["crates/openballistics", "crates/openballistics-wasm"]
+members = [
+    "crates/openballistics",
+    "crates/openballistics-data",
+    "crates/openballistics-wasm",
+]
 
 [workspace.package]
 version = "0.8.0"

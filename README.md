@@ -101,6 +101,12 @@ source and every numerical step under error control.
   an axisymmetric body built from straight and circular-arc profile
   segments, with inserts of other densities (core, penetrator, polymer
   tip) and cavities.
+- Reference projectile data (the separate crate `openballistics-data`):
+  the spark-range measurements of eleven 7.62 mm, caliber .50 and 5.56 mm
+  projectiles from three public reports of the US Army Ballistic Research
+  Laboratory, round by round as printed, with the measured mass
+  properties and tables of the overturning moment and lift force
+  coefficients at the tested Mach numbers.
 - Atmospheres (`openballistics::atmosphere`): the U.S. Standard Atmosphere,
   1976 (identical to the ICAO standard atmosphere to 32 km); a site
   atmosphere from measured station pressure, temperature and humidity (or
@@ -129,6 +135,14 @@ openballistics = { git = "https://github.com/apollo-orbit-dev/openballistics" }
 
 Features: `std` (default), `serde`, and `six-dof` (the six-degree-of-freedom
 model, off by default).
+
+The reference projectile data are a separate crate in the same repository,
+`openballistics-data` (features `std`, the default, and `serde`):
+
+```toml
+[dependencies]
+openballistics-data = { git = "https://github.com/apollo-orbit-dev/openballistics" }
+```
 
 ### JavaScript and TypeScript
 
@@ -412,6 +426,84 @@ cylinder, boattail or flare), and `MassProperties::scaled_to_mass` rescales
 a result to a weighed mass, which is exact when the ratios between the
 parts' densities are right.
 
+### Reference projectile data
+
+The crate `openballistics-data` holds the measurements of three reports by
+R. L. McCoy of the US Army Ballistic Research Laboratory, all approved for
+public release: *The Aerodynamic Characteristics of 7.62mm Match Bullets*
+(BRL-MR-3733, 1988), *The Aerodynamic Characteristics of .50 Ball, M33, API,
+M8, and APIT, M20 Ammunition* (BRL-MR-3810, 1990) and *Aerodynamic and
+Flight Dynamic Characteristics of the New Family of 5.56mm NATO Ammunition*
+(BRL-MR-3476, 1985). Projectiles are named as the reports print them.
+There are three levels:
+
+- `ReferenceProjectile::rounds`: every round of the reports' tables as
+  printed (Mach number, yaw, aerodynamic coefficients, flight motion
+  parameters). A cell is a printed number with its number of decimals, a
+  cell the report leaves empty, or a cell that cannot be read in the
+  scanned report; nothing is filled in. Notes record damaged digits and
+  printed oddities.
+- `ReferenceProjectile::physical_characteristics`: the measured mass,
+  reference diameter, centre of gravity and moments of inertia, converted
+  exactly to SI units.
+- `ReferenceProjectile::nodes`, `coefficient_table` and `spin_properties`:
+  the overturning moment coefficient C_Mα and the lift force coefficient
+  C_Lα against Mach number, as "measured nodes". A node is a single round
+  or the arithmetic mean of repeat shots (rounds whose Mach numbers lie
+  within 0.05 of their neighbour), and reports how many rounds it holds,
+  which ones, and their lowest and highest values. Tables interpolate
+  linearly between the nodes and are not extrapolated.
+
+| Projectile | Report | Rounds | Nodes C_Mα / C_Lα | Mach range of the nodes (C_Mα) | Yaw treatment |
+|---|---|---|---|---|---|
+| M118 Match | BRL-MR-3733 | 11 | 5 / 4 | 0.80 to 2.19 | C_Mα reduced to zero yaw |
+| 190 Grain Sierra Matchking | BRL-MR-3733 | 12 | 8 / 7 | 0.66 to 2.21 | C_Mα reduced to zero yaw |
+| 168 Grain Sierra International | BRL-MR-3733 | 16 | 6 / 6 | 0.73 to 2.21 | C_Mα reduced to zero yaw |
+| Ball, M33 | BRL-MR-3810 | 16 | 10 / 9 | 0.55 to 2.65 | range values below 6° of yaw |
+| API, M8 | BRL-MR-3810 | 24 | 8 / 7 | 0.69 to 2.64 | range values below 6° of yaw |
+| APIT, M20 (Burnt Tracer) | BRL-MR-3810 | 12 | 10 / 8 | 0.71 to 2.31 | range values below 6° of yaw |
+| APIT, M20 (Live Tracer) | BRL-MR-3810 | 14 (drag only) | none | | |
+| Ball, SS-109 | BRL-MR-3476 | 12 | 5 / 4 | 0.74 to 2.63 | as printed |
+| Ball, M855 | BRL-MR-3476 | 7 | 5 / 5 | 0.67 to 2.72 | as printed |
+| Tracer, L110 | BRL-MR-3476 | 7 | 2 / 2 | 1.89 to 2.54 | as printed |
+| Tracer, M856 | BRL-MR-3476 | 9 | 5 / 4 | 0.76 to 2.57 | as printed |
+
+The yaw treatment differs because the reports do. BRL-MR-3733 prints the
+cubic overturning moment coefficient C_2 of each bullet, so each round's
+C_Mα is reduced to zero yaw, C_Mα0 = C_Mα − C_2 δ_e², before averaging;
+`Round::effective_squared_yaw` and `Round::zero_yaw_overturning_moment`
+give the two steps for every round. BRL-MR-3476 reports no significant
+dependence of C_Mα or C_Lα on yaw, so the printed values are used.
+BRL-MR-3810 found a dependence for both but gives its cubic coefficients
+as plots only, and no plot is read off: the nodes use the printed range
+values of the rounds below 6° of yaw and say so (`YawReduction`), with a
+bias of at most 0.16 in C_Mα and about 0.2 in C_Lα. C_Lα of BRL-MR-3733 is used
+as printed (no significant dependence reported). Every equation and its
+source are in the API documentation of the method concerned.
+
+These are measurements, and they scatter as measurements do: most nodes
+are single rounds, the tables follow that scatter, and they cover only the
+Mach numbers that were fired. Nothing is fitted, smoothed or estimated.
+**No trajectory model runs on these data alone.** The reports contain no
+spin damping coefficient, no Magnus force and no pitch damping force, and
+the crate offers no drag model. `spin_properties` gives the gyroscopic
+stability factor and the aerodynamic jump at once; for a trajectory the
+caller must supply, from another source:
+
+- for the modified point-mass model with the classical yaw of repose: a
+  zero-yaw drag model and the spin damping coefficient C_lp;
+- for the Bradley yaw of repose: also the Magnus force coefficient C_Npα;
+- for the Lieske–Reiter yaw of repose: also C_Npα and the Magnus moment
+  coefficient C_Mpα;
+- for the six-degree-of-freedom model: C_lp, C_Npα, the pitch damping
+  force and moment, C_Mpα, the yaw drag and the yaw term of the
+  overturning moment.
+
+The printed drag, Magnus moment and pitch damping values of each round are
+available from `rounds`, at the yaw of the round; the yaw drag
+coefficients that BRL-MR-3476 states (`yaw_drag_coefficient`) and C_2
+(`overturning_moment_cubic_coefficient`) are available as printed.
+
 ### Atmosphere
 
 The atmosphere supplies air density and speed of sound at each altitude.
@@ -544,6 +636,7 @@ cargo run --example truing
 cargo run --example hit_probability
 cargo run --example drag_estimate
 cargo run --example mass_properties
+cargo run -p openballistics-data --example reference_data
 ```
 
 TypeScript examples are in [`examples/typescript`](examples/typescript),
@@ -622,6 +715,18 @@ serve `examples/typescript` and open `browser.html` to run it in a browser.
   are checked against the tables of the NIST Digital Library of
   Mathematical Functions, and doubling the number of nodes or panels
   changes nothing beyond rounding.
+- The reference projectile data are checked against the reports: the
+  number of rounds and the sum of every printed column of every table,
+  computed by a separately written program from the transcribed tables;
+  individual cells typed from the tables; the relations
+  that hold between printed columns (centre of pressure, gyroscopic
+  stability factor from the two frequencies, spin from the frequencies and
+  moments of inertia) within the rounding of the printed digits; the
+  squared yaws, reductions and nodes against exact rational arithmetic;
+  and the launch gyroscopic stability factors that BRL-MR-3810 states for
+  the Ball M33 and API M8 (1.8 and 1.9; the API M8 at its highest node,
+  Mach 2.640, since its launch Mach number of 2.642 is just above the
+  tested range).
 - The G1, Ingalls and small-sphere drag functions are integrated (by
   quadrature in the tests) into the Siacci space, time, inclination and
   altitude functions and compared with McCoy's G1 tables, the published
@@ -677,6 +782,13 @@ serve `examples/typescript` and open `browser.html` to run it in a browser.
   Carlo hit-probability intervals express sampling error only. A sampled
   input outside its valid range ends the analysis with an error; values
   are never clamped.
+- The reference projectile data are spark-range measurements at the Mach
+  numbers and yaw levels that were fired, with round-to-round scatter and
+  mostly one round per node; tables are not extrapolated beyond the
+  tested Mach numbers, five cells that cannot be read in the scanned
+  reports are given as illegible, and the caliber .50 nodes are not
+  reduced to zero yaw. They do not include a drag model, spin damping,
+  Magnus force or pitch damping tables.
 - Lead assumes a target moving across the line of sight at constant speed;
   motion toward or away from the shooter is not modelled. The
   powder-temperature relation is whatever the user supplies; interior

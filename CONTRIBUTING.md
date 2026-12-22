@@ -26,6 +26,10 @@ cargo test -p openballistics
 cargo test -p openballistics --no-default-features
 cargo test -p openballistics --no-default-features --features six-dof
 cargo clippy -p openballistics --all-targets -- -D warnings
+cargo test -p openballistics-data
+cargo test -p openballistics-data --no-default-features
+cargo test -p openballistics-data --all-features
+cargo clippy -p openballistics-data --all-targets -- -D warnings
 cargo doc --workspace --no-deps --all-features
 sh scripts/check-license-headers.sh
 cargo deny check
@@ -55,7 +59,8 @@ path.
 
 The version in `[workspace.package]` of the root `Cargo.toml` is the only
 place the version is set. After changing it, run
-`node scripts/sync-version.mjs` to copy it into the npm package.
+`node scripts/sync-version.mjs` to copy it into the npm package and into
+the version of `openballistics` that `openballistics-data` requires.
 
 ## Style
 

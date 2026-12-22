@@ -1,0 +1,675 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! The projectiles, their physical characteristics and the numbers the
+//! reports print for the dependence of drag and overturning moment on yaw.
+
+use alloc::vec::Vec;
+
+use openballistics::stability::{CoefficientTable, SpinProperties, Twist};
+use openballistics::units::{Angle, Length, Mass, MomentOfInertia};
+
+use crate::error::Error;
+use crate::node::{self, Coefficient, CoefficientNode, YawReduction};
+use crate::round::{Note, Printed, Round, TracerDragRound, power_of_ten};
+use crate::source::{self, Source};
+use crate::tables::{PhysicalRow, RawNote, brl_mr_3476, brl_mr_3733, brl_mr_3810};
+
+/// A projectile whose spark-range measurements are in this crate.
+///
+/// The names are those the reports print, used as plain identification of
+/// what was fired.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub enum ReferenceProjectile {
+    /// 7.62 mm M118 Match (Special Ball) bullet (BRL-MR-3733).
+    M118Match,
+    /// 7.62 mm 190 Grain Sierra Matchking bullet (BRL-MR-3733).
+    Sierra190Matchking,
+    /// 7.62 mm 168 Grain Sierra International bullet (BRL-MR-3733).
+    Sierra168International,
+    /// Caliber .50 Ball, M33 (BRL-MR-3810).
+    BallM33,
+    /// Caliber .50 API, M8 (BRL-MR-3810).
+    ApiM8,
+    /// Caliber .50 APIT, M20 with the tracer burnt out (BRL-MR-3810): the
+    /// rounds of the spark-range tables.
+    ApitM20BurntTracer,
+    /// Caliber .50 APIT, M20 with a live tracer (BRL-MR-3810): physical
+    /// characteristics and tracer-on drag measurements only.
+    ApitM20LiveTracer,
+    /// 5.56 mm Ball, SS-109 (BRL-MR-3476).
+    BallSs109,
+    /// 5.56 mm Ball, M855 (BRL-MR-3476).
+    BallM855,
+    /// 5.56 mm Tracer, L110 (BRL-MR-3476).
+    TracerL110,
+    /// 5.56 mm Tracer, M856 (BRL-MR-3476).
+    TracerM856,
+}
+
+static M118_ROUNDS: [Round; 11] = Round::join(
+    ReferenceProjectile::M118Match,
+    &brl_mr_3733::TABLE_2,
+    &brl_mr_3733::TABLE_5,
+    0,
+);
+static SIERRA_190_ROUNDS: [Round; 12] = Round::join(
+    ReferenceProjectile::Sierra190Matchking,
+    &brl_mr_3733::TABLE_3,
+    &brl_mr_3733::TABLE_6,
+    0,
+);
+static SIERRA_168_ROUNDS: [Round; 16] = Round::join(
+    ReferenceProjectile::Sierra168International,
+    &brl_mr_3733::TABLE_4,
+    &brl_mr_3733::TABLE_7,
+    0,
+);
+static M33_ROUNDS: [Round; 16] = Round::join(
+    ReferenceProjectile::BallM33,
+    &brl_mr_3810::TABLE_2,
+    &brl_mr_3810::TABLE_5,
+    0,
+);
+static M8_ROUNDS: [Round; 24] = Round::join(
+    ReferenceProjectile::ApiM8,
+    &brl_mr_3810::TABLE_3,
+    &brl_mr_3810::TABLE_6,
+    0,
+);
+static M20_ROUNDS: [Round; 12] = Round::join(
+    ReferenceProjectile::ApitM20BurntTracer,
+    &brl_mr_3810::TABLE_4,
+    &brl_mr_3810::TABLE_7,
+    0,
+);
+static M20_TRACER_ROUNDS: [TracerDragRound; 14] =
+    TracerDragRound::from_table(&brl_mr_3810::TABLE_8);
+// BRL-MR-3476 prints two projectiles in each table, the type on the first
+// row of each group. The row ranges of the groups come from the tables
+// themselves; the lengths of the arrays are checked against them when the
+// crate is compiled.
+const SS109_ROWS: (&str, usize, usize) = same_rows(
+    brl_mr_3476::TABLE_3_GROUPS[0],
+    brl_mr_3476::TABLE_5_GROUPS[0],
+);
+const M855_ROWS: (&str, usize, usize) = same_rows(
+    brl_mr_3476::TABLE_3_GROUPS[1],
+    brl_mr_3476::TABLE_5_GROUPS[1],
+);
+const L110_ROWS: (&str, usize, usize) = same_rows(
+    brl_mr_3476::TABLE_4_GROUPS[0],
+    brl_mr_3476::TABLE_6_GROUPS[0],
+);
+const M856_ROWS: (&str, usize, usize) = same_rows(
+    brl_mr_3476::TABLE_4_GROUPS[1],
+    brl_mr_3476::TABLE_6_GROUPS[1],
+);
+
+/// The group of rows of a table of aerodynamic coefficients, checked when
+/// the crate is compiled to be the same rows as the group of the table of
+/// flight motion parameters.
+const fn same_rows(
+    aero: (&'static str, usize, usize),
+    motion: (&'static str, usize, usize),
+) -> (&'static str, usize, usize) {
+    assert!(aero.1 == motion.1 && aero.2 == motion.2);
+    aero
+}
+
+static SS109_ROUNDS: [Round; 12] = Round::join(
+    ReferenceProjectile::BallSs109,
+    &brl_mr_3476::TABLE_3,
+    &brl_mr_3476::TABLE_5,
+    SS109_ROWS.1,
+);
+static M855_ROUNDS: [Round; 7] = Round::join(
+    ReferenceProjectile::BallM855,
+    &brl_mr_3476::TABLE_3,
+    &brl_mr_3476::TABLE_5,
+    M855_ROWS.1,
+);
+static L110_ROUNDS: [Round; 7] = Round::join(
+    ReferenceProjectile::TracerL110,
+    &brl_mr_3476::TABLE_4,
+    &brl_mr_3476::TABLE_6,
+    L110_ROWS.1,
+);
+static M856_ROUNDS: [Round; 9] = Round::join(
+    ReferenceProjectile::TracerM856,
+    &brl_mr_3476::TABLE_4,
+    &brl_mr_3476::TABLE_6,
+    M856_ROWS.1,
+);
+const _: () = {
+    assert!(SS109_ROWS.2 - SS109_ROWS.1 == SS109_ROUNDS.len());
+    assert!(M855_ROWS.2 - M855_ROWS.1 == M855_ROUNDS.len());
+    assert!(L110_ROWS.2 - L110_ROWS.1 == L110_ROUNDS.len());
+    assert!(M856_ROWS.2 - M856_ROWS.1 == M856_ROUNDS.len());
+};
+
+/// Everything the crate holds for one projectile.
+struct Entry {
+    name: &'static str,
+    source: &'static Source,
+    physical: &'static PhysicalRow,
+    rounds: &'static [Round],
+    tracer_drag_rounds: &'static [TracerDragRound],
+    notes: &'static [RawNote],
+}
+
+impl ReferenceProjectile {
+    /// Every projectile of the crate, grouped by report.
+    #[must_use]
+    pub fn all() -> &'static [ReferenceProjectile] {
+        &[
+            Self::M118Match,
+            Self::Sierra190Matchking,
+            Self::Sierra168International,
+            Self::BallM33,
+            Self::ApiM8,
+            Self::ApitM20BurntTracer,
+            Self::ApitM20LiveTracer,
+            Self::BallSs109,
+            Self::BallM855,
+            Self::TracerL110,
+            Self::TracerM856,
+        ]
+    }
+
+    fn entry(self) -> Entry {
+        let [m118, sierra_190, sierra_168] = &brl_mr_3733::TABLE_1;
+        let [m33, m8, m20_live, m20_burnt] = &brl_mr_3810::TABLE_1;
+        let [ss109, m855, l110, m856] = &brl_mr_3476::TABLE_1;
+        let (name, source, physical, rounds, tracer_drag_rounds, notes): (
+            &'static str,
+            &'static Source,
+            &'static PhysicalRow,
+            &'static [Round],
+            &'static [TracerDragRound],
+            &'static [RawNote],
+        ) = match self {
+            Self::M118Match => (
+                "M118 Match",
+                &source::BRL_MR_3733,
+                m118,
+                &M118_ROUNDS,
+                &[],
+                &brl_mr_3733::NOTES,
+            ),
+            Self::Sierra190Matchking => (
+                "190 Grain Sierra Matchking",
+                &source::BRL_MR_3733,
+                sierra_190,
+                &SIERRA_190_ROUNDS,
+                &[],
+                &brl_mr_3733::NOTES,
+            ),
+            Self::Sierra168International => (
+                "168 Grain Sierra International",
+                &source::BRL_MR_3733,
+                sierra_168,
+                &SIERRA_168_ROUNDS,
+                &[],
+                &brl_mr_3733::NOTES,
+            ),
+            Self::BallM33 => (
+                "Ball, M33",
+                &source::BRL_MR_3810,
+                m33,
+                &M33_ROUNDS,
+                &[],
+                &brl_mr_3810::NOTES,
+            ),
+            Self::ApiM8 => (
+                "API, M8",
+                &source::BRL_MR_3810,
+                m8,
+                &M8_ROUNDS,
+                &[],
+                &brl_mr_3810::NOTES,
+            ),
+            Self::ApitM20BurntTracer => (
+                "APIT, M20 (Burnt Tracer)",
+                &source::BRL_MR_3810,
+                m20_burnt,
+                &M20_ROUNDS,
+                &[],
+                &brl_mr_3810::NOTES,
+            ),
+            Self::ApitM20LiveTracer => (
+                "APIT, M20 (Live Tracer)",
+                &source::BRL_MR_3810,
+                m20_live,
+                &[],
+                &M20_TRACER_ROUNDS,
+                &brl_mr_3810::NOTES,
+            ),
+            Self::BallSs109 => (
+                "Ball, SS-109",
+                &source::BRL_MR_3476,
+                ss109,
+                &SS109_ROUNDS,
+                &[],
+                &brl_mr_3476::NOTES,
+            ),
+            Self::BallM855 => (
+                "Ball, M855",
+                &source::BRL_MR_3476,
+                m855,
+                &M855_ROUNDS,
+                &[],
+                &brl_mr_3476::NOTES,
+            ),
+            Self::TracerL110 => (
+                "Tracer, L110",
+                &source::BRL_MR_3476,
+                l110,
+                &L110_ROUNDS,
+                &[],
+                &brl_mr_3476::NOTES,
+            ),
+            Self::TracerM856 => (
+                "Tracer, M856",
+                &source::BRL_MR_3476,
+                m856,
+                &M856_ROUNDS,
+                &[],
+                &brl_mr_3476::NOTES,
+            ),
+        };
+        Entry {
+            name,
+            source,
+            physical,
+            rounds,
+            tracer_drag_rounds,
+            notes,
+        }
+    }
+
+    /// The name of the projectile as its report prints it: the name of the
+    /// table of physical characteristics for the caliber .50 and 5.56 mm
+    /// projectiles (for example `Ball, M33`), and of the titles of the
+    /// tables of aerodynamic characteristics for the 7.62 mm bullets (for
+    /// example `168 Grain Sierra International`).
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        self.entry().name
+    }
+
+    /// The report the data of this projectile are taken from.
+    #[must_use]
+    pub fn source(&self) -> Source {
+        *self.entry().source
+    }
+
+    /// The measured physical characteristics: Table 1 of the report.
+    #[must_use]
+    pub fn physical_characteristics(&self) -> PhysicalCharacteristics {
+        let entry = self.entry();
+        let [diameter, mass, center_of_gravity, axial, transverse] =
+            entry.physical.cells.map(Printed::new);
+        PhysicalCharacteristics {
+            table_name: entry.physical.name,
+            diameter,
+            mass,
+            center_of_gravity,
+            axial,
+            transverse,
+        }
+    }
+
+    /// The rounds of the spark-range firings, in the printed order of the
+    /// report's tables (falling Mach number; in BRL-MR-3476 the three
+    /// rounds of an earlier firing follow the others). Empty for
+    /// [`ApitM20LiveTracer`](Self::ApitM20LiveTracer).
+    ///
+    /// Tables: BRL-MR-3733 Tables 2–7, pp. 52–57; BRL-MR-3810 Tables 2–7,
+    /// pp. 56–61; BRL-MR-3476 Tables 3–6, pp. 50–53.
+    #[must_use]
+    pub fn rounds(&self) -> &'static [Round] {
+        self.entry().rounds
+    }
+
+    /// The tracer-on drag measurements of BRL-MR-3810, Table 8, p. 62, for
+    /// [`ApitM20LiveTracer`](Self::ApitM20LiveTracer); empty for every
+    /// other projectile.
+    #[must_use]
+    pub fn tracer_drag_rounds(&self) -> &'static [TracerDragRound] {
+        self.entry().tracer_drag_rounds
+    }
+
+    pub(crate) fn raw_notes(self) -> impl Iterator<Item = &'static RawNote> {
+        let entry = self.entry();
+        let table_name = entry.physical.name;
+        entry
+            .notes
+            .iter()
+            .filter(move |note| note.projectile.is_empty() || note.projectile == table_name)
+    }
+
+    /// The remarks on the tables of this projectile: digits that are
+    /// damaged in the scanned report and how they were read, cells given
+    /// as illegible, and oddities of the printed tables that are kept as
+    /// printed.
+    #[must_use]
+    pub fn notes(&self) -> Vec<Note> {
+        self.raw_notes().map(Note::from_raw).collect()
+    }
+
+    /// The quadratic yaw drag coefficient C_Dδ² of
+    /// C_D = C_D0 + C_Dδ² δ² + … that BRL-MR-3476 quotes (pp. 12–13): 7.0
+    /// "at supersonic speeds" and 9.8 "at subsonic speeds" for the SS-109
+    /// and the M855; 5.7 and 6.4 for the L110 and the M856. The report
+    /// prints no Mach number limits for the two regimes; none of its
+    /// rounds lies between Mach 0.86 and 1.07.
+    ///
+    /// These are the numbers the report used to correct its drag data to
+    /// zero yaw. This crate does not apply them: the report says that δ²
+    /// is "the total angle of attack squared" but not which measure of a
+    /// flight's yaw it used for it, so [`Round::drag`] stays the value at
+    /// the round's yaw.
+    ///
+    /// `None` for the projectiles of the other two reports, which give the
+    /// yaw drag coefficient as a plotted curve only.
+    #[must_use]
+    pub fn yaw_drag_coefficient(&self) -> Option<BySpeedRegime> {
+        match self {
+            Self::BallSs109 | Self::BallM855 => Some(BySpeedRegime::new(7.0, 9.8)),
+            Self::TracerL110 | Self::TracerM856 => Some(BySpeedRegime::new(5.7, 6.4)),
+            _ => None,
+        }
+    }
+
+    /// The cubic coefficient C_2 of the overturning moment,
+    /// C_Mα = C_Mα0 + C_2 δ² + … (BRL-MR-3733 Eq. (2), p. 3), as printed
+    /// on Figures 24–26 of BRL-MR-3733 (pp. 32–34): M118 −5.0, 190 Grain
+    /// Sierra Matchking −5.6 and 168 Grain Sierra International −4.4 for
+    /// Mach numbers above 1; −4.3 for all three below 1. The figures give
+    /// the regimes as M∞ > 1 and M∞ < 1 and nothing for Mach 1.
+    ///
+    /// `None` for the projectiles of the other reports: BRL-MR-3810 gives
+    /// C_2 as a plotted curve only, and BRL-MR-3476 found no significant
+    /// dependence of C_Mα on yaw.
+    #[must_use]
+    pub fn overturning_moment_cubic_coefficient(&self) -> Option<BySpeedRegime> {
+        match self {
+            Self::M118Match => Some(BySpeedRegime::new(-5.0, -4.3)),
+            Self::Sierra190Matchking => Some(BySpeedRegime::new(-5.6, -4.3)),
+            Self::Sierra168International => Some(BySpeedRegime::new(-4.4, -4.3)),
+            _ => None,
+        }
+    }
+
+    /// How the rounds of this projectile enter the nodes of a coefficient.
+    pub(crate) fn yaw_reduction(self, coefficient: Coefficient) -> YawReduction {
+        match self {
+            Self::M118Match | Self::Sierra190Matchking | Self::Sierra168International => {
+                match coefficient {
+                    Coefficient::OverturningMoment => YawReduction::ReducedToZeroYaw,
+                    Coefficient::LiftForce => YawReduction::NoSignificantYawDependenceReported,
+                }
+            }
+            Self::BallM33 | Self::ApiM8 | Self::ApitM20BurntTracer | Self::ApitM20LiveTracer => {
+                YawReduction::RangeValuesBelow {
+                    total_yaw: Angle::from_degrees(node::RANGE_VALUE_YAW_LIMIT_DEGREES),
+                }
+            }
+            Self::BallSs109 | Self::BallM855 | Self::TracerL110 | Self::TracerM856 => {
+                YawReduction::NoSignificantYawDependenceReported
+            }
+        }
+    }
+
+    /// The measured nodes of a coefficient against Mach number, in
+    /// increasing order of Mach number. See [`CoefficientNode`] for how
+    /// they are formed and what they are not.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NotAvailable`] for
+    /// [`ApitM20LiveTracer`](Self::ApitM20LiveTracer), whose firings gave
+    /// drag only.
+    pub fn nodes(&self, coefficient: Coefficient) -> Result<Vec<CoefficientNode>, Error> {
+        node::nodes(*self, coefficient)
+    }
+
+    /// The nodes of a coefficient as a table against Mach number,
+    /// interpolated linearly between the nodes and valid from the Mach
+    /// number of the lowest node to that of the highest. Outside that
+    /// interval the table returns
+    /// [`openballistics::Error::MachOutOfRange`]: nothing is extrapolated.
+    ///
+    /// Between two nodes the value is a straight line, across gaps of up
+    /// to 0.7 Mach for the 5.56 mm projectiles and across the transonic
+    /// region for all of them. The error of that line is not known; the
+    /// reports print no functional form to put in its place. To use
+    /// another interpolation, or to extend a table beyond the tested Mach
+    /// numbers with values of your own, build a
+    /// [`CoefficientTable`] from [`nodes`](Self::nodes).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NotAvailable`] where there are no nodes or only
+    /// one.
+    pub fn coefficient_table(&self, coefficient: Coefficient) -> Result<CoefficientTable, Error> {
+        node::table(*self, coefficient)
+    }
+
+    /// The measured mass properties with the two coefficient tables this
+    /// crate supports, the overturning moment C_Mα and the lift force
+    /// C_Lα ([`coefficient_table`](Self::coefficient_table)), and nothing
+    /// else.
+    ///
+    /// # What is usable at once, and what the caller must add
+    ///
+    /// The result gives the gyroscopic stability factor at a Mach number
+    /// within the tables and the aerodynamic jump. It does not run any
+    /// trajectory model of `openballistics` by itself, because the reports
+    /// contain no spin damping coefficient C_lp, no Magnus force
+    /// coefficient C_Npα and no pitch damping force. The missing tables
+    /// stay missing (`openballistics::Error::MissingProjectileData`); the
+    /// caller supplies them, from another source, with the `with_…`
+    /// methods of [`SpinProperties`]:
+    ///
+    /// - modified point-mass model, classical yaw of repose: a zero-yaw
+    ///   drag model and C_lp;
+    /// - Bradley yaw of repose: also C_Npα;
+    /// - Lieske–Reiter yaw of repose: also C_Npα and C_Mpα;
+    /// - six degrees of freedom: C_lp, C_Npα, C_Nq + C_Nα̇, C_Mq + C_Mα̇,
+    ///   C_Mpα, C_Dδ² and C_Mα2.
+    ///
+    /// A flight that leaves the Mach numbers of the tables stops with
+    /// `openballistics::Error::MachOutOfRange`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NotAvailable`] for
+    /// [`ApitM20LiveTracer`](Self::ApitM20LiveTracer) (use
+    /// [`PhysicalCharacteristics::spin_properties`] for its mass
+    /// properties), and [`Error::Core`] if the library rejects the twist.
+    pub fn spin_properties(&self, twist: Twist) -> Result<SpinProperties, Error> {
+        let overturning_moment = self.coefficient_table(Coefficient::OverturningMoment)?;
+        let lift_force = self.coefficient_table(Coefficient::LiftForce)?;
+        Ok(self
+            .physical_characteristics()
+            .spin_properties(twist)?
+            .with_overturning_moment(overturning_moment)
+            .with_lift_force(lift_force))
+    }
+}
+
+/// The average measured physical characteristics of a projectile: Table 1
+/// of each report (BRL-MR-3733 p. 51, BRL-MR-3810 p. 55, BRL-MR-3476
+/// p. 48). BRL-MR-3733 and BRL-MR-3810 state that each row is the average
+/// of a sample of five projectiles.
+///
+/// The printed values are converted with exact factors, each in one
+/// correctly rounded division: 1 mm = 10⁻³ m, 1 g = 10⁻³ kg,
+/// 1 g·cm² = 10⁻⁷ kg·m².
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PhysicalCharacteristics {
+    table_name: &'static str,
+    diameter: Printed,
+    mass: Printed,
+    center_of_gravity: Printed,
+    axial: Printed,
+    transverse: Printed,
+}
+
+impl PhysicalCharacteristics {
+    /// The projectile as the table names it, for example `168 Sierra`.
+    #[must_use]
+    pub fn table_name(&self) -> &'static str {
+        self.table_name
+    }
+
+    /// The reference diameter d (printed in millimetres to 0.01 mm): the
+    /// reference length of every coefficient and one calibre.
+    #[must_use]
+    pub fn reference_diameter(&self) -> Length {
+        Length::from_meters(self.diameter.scaled(3))
+    }
+
+    /// The mass (printed in grams to 0.01 g).
+    #[must_use]
+    pub fn mass(&self) -> Mass {
+        Mass::from_kilograms(self.mass.scaled(3))
+    }
+
+    /// The distance of the centre of gravity from the base, in calibres,
+    /// as printed (to 0.01 calibre). The moment coefficients of the
+    /// rounds are about this point.
+    #[must_use]
+    pub fn center_of_gravity_calibers(&self) -> f64 {
+        self.center_of_gravity.value()
+    }
+
+    /// The distance of the centre of gravity from the base: the printed
+    /// calibres times the printed reference diameter.
+    #[must_use]
+    pub fn center_of_gravity_from_base(&self) -> Length {
+        // Both factors are printed decimals, so their product is an exact
+        // integer over a power of ten: one correctly rounded division.
+        let (calibers, caliber_decimals) = self.center_of_gravity.number();
+        let (diameter, diameter_decimals) = self.diameter.number();
+        let digits = i64::from(calibers) * i64::from(diameter);
+        let decimals = u32::from(caliber_decimals) + u32::from(diameter_decimals) + 3;
+        // The product of the printed digits is far below 2⁵³, so the
+        // conversion to f64 is exact.
+        let numerator = digits as f64;
+        let power = power_of_ten(decimals);
+        Length::from_meters(numerator / power)
+    }
+
+    /// The axial moment of inertia I_x, about the axis of symmetry
+    /// (printed in g·cm²).
+    #[must_use]
+    pub fn axial_moment_of_inertia(&self) -> MomentOfInertia {
+        MomentOfInertia::from_kilogram_square_meters(self.axial.scaled(7))
+    }
+
+    /// The transverse moment of inertia I_y, about an axis through the
+    /// centre of gravity (printed in g·cm²).
+    #[must_use]
+    pub fn transverse_moment_of_inertia(&self) -> MomentOfInertia {
+        MomentOfInertia::from_kilogram_square_meters(self.transverse.scaled(7))
+    }
+
+    /// The mass, reference diameter and moments of inertia as
+    /// [`SpinProperties`] for a twist, without any coefficient table.
+    ///
+    /// # Errors
+    ///
+    /// Returns the library's error if it rejects the values.
+    pub fn spin_properties(&self, twist: Twist) -> Result<SpinProperties, openballistics::Error> {
+        SpinProperties::new(
+            self.mass(),
+            self.reference_diameter(),
+            self.axial_moment_of_inertia(),
+            self.transverse_moment_of_inertia(),
+            twist,
+        )
+    }
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for PhysicalCharacteristics {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut state = serializer.serialize_struct("PhysicalCharacteristics", 7)?;
+        state.serialize_field("table_name", self.table_name)?;
+        state.serialize_field("reference_diameter", &self.reference_diameter())?;
+        state.serialize_field("mass", &self.mass())?;
+        state.serialize_field(
+            "center_of_gravity_calibers",
+            &self.center_of_gravity_calibers(),
+        )?;
+        state.serialize_field(
+            "center_of_gravity_from_base",
+            &self.center_of_gravity_from_base(),
+        )?;
+        state.serialize_field("axial_moment_of_inertia", &self.axial_moment_of_inertia())?;
+        state.serialize_field(
+            "transverse_moment_of_inertia",
+            &self.transverse_moment_of_inertia(),
+        )?;
+        state.end()
+    }
+}
+
+/// A coefficient for which a report prints one value for supersonic and
+/// one for subsonic speeds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct BySpeedRegime {
+    supersonic: f64,
+    subsonic: f64,
+}
+
+impl BySpeedRegime {
+    const fn new(supersonic: f64, subsonic: f64) -> Self {
+        Self {
+            supersonic,
+            subsonic,
+        }
+    }
+
+    /// The value the report prints for supersonic speeds.
+    #[must_use]
+    pub fn supersonic(&self) -> f64 {
+        self.supersonic
+    }
+
+    /// The value the report prints for subsonic speeds.
+    #[must_use]
+    pub fn subsonic(&self) -> f64 {
+        self.subsonic
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The groups of rows of the tables of BRL-MR-3476 are named as the
+    /// arrays that are cut from them, and the tables of flight motion
+    /// parameters are grouped like those of aerodynamic coefficients.
+    #[test]
+    fn round_ranges_match_the_printed_projectile_types() {
+        assert_eq!(SS109_ROWS.0, "SS-109");
+        assert_eq!(M855_ROWS.0, "M855");
+        assert_eq!(L110_ROWS.0, "L110");
+        assert_eq!(M856_ROWS.0, "M856");
+        assert_eq!(brl_mr_3476::TABLE_5_GROUPS, brl_mr_3476::TABLE_3_GROUPS);
+        assert_eq!(brl_mr_3476::TABLE_6_GROUPS, brl_mr_3476::TABLE_4_GROUPS);
+        assert_eq!(SS109_ROUNDS.len(), 12);
+        assert_eq!(M855_ROUNDS.len(), 7);
+        assert_eq!(L110_ROUNDS.len(), 7);
+        assert_eq!(M856_ROUNDS.len(), 9);
+    }
+}

@@ -5,7 +5,9 @@
 // Keeps the npm package's version identical to the Cargo workspace
 // version, the single source of truth (`[workspace.package] version` in
 // the root Cargo.toml). Writes the version into the package's
-// package.json, its entry in package-lock.json and src/version.ts.
+// package.json, its entry in package-lock.json and src/version.ts, and
+// into the version requirement that the openballistics-data crate places
+// on the openballistics crate.
 //
 // Usage:
 //   node scripts/sync-version.mjs          write the version
@@ -59,24 +61,37 @@ try {
   // Missing: written below, or reported by --check.
 }
 
+// The data crate is released with the core crate and requires its version.
+const dataManifestPath = file("crates/openballistics-data/Cargo.toml");
+const dataManifest = readFileSync(dataManifestPath, "utf8");
+const requirement = /^(openballistics\s*=\s*\{[^}\n]*\bversion\s*=\s*")([^"]+)(")/m;
+const requirementMatch = dataManifest.match(requirement);
+if (!requirementMatch) {
+  throw new Error("crates/openballistics-data/Cargo.toml has no version for openballistics");
+}
+
 const stale = [];
+if (requirementMatch[2] !== version) {
+  stale.push(`crates/openballistics-data/Cargo.toml requires openballistics ${requirementMatch[2]}`);
+}
 if (packageJson.version !== version) stale.push(`package.json has ${packageJson.version}`);
 if (lockEntry.version !== version) stale.push(`package-lock.json has ${lockEntry.version}`);
 if (currentTs !== versionTs) stale.push("src/version.ts is out of date");
 
 if (check) {
   if (stale.length > 0) {
-    console.error(`npm package version differs from Cargo workspace version ${version}:`);
+    console.error(`versions differ from Cargo workspace version ${version}:`);
     for (const s of stale) console.error(`  ${s}`);
     console.error("run: node scripts/sync-version.mjs");
     process.exit(1);
   }
-  console.log(`npm package version matches Cargo workspace version ${version}`);
+  console.log(`npm package and crate versions match Cargo workspace version ${version}`);
 } else {
   packageJson.version = version;
   lockEntry.version = version;
   writeFileSync(packageJsonPath, `${JSON.stringify(packageJson, null, 2)}\n`);
   writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
   writeFileSync(versionTsPath, versionTs);
+  writeFileSync(dataManifestPath, dataManifest.replace(requirement, `$1${version}$3`));
   console.log(`npm package version set to ${version}`);
 }

@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- New crate `openballistics-data`: the spark-range measurements of eleven
+  small-arms projectiles from R. L. McCoy's BRL Memorandum Reports
+  BRL-MR-3733 (7.62 mm match bullets), BRL-MR-3810 (caliber .50 Ball M33,
+  API M8 and APIT M20) and BRL-MR-3476 (5.56 mm SS-109, M855, L110 and
+  M856). `ReferenceProjectile` gives every round as printed (`Round`,
+  `Cell`, `Printed`, `Note`, `TracerDragRound`), the measured
+  `PhysicalCharacteristics`, and the overturning moment and lift force
+  coefficients as measured nodes (`CoefficientNode`, `YawReduction`):
+  single rounds and means of repeat shots, with linear tables that are
+  not extrapolated (`coefficient_table`, `spin_properties`). `no_std`
+  with `alloc`; optional `serde` serialization.
 - `units::MomentOfInertia::from_gram_square_centimeters` and
   `gram_square_centimeters`; JavaScript `units.fromGramSquareCentimeters`
   and `toGramSquareCentimeters`.

@@ -78,6 +78,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "openballistics-data"
+version = "0.8.0"
+dependencies = [
+ "openballistics",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "openballistics-wasm"
 version = "0.8.0"
 dependencies = [

@@ -1,0 +1,574 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::float_cmp,
+    clippy::panic
+)]
+
+//! The quantities derived from the printed tables: the squared yaws of a
+//! round, the overturning moment reduced to zero yaw, and the measured
+//! nodes.
+//!
+//! Origin of the expected values: hand arithmetic from the printed
+//! numbers, written out in the test; and the values of `expected`,
+//! computed from the printed tables by an independent script in exact
+//! rational arithmetic (see that file).
+
+mod expected;
+#[path = "../../openballistics/tests/support/mod.rs"]
+mod support;
+
+use openballistics::drag::Interpolation;
+use openballistics::stability::CoefficientTable;
+use openballistics::units::Angle;
+use openballistics_data::{
+    Coefficient, CoefficientNode, Error, REPEAT_SHOT_MACH_WIDTH, ReferenceProjectile, Round,
+    YawReduction,
+};
+
+use ReferenceProjectile::{
+    ApiM8, ApitM20BurntTracer, ApitM20LiveTracer, BallM33, BallM855, BallSs109, M118Match,
+    Sierra168International, Sierra190Matchking, TracerL110, TracerM856,
+};
+
+fn named(name: &str) -> ReferenceProjectile {
+    *ReferenceProjectile::all()
+        .iter()
+        .find(|projectile| projectile.name() == name)
+        .unwrap()
+}
+
+fn round(projectile: ReferenceProjectile, label: &str) -> &'static Round {
+    projectile
+        .rounds()
+        .iter()
+        .find(|round| round.label() == label)
+        .unwrap()
+}
+
+fn coefficient(name: &str) -> Coefficient {
+    match name {
+        "overturning_moment" => Coefficient::OverturningMoment,
+        "lift_force" => Coefficient::LiftForce,
+        other => panic!("unknown coefficient {other}"),
+    }
+}
+
+fn close(value: Option<f64>, expected: Option<f64>, tolerance: f64) -> bool {
+    match (value, expected) {
+        (Some(value), Some(expected)) => (value - expected).abs() <= tolerance,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Round 12135 of the 168 Grain Sierra International (BRL-MR-3733 Tables
+/// 4 and 7): K_F = .0622, K_S = .0836, φ′_F = .0194, φ′_S = .0035,
+/// C_Mα = 2.61, Mach 2.219, C_2 = −4.4 above Mach 1.
+///
+/// K_F² = 0.00386884, K_S² = 0.00698896, sum 0.01085780.
+/// φ′_F K_F² − φ′_S K_S² = 7.5055496e-5 − 2.4461360e-5 = 5.0594136e-5;
+/// divided by φ′_F − φ′_S = 0.0159: 0.0031820211.
+/// δ_e² = 0.0108578000 + 0.0031820211 = 0.0140398211.
+/// C_Mα0 = 2.61 + 4.4 × 0.0140398211 = 2.6717752.
+#[test]
+fn squared_yaws_and_zero_yaw_moment_of_a_supersonic_round_by_hand() {
+    let r = round(Sierra168International, "12135");
+    assert!((r.mean_squared_yaw().unwrap() - 0.010_857_80).abs() < 1e-10);
+    assert!((r.effective_squared_yaw().unwrap() - 0.014_039_821_1).abs() < 1e-10);
+    assert!((r.zero_yaw_overturning_moment().unwrap() - 2.671_775_2).abs() < 1e-7);
+}
+
+/// Round 13930 of the M118 (BRL-MR-3733 Tables 2 and 5), subsonic:
+/// K_F = .1287, K_S = .1358, φ′_F = .0144, φ′_S = .0045, C_Mα = 3.16, Mach
+/// .798, C_2 = −4.3 below Mach 1.
+///
+/// K_F² = 0.01656369, K_S² = 0.01844164, sum 0.03500533.
+/// φ′_F K_F² − φ′_S K_S² = 2.38517136e-4 − 8.298738e-5 = 1.55529756e-4;
+/// divided by 0.0099: 0.0157100764.
+/// δ_e² = 0.0350053300 + 0.0157100764 = 0.0507154064.
+/// C_Mα0 = 3.16 + 4.3 × 0.0507154064 = 3.3780762.
+#[test]
+fn squared_yaws_and_zero_yaw_moment_of_a_subsonic_round_by_hand() {
+    let r = round(M118Match, "13930");
+    assert!((r.mean_squared_yaw().unwrap() - 0.035_005_33).abs() < 1e-10);
+    assert!((r.effective_squared_yaw().unwrap() - 0.050_715_406_4).abs() < 1e-10);
+    assert!((r.zero_yaw_overturning_moment().unwrap() - 3.378_076_2).abs() < 1e-7);
+}
+
+/// Round 16230 of the SS-109 (BRL-MR-3476 Table 5): K_F = .0376,
+/// K_S = .0497, so K_F² + K_S² = 0.00141376 + 0.00247009 = 0.00388385.
+/// The report prints no cubic overturning moment coefficient, so there is
+/// no zero-yaw value; nor for the caliber .50 rounds.
+#[test]
+fn rounds_of_the_other_reports_have_squared_yaws_but_no_reduction() {
+    let r = round(BallSs109, "16230");
+    assert!((r.mean_squared_yaw().unwrap() - 0.003_883_85).abs() < 1e-12);
+    assert!(r.effective_squared_yaw().is_some());
+    assert_eq!(r.zero_yaw_overturning_moment(), None);
+    assert_eq!(BallSs109.overturning_moment_cubic_coefficient(), None);
+    assert_eq!(round(BallM33, "18892").zero_yaw_overturning_moment(), None);
+    assert_eq!(BallM33.overturning_moment_cubic_coefficient(), None);
+}
+
+/// The numbers the reports print for the dependence on yaw: C_2 on
+/// Figures 24–26 of BRL-MR-3733 and C_Dδ² on pp. 12–13 of BRL-MR-3476.
+#[test]
+fn printed_yaw_coefficients() {
+    let cubic = |projectile: ReferenceProjectile| {
+        let c = projectile.overturning_moment_cubic_coefficient().unwrap();
+        (c.supersonic(), c.subsonic())
+    };
+    assert_eq!(cubic(M118Match), (-5.0, -4.3));
+    assert_eq!(cubic(Sierra190Matchking), (-5.6, -4.3));
+    assert_eq!(cubic(Sierra168International), (-4.4, -4.3));
+    let yaw_drag = |projectile: ReferenceProjectile| {
+        let c = projectile.yaw_drag_coefficient().unwrap();
+        (c.supersonic(), c.subsonic())
+    };
+    assert_eq!(yaw_drag(BallSs109), (7.0, 9.8));
+    assert_eq!(yaw_drag(BallM855), (7.0, 9.8));
+    assert_eq!(yaw_drag(TracerL110), (5.7, 6.4));
+    assert_eq!(yaw_drag(TracerM856), (5.7, 6.4));
+    for projectile in [
+        M118Match,
+        Sierra190Matchking,
+        Sierra168International,
+        BallM33,
+        ApiM8,
+        ApitM20BurntTracer,
+        ApitM20LiveTracer,
+    ] {
+        assert_eq!(projectile.yaw_drag_coefficient(), None);
+    }
+}
+
+/// Every round: the squared yaws and the zero-yaw overturning moment
+/// against the independent script, including where they are undefined.
+#[test]
+fn squared_yaws_of_every_round_match_the_independent_values() {
+    assert_eq!(expected::YAWS.len(), 126);
+    let mut index = 0;
+    for projectile in ReferenceProjectile::all() {
+        for round in projectile.rounds() {
+            let yaw = &expected::YAWS[index];
+            index += 1;
+            assert_eq!(yaw.projectile, projectile.name());
+            assert_eq!(yaw.label, round.label());
+            assert_eq!(yaw.mach, round.mach());
+            let label = round.label();
+            assert!(
+                close(round.mean_squared_yaw(), yaw.mean_squared, 1e-15),
+                "{label}"
+            );
+            assert!(
+                close(round.effective_squared_yaw(), yaw.effective_squared, 1e-15),
+                "{label}"
+            );
+            assert!(
+                close(
+                    round.zero_yaw_overturning_moment(),
+                    yaw.zero_yaw_overturning_moment,
+                    1e-13
+                ),
+                "{label}"
+            );
+            // K_F² + K_S² is defined wherever both amplitudes are printed.
+            assert_eq!(
+                round.mean_squared_yaw().is_some(),
+                round.fast_yaw_amplitude().value().is_some()
+                    && round.slow_yaw_amplitude().value().is_some()
+            );
+        }
+    }
+    assert_eq!(index, expected::YAWS.len());
+    // The largest effective squared yaw of BRL-MR-3733 is 0.145 (round
+    // 13931, 18.29 degrees).
+    let largest = [M118Match, Sierra190Matchking, Sierra168International]
+        .iter()
+        .flat_map(|projectile| projectile.rounds())
+        .filter_map(Round::effective_squared_yaw)
+        .fold(0.0, f64::max);
+    assert!((largest - 0.144_791_667).abs() < 1e-9);
+    assert_eq!(
+        round(Sierra190Matchking, "13931").effective_squared_yaw(),
+        Some(largest)
+    );
+}
+
+/// The spread (highest minus lowest) of C_Mα within a group of repeat
+/// shots, before and after the reduction to zero yaw.
+fn spreads(node: &CoefficientNode) -> (f64, f64) {
+    let raw: Vec<f64> = node
+        .rounds()
+        .iter()
+        .map(|round| round.overturning_moment().value().unwrap())
+        .collect();
+    let lowest = raw.iter().copied().fold(f64::INFINITY, f64::min);
+    let highest = raw.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    (highest - lowest, node.highest() - node.lowest())
+}
+
+/// Where a group of repeat shots of BRL-MR-3733 mixes small and large
+/// yaw, the reduction to zero yaw brings the rounds together: the reason
+/// for reducing before averaging. Spreads of C_Mα before and after, from
+/// the independent script (raw spreads are differences of printed
+/// values):
+///
+/// | bullet, Mach | raw | reduced |
+/// |---|---|---|
+/// | 168 gr, 2.21 | 0.08 | 0.0378 |
+/// | 168 gr, 1.80 | 0.05 | 0.0186 |
+/// | M118, 0.80 | 0.19 | 0.0065 |
+/// | M118, 1.40 | 0.09 | 0.0028 |
+/// | M118, 1.09 | 0.09 | 0.0184 |
+/// | 190 gr, 0.66 | 0.21 | 0.0234 |
+///
+/// The reduction does not always help, and the exceptions are recorded
+/// here rather than hidden: the two 168 gr rounds near Mach 1.13 (1.79 and
+/// 7.79 degrees) are 0.01 apart as printed and 0.1140 apart after it, and
+/// the two near Mach 0.84 (both about 4 degrees) stay 0.19 apart.
+#[test]
+fn reduction_to_zero_yaw_collapses_repeat_shots_of_mixed_yaw() {
+    let cases = [
+        (Sierra168International, 2.212, 0.08, 0.0378),
+        (Sierra168International, 1.797_75, 0.05, 0.0186),
+        (M118Match, 0.8005, 0.19, 0.0065),
+        (M118Match, 1.401, 0.09, 0.0028),
+        (M118Match, 1.092, 0.09, 0.0184),
+        (Sierra190Matchking, 0.656, 0.21, 0.0234),
+        // The exceptions.
+        (Sierra168International, 1.1345, 0.01, 0.1140),
+        (Sierra168International, 0.8415, 0.19, 0.1933),
+    ];
+    for (projectile, mach, raw, reduced) in cases {
+        let nodes = projectile.nodes(Coefficient::OverturningMoment).unwrap();
+        let node = nodes
+            .iter()
+            .find(|node| (node.mach() - mach).abs() < 1e-9)
+            .unwrap();
+        let (raw_spread, reduced_spread) = spreads(node);
+        assert!((raw_spread - raw).abs() < 1e-9, "{mach}: raw {raw_spread}");
+        assert!(
+            (reduced_spread - reduced).abs() < 5e-5,
+            "{mach}: reduced {reduced_spread}"
+        );
+    }
+}
+
+/// Every node of every projectile and coefficient against the
+/// independent script.
+#[test]
+fn nodes_match_the_independent_values() {
+    assert_eq!(expected::NODES.len(), 20);
+    let mut total = 0;
+    let mut single = 0;
+    let mut widest: f64 = 0.0;
+    for &(name, coefficient_name, usable, expected_nodes) in expected::NODES {
+        let projectile = named(name);
+        let coefficient = coefficient(coefficient_name);
+        let nodes = projectile.nodes(coefficient).unwrap();
+        let context = format!("{name} {coefficient_name}");
+        assert_eq!(nodes.len(), expected_nodes.len(), "{context}");
+        let count: usize = nodes.iter().map(CoefficientNode::count).sum();
+        assert_eq!(count, usable, "{context}: usable rounds");
+        for (node, expected) in nodes.iter().zip(expected_nodes) {
+            let context = format!("{context} at Mach {}", expected.mach);
+            assert_eq!(node.coefficient(), coefficient);
+            // Means of printed numbers are correctly rounded; the
+            // reduced values carry a few rounding errors.
+            assert_eq!(node.mach(), expected.mach, "{context}");
+            assert!((node.value() - expected.value).abs() <= 1e-13, "{context}");
+            assert_eq!(node.count(), expected.count, "{context}");
+            assert!(
+                (node.lowest() - expected.lowest).abs() <= 1e-13,
+                "{context}"
+            );
+            assert!(
+                (node.highest() - expected.highest).abs() <= 1e-13,
+                "{context}"
+            );
+            assert_eq!(node.lowest_mach(), expected.lowest_mach, "{context}");
+            assert_eq!(node.highest_mach(), expected.highest_mach, "{context}");
+            assert!(
+                close(
+                    node.largest_effective_squared_yaw(),
+                    expected.largest_effective_squared_yaw,
+                    1e-15
+                ),
+                "{context}"
+            );
+            let labels: Vec<&str> = node.round_labels().collect();
+            assert_eq!(labels.join(" "), expected.rounds, "{context}");
+            // Invariants of a node.
+            assert!(node.lowest() <= node.value() && node.value() <= node.highest());
+            assert!(node.lowest_mach() <= node.mach() && node.mach() <= node.highest_mach());
+            assert_eq!(node.rounds().len(), node.count());
+            for pair in node.rounds().windows(2) {
+                assert!(pair[0].mach() <= pair[1].mach());
+                assert!(pair[1].mach() - pair[0].mach() <= REPEAT_SHOT_MACH_WIDTH + 1e-12);
+            }
+            total += 1;
+            if node.count() == 1 {
+                single += 1;
+                assert_eq!(node.lowest(), node.highest());
+            }
+            widest = widest.max(node.highest_mach() - node.lowest_mach());
+        }
+        for pair in nodes.windows(2) {
+            assert!(pair[1].lowest_mach() - pair[0].highest_mach() > REPEAT_SHOT_MACH_WIDTH);
+        }
+    }
+    // 120 nodes, 70 of them single rounds; the widest is the top node of
+    // the API M8 (Mach 2.600 to 2.686).
+    assert_eq!((total, single), (120, 70));
+    assert!((widest - 0.086).abs() < 1e-12);
+}
+
+/// The number of nodes of each table, C_Mα then C_Lα.
+#[test]
+fn node_counts() {
+    let counts = [
+        (M118Match, 5, 4),
+        (Sierra190Matchking, 8, 7),
+        (Sierra168International, 6, 6),
+        (BallM33, 10, 9),
+        (ApiM8, 8, 7),
+        (ApitM20BurntTracer, 10, 8),
+        (BallSs109, 5, 4),
+        (BallM855, 5, 5),
+        (TracerL110, 2, 2),
+        (TracerM856, 5, 4),
+    ];
+    for (projectile, moment, lift) in counts {
+        assert_eq!(
+            projectile
+                .nodes(Coefficient::OverturningMoment)
+                .unwrap()
+                .len(),
+            moment,
+            "{}",
+            projectile.name()
+        );
+        assert_eq!(
+            projectile.nodes(Coefficient::LiftForce).unwrap().len(),
+            lift,
+            "{}",
+            projectile.name()
+        );
+    }
+}
+
+/// Rounds 13941 and 13936 of the 168 Grain Sierra International are at
+/// Mach .703 and .753, exactly the grouping width apart: not more than
+/// it, so they form one node at Mach (.703 + .753)/2 = .728. (In binary
+/// floating point .753 − .703 exceeds 0.05; the grouping is decided on
+/// the printed decimals.)
+#[test]
+fn rounds_exactly_the_width_apart_are_one_node() {
+    assert_eq!(REPEAT_SHOT_MACH_WIDTH, 0.05);
+    let nodes = Sierra168International
+        .nodes(Coefficient::OverturningMoment)
+        .unwrap();
+    let lowest = &nodes[0];
+    assert_eq!(
+        lowest.round_labels().collect::<Vec<_>>(),
+        ["13941", "13936"]
+    );
+    assert_eq!(lowest.mach(), 0.728);
+    assert_eq!(
+        (lowest.lowest_mach(), lowest.highest_mach()),
+        (0.703, 0.753)
+    );
+}
+
+/// How the yaw of the rounds was treated, by report and coefficient, and
+/// the limit of 6 degrees for the caliber .50 rounds: no node of those
+/// contains a round at or above it (their tables have none between 5.00
+/// and 7.34 degrees).
+#[test]
+fn yaw_treatment_is_reported_per_node() {
+    for projectile in [M118Match, Sierra190Matchking, Sierra168International] {
+        for node in projectile.nodes(Coefficient::OverturningMoment).unwrap() {
+            assert_eq!(node.yaw_reduction(), YawReduction::ReducedToZeroYaw);
+        }
+        for node in projectile.nodes(Coefficient::LiftForce).unwrap() {
+            assert_eq!(
+                node.yaw_reduction(),
+                YawReduction::NoSignificantYawDependenceReported
+            );
+            // As printed: the mean of printed values.
+            let mean = node
+                .rounds()
+                .iter()
+                .map(|round| round.lift_force().value().unwrap())
+                .sum::<f64>()
+                / node.count() as f64;
+            assert!((node.value() - mean).abs() < 1e-14);
+        }
+    }
+    for projectile in [BallSs109, BallM855, TracerL110, TracerM856] {
+        for coefficient in [Coefficient::OverturningMoment, Coefficient::LiftForce] {
+            for node in projectile.nodes(coefficient).unwrap() {
+                assert_eq!(
+                    node.yaw_reduction(),
+                    YawReduction::NoSignificantYawDependenceReported
+                );
+            }
+        }
+    }
+    let limit = Angle::from_degrees(6.0);
+    let mut largest: f64 = 0.0;
+    for projectile in [BallM33, ApiM8, ApitM20BurntTracer] {
+        for coefficient in [Coefficient::OverturningMoment, Coefficient::LiftForce] {
+            for node in projectile.nodes(coefficient).unwrap() {
+                assert_eq!(
+                    node.yaw_reduction(),
+                    YawReduction::RangeValuesBelow { total_yaw: limit }
+                );
+                for round in node.rounds() {
+                    assert!(round.printed_total_yaw().value() <= 5.0);
+                    if let Some(yaw) = round.effective_squared_yaw() {
+                        largest = largest.max(yaw);
+                    }
+                }
+                if let Some(yaw) = node.largest_effective_squared_yaw() {
+                    assert!(yaw <= 0.0104);
+                }
+            }
+        }
+    }
+    // The largest effective squared yaw of a round used: 0.010358, round
+    // 18926 of the API M8 (independent script).
+    assert!((largest - 0.010_357_92).abs() < 1e-8);
+    // The API M8 fired six rounds above the limit; they are in the
+    // tables of rounds and in no node.
+    let above = ApiM8
+        .rounds()
+        .iter()
+        .filter(|round| round.printed_total_yaw().value() >= 6.0)
+        .count();
+    assert_eq!(above, 6);
+    assert_eq!(
+        ApiM8
+            .rounds()
+            .iter()
+            .filter(|round| round.overturning_moment().value().is_some())
+            .count(),
+        23
+    );
+}
+
+/// No rounds, no nodes: the live-tracer M20 has drag measurements only.
+#[test]
+fn the_live_tracer_projectile_has_no_nodes() {
+    for coefficient in [Coefficient::OverturningMoment, Coefficient::LiftForce] {
+        let error = ApitM20LiveTracer.nodes(coefficient).unwrap_err();
+        assert!(matches!(
+            error,
+            Error::NotAvailable {
+                projectile: ApitM20LiveTracer,
+                ..
+            }
+        ));
+        assert!(error.to_string().contains("APIT, M20 (Live Tracer)"));
+        assert!(matches!(
+            ApitM20LiveTracer.coefficient_table(coefficient),
+            Err(Error::NotAvailable { .. })
+        ));
+    }
+}
+
+/// The table of a coefficient is its nodes, interpolated linearly and
+/// not extrapolated.
+#[test]
+fn tables_are_the_nodes_with_linear_interpolation() {
+    for &(name, coefficient_name, _, expected_nodes) in expected::NODES {
+        let table = named(name)
+            .coefficient_table(coefficient(coefficient_name))
+            .unwrap();
+        assert_eq!(table.interpolation(), Interpolation::Linear);
+        let points: Vec<(f64, f64)> = table.points().collect();
+        assert_eq!(points.len(), expected_nodes.len());
+        for (point, node) in points.iter().zip(expected_nodes) {
+            assert_eq!(point.0, node.mach);
+            assert!((point.1 - node.value).abs() <= 1e-13);
+        }
+        let first = &expected_nodes[0];
+        let second = &expected_nodes[1];
+        let last = &expected_nodes[expected_nodes.len() - 1];
+        assert_eq!(table.mach_range(), (first.mach, last.mach));
+        // Halfway between the first two nodes: the mean of their values.
+        let halfway = table.coefficient(0.5 * (first.mach + second.mach)).unwrap();
+        assert!((halfway - 0.5 * (first.value + second.value)).abs() <= 1e-12);
+        // Outside the nodes: an error, not a value.
+        for mach in [first.mach - 0.001, last.mach + 0.001] {
+            assert!(matches!(
+                table.coefficient(mach),
+                Err(openballistics::Error::MachOutOfRange { .. })
+            ));
+        }
+    }
+}
+
+fn linear(points: &[(f64, f64)]) -> CoefficientTable {
+    CoefficientTable::with_interpolation(points, Interpolation::Linear).unwrap()
+}
+
+/// The nodes of the 168 Grain Sierra International against the curves
+/// that R. L. McCoy, *Modern Exterior Ballistics*, Ch. 9, Appendix A
+/// tabulates for the same bullet (the test inputs of the library's own
+/// tests; McCoy's reduction of the same firings, used here only as a
+/// comparison).
+///
+/// Differences found by the independent script (node minus curve):
+/// C_Mα0 +0.0025 at Mach 0.728, +0.0155 at 1.431, +0.0116 at 1.798 and
+/// −0.0036 at 2.212; −0.1143 at Mach 0.8415 and −0.0891 at 1.1345, in the
+/// transonic region, where the book's curve is a smoothed synthesis and
+/// the nodes are two rounds each. C_Lα within 0.1402 (at Mach 1.412; the
+/// report fits one C_Lα curve to all three bullets).
+///
+/// The bounds are those values rounded up. They are loose and serve to
+/// catch a wrong reduction, not to validate either set of numbers.
+#[test]
+fn nodes_agree_loosely_with_the_published_curves_for_the_same_bullet() {
+    let moment = linear(&support::OVERTURNING_MOMENT);
+    for node in Sierra168International
+        .nodes(Coefficient::OverturningMoment)
+        .unwrap()
+    {
+        let difference = node.value() - moment.coefficient(node.mach()).unwrap();
+        let bound = if node.mach() >= 1.4 || node.mach() <= 0.76 {
+            0.02
+        } else {
+            0.12
+        };
+        assert!(
+            difference.abs() < bound,
+            "C_Mα at Mach {}: {difference}",
+            node.mach()
+        );
+    }
+    let lift = linear(&support::LIFT_FORCE);
+    for node in Sierra168International
+        .nodes(Coefficient::LiftForce)
+        .unwrap()
+    {
+        let difference = node.value() - lift.coefficient(node.mach()).unwrap();
+        assert!(
+            difference.abs() < 0.15,
+            "C_Lα at Mach {}: {difference}",
+            node.mach()
+        );
+    }
+    // Without the reduction the top node would be the mean of the printed
+    // values, (2.61 + 2.69 + 2.66 + 2.62)/4 = 2.645, which is 0.040 below
+    // the curve at Mach 2.212 (2.6848): outside the bound that the
+    // reduced node meets.
+    let unreduced: f64 = 2.645;
+    assert!((unreduced - moment.coefficient(2.212).unwrap()).abs() > 0.02);
+}

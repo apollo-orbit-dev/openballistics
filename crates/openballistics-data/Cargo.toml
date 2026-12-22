@@ -1,0 +1,32 @@
+[package]
+name = "openballistics-data"
+description = "Published spark-range measurements of small-arms projectiles for the openballistics library"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["ballistics", "aerodynamics", "reference-data", "no_std"]
+categories = ["science", "no-std"]
+
+[features]
+default = ["std"]
+## Conveniences that need the standard library, such as `std::error::Error`.
+std = ["openballistics/std"]
+## Serialization of the data with serde (`Serialize` only: reference data
+## cannot be created by deserialization).
+serde = ["dep:serde", "openballistics/serde"]
+
+[dependencies]
+openballistics = { path = "../openballistics", version = "0.8.0", default-features = false }
+serde = { version = "1", default-features = false, features = ["derive", "alloc"], optional = true }
+
+[dev-dependencies]
+serde_json = "1"
+
+[[test]]
+name = "serialization"
+required-features = ["serde"]
+
+[lints]
+workspace = true
