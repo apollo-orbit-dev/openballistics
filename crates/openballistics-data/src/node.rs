@@ -17,14 +17,19 @@ use crate::error::Error;
 use crate::round::{Printed, Round, power_of_ten};
 use crate::tables::Number;
 
-/// The width in Mach number within which rounds count as repeat shots of
-/// one test condition and are averaged into one node: rounds are sorted
-/// by Mach number, and a new node starts wherever the gap to the next
-/// round is more than this width.
+/// The largest gap in Mach number between two neighbouring rounds (in
+/// order of Mach number) that still joins them into one node: rounds are
+/// sorted by Mach number, and a new node starts wherever the gap to the
+/// next round is more than this value. It bounds each gap, not the node:
+/// a chain of rounds each within this value of the next forms one node
+/// (single linkage), so a node can span more: the widest, five rounds of
+/// the API M8 from Mach 2.600 to 2.686, spans 0.086.
 ///
-/// This is the one free choice in the crate. The firings were made in
+/// This value is a choice of this library, not a number from the reports,
+/// and one of two such choices in the crate (the other is
+/// [`RANGE_VALUE_TOTAL_YAW_LIMIT_DEGREES`]). The firings were made in
 /// groups at a few nominal Mach numbers, and within a group the Mach
-/// numbers of the rounds differ by a few hundredths; the width separates
+/// numbers of the rounds differ by a few hundredths; the value separates
 /// the groups without joining neighbouring ones. Each node lists its
 /// rounds ([`CoefficientNode::rounds`]), so a caller who prefers another
 /// grouping can form it from the rounds.
@@ -37,12 +42,26 @@ pub const REPEAT_SHOT_MACH_WIDTH: f64 = 0.05;
 /// [`REPEAT_SHOT_MACH_WIDTH`] as a printed decimal: 5 hundredths.
 const WIDTH: Number = (5, 2);
 
-/// The total angle of attack, in degrees, below which the rounds of
-/// BRL-MR-3810 are used as range values. Its tables have no round between
-/// 5.00 and 7.34 degrees.
-pub(crate) const RANGE_VALUE_YAW_LIMIT_DEGREES: f64 = 6.0;
+/// The total angle of attack, in degrees, below which the rounds of the
+/// caliber .50 projectiles (BRL-MR-3810) enter the nodes; rounds at or
+/// above it are left out ([`YawReduction::RangeValuesBelow`]).
+///
+/// This value is a choice of this library, not a number from the report,
+/// and one of two such choices in the crate (the other is
+/// [`REPEAT_SHOT_MACH_WIDTH`]). The report found that C_Mα and C_Lα of
+/// these projectiles depend on yaw but gives its cubic coefficients as
+/// plots only, so the rounds cannot be reduced to zero yaw with printed
+/// numbers; leaving out the rounds of large yaw limits the bias instead.
+/// The value 6 was chosen because the report's tables fall into two
+/// groups there: no round has a total angle of attack between 5.00 and
+/// 7.34 degrees, so any limit between those two gives the same nodes.
+/// It leaves out six rounds, all of the API M8 (7.34 to 13.57 degrees).
+/// A caller who wants a stricter limit can filter the nodes by
+/// [`CoefficientNode::largest_total_yaw`] or form nodes from
+/// [`CoefficientNode::rounds`].
+pub const RANGE_VALUE_TOTAL_YAW_LIMIT_DEGREES: f64 = 6.0;
 
-/// [`RANGE_VALUE_YAW_LIMIT_DEGREES`] as a printed decimal.
+/// [`RANGE_VALUE_TOTAL_YAW_LIMIT_DEGREES`] as a printed decimal.
 const YAW_LIMIT: Number = (6, 0);
 
 /// A coefficient for which this crate forms measured nodes.
@@ -76,19 +95,50 @@ pub enum YawReduction {
     /// The values are the range values as printed, of the rounds with a
     /// total angle of attack below `total_yaw` only, and are **not**
     /// reduced to zero yaw: C_Mα and C_Lα of the caliber .50 projectiles.
+    /// The limit is a choice of this library
+    /// ([`RANGE_VALUE_TOTAL_YAW_LIMIT_DEGREES`]), not a number from the
+    /// report.
     ///
-    /// BRL-MR-3810 found a dependence on yaw for both and corrected its
-    /// own curves with a cubic overturning moment coefficient C_2 (its
-    /// Figure 27, ordinate 0 to −15) and a cubic lift force coefficient
-    /// a_2 (Figure 31, ordinate 0 to 20), which it gives as plots only.
-    /// The values here are therefore biased: C_Mα low by |C_2| δ_e² and
-    /// C_Lα high by about a_2 δ², where the effective squared yaw δ_e² of
-    /// the rounds used is at most 0.0070 for the Ball M33, 0.0104 for the
-    /// API M8 and 0.0024 for the APIT M20
-    /// ([`CoefficientNode::largest_effective_squared_yaw`]). With the
-    /// extreme ordinates of the two figures the bias is at most 0.16 in
-    /// C_Mα and about 0.2 in C_Lα; the actual coefficients are not known to
-    /// this crate.
+    /// # The bias of these values
+    ///
+    /// BRL-MR-3810 found a dependence on yaw for both coefficients,
+    /// C_Mα = C_Mα0 + C_2 δ² and C_Lα = C_Lα0 + a_2 δ² (its Eqs. (2) and
+    /// (3), pp. 3–5), and corrected its own curves with a cubic overturning
+    /// moment coefficient C_2 (Figure 27, ordinate 0 to −15) and a cubic
+    /// lift force coefficient a_2 (Figure 31, ordinate 0 to 20). It gives
+    /// both as plots only, without a printed value, and no plot is read
+    /// off here. The values of the nodes are therefore biased: C_Mα low
+    /// and C_Lα high.
+    ///
+    /// Only a bound can be stated. It is the extreme ordinate of the
+    /// figure, 15 or 20, times the effective squared yaw δ_e² of the round
+    /// ([`Round::effective_squared_yaw`]; the report does not print which
+    /// squared-yaw parameter pairs with a range value of C_Lα, and δ_e² is
+    /// used for both). The largest δ_e² of the rounds used is 0.0070 for
+    /// the Ball M33, 0.0104 for the API M8 and 0.0024 for the APIT M20.
+    /// For two rounds of the API M8 that are used, 18875 and 18874, δ_e²
+    /// cannot be formed because the last digit of their φ′_S is not
+    /// legible; whatever that digit is, their δ_e² is at most 0.0083 and
+    /// 0.0008, below the largest of the other rounds, so the bound holds
+    /// for them too.
+    ///
+    /// - C_Mα: low by at most 0.16, which is at most 5.1 % of the value
+    ///   of any node.
+    /// - C_Lα: high by at most 0.21, which is up to 13.7 % of the value
+    ///   of a node, because C_Lα is the smaller number. For the seven
+    ///   nodes that contain a round of more than 3 degrees the bound is
+    ///   3.6 to 13.7 % of the node (worst: the API M8 nodes at Mach 0.89
+    ///   and 1.15, with rounds of 4.4 and 5.0 degrees); for the other
+    ///   seventeen it is at most 3.3 %.
+    ///
+    /// These are bounds from the extreme ordinates, not estimates: the
+    /// actual coefficients are not known to this crate, and the actual
+    /// bias is smaller where C_2 or a_2 is smaller than the extreme. But
+    /// the caliber .50 C_Lα nodes that contain rounds above about 3
+    /// degrees can be several percent too high.
+    /// [`CoefficientNode::largest_total_yaw`] and
+    /// [`CoefficientNode::largest_effective_squared_yaw`] say how large
+    /// the yaw of a node was, so that a caller can leave such nodes out.
     RangeValuesBelow {
         /// The limit of the total angle of attack (6 degrees).
         total_yaw: Angle,
@@ -102,16 +152,25 @@ pub enum YawReduction {
 ///
 /// 1. The usable rounds of the projectile are those for which the report
 ///    prints the coefficient legibly; for the caliber .50 projectiles,
-///    only those with a total angle of attack below 6 degrees
+///    only those with a total angle of attack below
+///    [`RANGE_VALUE_TOTAL_YAW_LIMIT_DEGREES`]
 ///    ([`YawReduction::RangeValuesBelow`]). The value of a round is its
 ///    printed range value, except that C_Mα of the 7.62 mm match bullets
 ///    is first reduced to zero yaw
-///    ([`Round::zero_yaw_overturning_moment`]).
+///    ([`Round::zero_yaw_overturning_moment`]); a round for which that
+///    reduction cannot be formed is not usable for C_Mα.
 /// 2. The usable rounds are sorted by Mach number. A new node starts
 ///    wherever the gap to the next round is more than
 ///    [`REPEAT_SHOT_MACH_WIDTH`].
 /// 3. The Mach number and the value of a node are the arithmetic means of
 ///    those of its rounds.
+///
+/// Two numbers in these steps are choices of this library and are printed
+/// in no report: the grouping value [`REPEAT_SHOT_MACH_WIDTH`] (0.05) and
+/// the yaw limit [`RANGE_VALUE_TOTAL_YAW_LIMIT_DEGREES`] (6 degrees) for
+/// the caliber .50 projectiles. Everything else is a printed number or an
+/// equation of a report. Each node names its rounds, so other choices
+/// can be applied to [`rounds`](Self::rounds).
 ///
 /// Averaging is exact for a coefficient that varies linearly with Mach
 /// number across the node and of second order in the node's span of Mach
@@ -137,6 +196,7 @@ pub struct CoefficientNode {
     rounds: Vec<&'static Round>,
     yaw_reduction: YawReduction,
     largest_effective_squared_yaw: Option<f64>,
+    largest_total_yaw: Printed,
 }
 
 impl CoefficientNode {
@@ -219,6 +279,18 @@ impl CoefficientNode {
     pub fn largest_effective_squared_yaw(&self) -> Option<f64> {
         self.largest_effective_squared_yaw
     }
+
+    /// The largest total angle of attack α_t that the report prints for a
+    /// round of the node ([`Round::total_yaw`]; printed in degrees to
+    /// 0.01 degree). It is available for every node, also where
+    /// [`largest_effective_squared_yaw`](Self::largest_effective_squared_yaw)
+    /// is not, and lets a caller leave out the nodes measured at a yaw
+    /// larger than wanted, in particular the nodes that are not reduced
+    /// to zero yaw ([`YawReduction::RangeValuesBelow`]).
+    #[must_use]
+    pub fn largest_total_yaw(&self) -> Angle {
+        Angle::from_degrees(self.largest_total_yaw.value())
+    }
 }
 
 #[cfg(feature = "serde")]
@@ -226,7 +298,7 @@ impl serde::Serialize for CoefficientNode {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
         let labels: Vec<&'static str> = self.round_labels().collect();
-        let mut state = serializer.serialize_struct("CoefficientNode", 10)?;
+        let mut state = serializer.serialize_struct("CoefficientNode", 11)?;
         state.serialize_field("coefficient", &self.coefficient)?;
         state.serialize_field("mach", &self.mach)?;
         state.serialize_field("value", &self.value)?;
@@ -241,6 +313,7 @@ impl serde::Serialize for CoefficientNode {
             "largest_effective_squared_yaw",
             &self.largest_effective_squared_yaw,
         )?;
+        state.serialize_field("largest_total_yaw", &self.largest_total_yaw().radians())?;
         state.end()
     }
 }
@@ -391,6 +464,16 @@ fn node(
             .into_iter()
             .reduce(|largest, value| if value > largest { value } else { largest })
     });
+    let largest_total_yaw = group
+        .iter()
+        .map(|usable| usable.round.printed_total_yaw())
+        .reduce(|largest, yaw| {
+            if compare(yaw.number(), largest.number()) == Ordering::Greater {
+                yaw
+            } else {
+                largest
+            }
+        })?;
     Some(CoefficientNode {
         coefficient,
         mach,
@@ -402,6 +485,7 @@ fn node(
         rounds: group.iter().map(|usable| usable.round).collect(),
         yaw_reduction,
         largest_effective_squared_yaw,
+        largest_total_yaw,
     })
 }
 
@@ -477,7 +561,7 @@ mod tests {
         );
         assert_eq!(
             Printed::new(YAW_LIMIT).value().to_bits(),
-            RANGE_VALUE_YAW_LIMIT_DEGREES.to_bits()
+            RANGE_VALUE_TOTAL_YAW_LIMIT_DEGREES.to_bits()
         );
     }
 

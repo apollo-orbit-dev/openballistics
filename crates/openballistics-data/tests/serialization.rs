@@ -112,6 +112,8 @@ fn nodes_and_tracer_rounds_serialize() {
     assert_eq!(node["lowest"], 2.69);
     assert_eq!(node["highest_mach"], 2.219);
     assert_eq!(node["rounds"], json!(["12136", "12135"]));
+    // Table 4: 6.95 and 6.24 degrees.
+    assert!((node["largest_total_yaw"].as_f64().unwrap().to_degrees() - 6.95).abs() < 1e-13);
     assert_eq!(node["yaw_reduction"], "NoSignificantYawDependenceReported");
     let moment = bullet.nodes(Coefficient::OverturningMoment).unwrap();
     assert_eq!(

@@ -570,49 +570,93 @@ fn tracer_drag_rounds_are_as_printed() {
 }
 
 /// Relations between the printed columns, with the centre of gravity and
-/// moments of inertia of Table 1. The tolerances are the rounding of the
-/// printed inputs; the worst residual of each group, found by the
-/// independent script, is given beside its tolerance.
+/// moments of inertia of Table 1.
+///
+/// Each tolerance is the rounding bound of the printed inputs, formed row
+/// by row: if the relation holds for the unrounded numbers, the residual
+/// of the printed numbers cannot exceed it. A printed number x stands for
+/// a value within its half unit δx of the last printed place
+/// (`Printed::resolution`); the centre of gravity CG of Table 1 is
+/// printed to 0.01 calibre in all three reports, δCG = 0.005.
 ///
 /// - C_Mα = (C_Lα + C_D)(CP_N − CG), from C_Nα ≅ C_Lα + C_D of the lists
-///   of symbols and moments taken about the centre of gravity. For
-///   BRL-MR-3733 it is checked as the centre of pressure,
-///   CP_N = CG + C_Mα/(C_Lα + C_D), within the printed 0.01 calibre
-///   (worst 0.0076). BRL-MR-3810: within 0.06 (worst 0.026).
-///   BRL-MR-3476: within 0.025 (worst 0.0219, round 16229 of the M855;
-///   CP_N printed to 0.01 calibre alone allows 0.005 × (C_Lα + C_D), about
-///   0.015, and C_Mα and C_Lα another 0.005 and 0.004).
+///   of symbols and moments taken about the centre of gravity. With
+///   N = C_Lα + C_D and δN = δC_Lα + δC_D:
+///   - BRL-MR-3810 and BRL-MR-3476, as the moment: the residual
+///     N (CP_N − CG) − C_Mα is at most
+///     δC_Mα + δN |CP_N − CG| + N (δCP_N + δCG) + δN (δCP_N + δCG).
+///     All columns but C_D are printed to 0.01 and N is 2 to 3, so the
+///     last term but one dominates: for round 18915 of the API M8
+///     (Table 3: C_D .5683, C_Lα 3.40, CP_N 2.50; CG 1.79),
+///     N = 3.9683 and CP_N − CG = 0.71, and the bound is
+///     0.005 + 0.00505 × 0.71 + 3.9683 × 0.01 + 0.00505 × 0.01 = 0.04832.
+///     The largest bounds are 0.049 among the rows of BRL-MR-3810 that
+///     the relation covers and 0.043 for BRL-MR-3476; the worst residuals
+///     are 0.0257 and 0.0219.
+///   - BRL-MR-3733, as the centre of pressure: the residual
+///     CG + C_Mα/N − CP_N is at most
+///     δCG + δCP_N + δC_Mα/(N − δN) + C_Mα δN/(N (N − δN)),
+///     at most 0.021; the worst residual is 0.0076.
 /// - S_g = (φ′_F + φ′_S)²/(4 φ′_F φ′_S), from the linear theory
 ///   (P = φ′_F + φ′_S, M = φ′_F φ′_S, S_g = P²/4M): within 0.02
 ///   (BRL-MR-3733, worst 0.0197) and 0.04 (the other two, worst 0.0199
 ///   and 0.0352); φ′_S has two significant digits.
-/// - φ′_F + φ′_S = (I_x/I_y) × spin, where the spin is printed: within
-///   1.5e-4 (BRL-MR-3733, worst 1.31e-4: two frequencies rounded to
-///   0.5e-4 each and a spin rounded to 0.5e-3 times I_x/I_y ≤ 0.134) and
-///   2.5e-4 (BRL-MR-3810, worst 1.51e-4).
+/// - φ′_F + φ′_S = (I_x/I_y) × spin, where the spin p d/V is printed.
+///   With r = I_x/I_y of Table 1, the residual φ′_F + φ′_S − r p is at
+///   most δφ′_F + δφ′_S + r δp + (p + δp) δr, where
+///   δr = (I_x + δI_x)/(I_y − δI_y) − r. The frequencies are printed to
+///   0.0001 and the spin to 0.001. For the M118 (BRL-MR-3733:
+///   I_x = .716, I_y = 6.78, so r = 0.10560, δr = 0.00015) and a spin of
+///   0.2, that is 0.00005 + 0.00005 + 0.10560 × 0.0005 + 0.2005 × 0.00015
+///   = 0.000183. The largest bounds are 2.1e-4 (BRL-MR-3733, I_x to
+///   0.001 and I_y to 0.01 g·cm²) and 2.0e-4 (BRL-MR-3810, I_x to 0.01
+///   and I_y to 0.1 g·cm²); the worst residuals are 1.31e-4 and 1.51e-4
+///   (round 18898).
 ///
-/// The numbers of rows each relation covers were counted by the
-/// independent script.
+/// The worst residuals and the numbers of rows each relation covers were
+/// found by the independent script. Two limits of an earlier form of
+/// this test that are tighter than the rounding bounds, 0.01 calibre for
+/// the centre of pressure of BRL-MR-3733 and 1.5e-4 for its spin
+/// relation, are kept as well: the printed tables meet them, although
+/// rounding alone would not guarantee it, and a changed cell that moves
+/// a residual past them should be looked at.
 #[test]
 fn printed_columns_are_consistent_with_each_other() {
+    // δCG: Table 1 of each report prints the centre of gravity to 0.01.
+    const CENTER_OF_GRAVITY_RESOLUTION: f64 = 0.005;
     struct Case {
         projectile: ReferenceProjectile,
         pressure_as_center: bool,
-        pressure_tolerance: f64,
+        // The largest rounding bound of the centre-of-pressure relation
+        // that the comment above states for the report.
+        largest_pressure_bound: f64,
+        // A limit tighter than the rounding bound that the printed
+        // tables meet (BRL-MR-3733 only).
+        pressure_limit: Option<f64>,
         stability_tolerance: f64,
-        spin_tolerance: f64,
+        // (δI_x, δI_y) of Table 1 in g·cm², where a spin is printed.
+        inertia_resolution: (f64, f64),
+        largest_spin_bound: f64,
+        spin_limit: Option<f64>,
         rows: (usize, usize, usize),
     }
     let case = |projectile, report: u16, rows| Case {
         projectile,
         pressure_as_center: report == 3733,
-        pressure_tolerance: match report {
-            3733 => 0.01,
-            3810 => 0.06,
-            _ => 0.025,
+        largest_pressure_bound: match report {
+            3733 => 0.021,
+            3810 => 0.049,
+            _ => 0.043,
         },
+        pressure_limit: (report == 3733).then_some(0.01),
         stability_tolerance: if report == 3733 { 0.02 } else { 0.04 },
-        spin_tolerance: if report == 3733 { 1.5e-4 } else { 2.5e-4 },
+        inertia_resolution: if report == 3733 {
+            (0.0005, 0.005)
+        } else {
+            (0.005, 0.05)
+        },
+        largest_spin_bound: if report == 3733 { 2.1e-4 } else { 2.0e-4 },
+        spin_limit: (report == 3733).then_some(1.5e-4),
         rows,
     };
     let cases = [
@@ -630,54 +674,119 @@ fn printed_columns_are_consistent_with_each_other() {
     for case in cases {
         let physical = case.projectile.physical_characteristics();
         let center_of_gravity = physical.center_of_gravity_calibers();
-        let inertia_ratio = physical.axial_moment_of_inertia().kilogram_square_meters()
-            / physical
-                .transverse_moment_of_inertia()
-                .kilogram_square_meters();
+        let axial = physical.axial_moment_of_inertia().gram_square_centimeters();
+        let transverse = physical
+            .transverse_moment_of_inertia()
+            .gram_square_centimeters();
+        let inertia_ratio = axial / transverse;
+        let inertia_ratio_resolution = (axial + case.inertia_resolution.0)
+            / (transverse - case.inertia_resolution.1)
+            - inertia_ratio;
         let mut rows = (0, 0, 0);
         for round in case.projectile.rounds() {
             let label = round.label();
             if let (Some(moment), Some(lift), Some(drag), Some(pressure)) = (
-                round.overturning_moment().value(),
-                round.lift_force().value(),
-                round.drag().value(),
-                round.normal_force_center_of_pressure().value(),
+                round.overturning_moment().printed(),
+                round.lift_force().printed(),
+                round.drag().printed(),
+                round.normal_force_center_of_pressure().printed(),
             ) {
-                let residual = if case.pressure_as_center {
-                    center_of_gravity + moment / (lift + drag) - pressure
+                let normal = lift.value() + drag.value();
+                let normal_resolution = lift.resolution() + drag.resolution();
+                let arm_resolution = pressure.resolution() + CENTER_OF_GRAVITY_RESOLUTION;
+                let (residual, bound) = if case.pressure_as_center {
+                    (
+                        center_of_gravity + moment.value() / normal - pressure.value(),
+                        arm_resolution
+                            + moment.resolution() / (normal - normal_resolution)
+                            + moment.value() * normal_resolution
+                                / (normal * (normal - normal_resolution)),
+                    )
                 } else {
-                    (lift + drag) * (pressure - center_of_gravity) - moment
+                    let arm = pressure.value() - center_of_gravity;
+                    (
+                        normal * arm - moment.value(),
+                        moment.resolution()
+                            + normal_resolution * arm.abs()
+                            + normal * arm_resolution
+                            + normal_resolution * arm_resolution,
+                    )
                 };
                 assert!(
-                    residual.abs() <= case.pressure_tolerance,
-                    "{label}: centre of pressure residual {residual}"
+                    bound <= case.largest_pressure_bound,
+                    "{label}: centre of pressure bound {bound}"
                 );
+                assert!(
+                    residual.abs() <= bound,
+                    "{label}: centre of pressure residual {residual}, bound {bound}"
+                );
+                if let Some(limit) = case.pressure_limit {
+                    assert!(
+                        residual.abs() <= limit,
+                        "{label}: centre of pressure residual {residual}"
+                    );
+                }
                 rows.0 += 1;
             }
             if let (Some(fast), Some(slow)) = (
-                round.fast_frequency().value(),
-                round.slow_frequency().value(),
+                round.fast_frequency().printed(),
+                round.slow_frequency().printed(),
             ) {
                 if let Some(stability) = round.gyroscopic_stability().value() {
-                    let residual = (fast + slow) * (fast + slow) / (4.0 * fast * slow) - stability;
+                    let sum = fast.value() + slow.value();
+                    let residual = sum * sum / (4.0 * fast.value() * slow.value()) - stability;
                     assert!(
                         residual.abs() <= case.stability_tolerance,
                         "{label}: S_g residual {residual}"
                     );
                     rows.1 += 1;
                 }
-                if let Some(spin) = round.spin().value() {
-                    let residual = fast + slow - inertia_ratio * spin;
+                if let Some(spin) = round.spin().printed() {
+                    let residual = fast.value() + slow.value() - inertia_ratio * spin.value();
+                    let bound = fast.resolution()
+                        + slow.resolution()
+                        + inertia_ratio * spin.resolution()
+                        + (spin.value() + spin.resolution()) * inertia_ratio_resolution;
                     assert!(
-                        residual.abs() <= case.spin_tolerance,
-                        "{label}: spin residual {residual}"
+                        bound <= case.largest_spin_bound,
+                        "{label}: spin bound {bound}"
                     );
+                    assert!(
+                        residual.abs() <= bound,
+                        "{label}: spin residual {residual}, bound {bound}"
+                    );
+                    if let Some(limit) = case.spin_limit {
+                        assert!(residual.abs() <= limit, "{label}: spin residual {residual}");
+                    }
                     rows.2 += 1;
                 }
             }
         }
         assert_eq!(rows, case.rows, "{}", case.projectile.name());
     }
+    // The bound written out above for round 18915.
+    let bound: f64 = 0.005 + 0.00505 * 0.71 + 3.9683 * 0.01 + 0.00505 * 0.01;
+    assert!((bound - 0.04832).abs() < 5e-6);
+    let printed = round(ApiM8, "18915");
+    assert_eq!(printed.drag().value(), Some(0.5683));
+    assert_eq!(printed.lift_force().value(), Some(3.40));
+    assert_eq!(
+        printed.normal_force_center_of_pressure().value(),
+        Some(2.50)
+    );
+    assert_eq!(
+        ApiM8
+            .physical_characteristics()
+            .center_of_gravity_calibers(),
+        1.79
+    );
+    // The bound written out above for the M118 and a spin of 0.2.
+    let ratio: f64 = 0.716 / 6.78;
+    let ratio_resolution = 0.7165 / 6.775 - ratio;
+    assert!((ratio - 0.10560).abs() < 5e-6);
+    assert!((ratio_resolution - 0.00015).abs() < 5e-6);
+    let bound = 0.00005 + 0.00005 + ratio * 0.0005 + 0.2005 * ratio_resolution;
+    assert!((bound - 0.000183).abs() < 5e-7);
 }
 
 /// Table 1 of each report, converted exactly. Typed from the tables:

@@ -102,8 +102,9 @@ source and every numerical step under error control.
   segments, with inserts of other densities (core, penetrator, polymer
   tip) and cavities.
 - Reference projectile data (the separate crate `openballistics-data`):
-  the spark-range measurements of eleven 7.62 mm, caliber .50 and 5.56 mm
-  projectiles from three public reports of the US Army Ballistic Research
+  the spark-range measurements of ten 7.62 mm, caliber .50 and 5.56 mm
+  projectiles (one of them, the APIT M20, in two tracer states) from
+  three public reports of the US Army Ballistic Research
   Laboratory, round by round as printed, with the measured mass
   properties and tables of the overturning moment and lift force
   coefficients at the tested Mach numbers.
@@ -450,9 +451,11 @@ There are three levels:
   the overturning moment coefficient C_Mα and the lift force coefficient
   C_Lα against Mach number, as "measured nodes". A node is a single round
   or the arithmetic mean of repeat shots (rounds whose Mach numbers lie
-  within 0.05 of their neighbour), and reports how many rounds it holds,
-  which ones, and their lowest and highest values. Tables interpolate
-  linearly between the nodes and are not extrapolated.
+  within 0.05 of their neighbour in order of Mach number, so a chain of
+  such rounds is one node), and reports how many rounds it holds, which
+  ones, their lowest and highest values and the largest yaw among them.
+  Tables interpolate linearly between the nodes, across gaps of up to
+  0.86 Mach, and are not extrapolated.
 
 | Projectile | Report | Rounds | Nodes C_Mα / C_Lα | Mach range of the nodes (C_Mα) | Yaw treatment |
 |---|---|---|---|---|---|
@@ -476,10 +479,32 @@ give the two steps for every round. BRL-MR-3476 reports no significant
 dependence of C_Mα or C_Lα on yaw, so the printed values are used.
 BRL-MR-3810 found a dependence for both but gives its cubic coefficients
 as plots only, and no plot is read off: the nodes use the printed range
-values of the rounds below 6° of yaw and say so (`YawReduction`), with a
-bias of at most 0.16 in C_Mα and about 0.2 in C_Lα. C_Lα of BRL-MR-3733 is used
-as printed (no significant dependence reported). Every equation and its
-source are in the API documentation of the method concerned.
+values of the rounds below 6° of yaw and say so (`YawReduction`). C_Lα of
+BRL-MR-3733 is used as printed (no significant dependence reported).
+Every equation and its source are in the API documentation of the method
+concerned.
+
+Two numbers in the forming of nodes are choices of this library and are
+printed in no report; both are public constants. `REPEAT_SHOT_MACH_WIDTH`
+(0.05) is the largest gap in Mach number between neighbouring rounds that
+still joins them into one node; it separates the groups of repeat shots
+that were fired at each nominal Mach number.
+`RANGE_VALUE_TOTAL_YAW_LIMIT_DEGREES` (6°) is the yaw below which a
+caliber .50 round is used; it was chosen because the tables of BRL-MR-3810
+have no round between 5.00° and 7.34°, so any limit between those gives
+the same nodes. Every node names its rounds, so other choices can be
+applied to them.
+
+The caliber .50 nodes are therefore biased by yaw: C_Mα low and C_Lα
+high. Only a bound can be stated, from the extreme ordinates of the
+report's plots of the cubic coefficients and the yaw of the rounds used:
+at most 0.16 in C_Mα (at most 5.1 % of a node) and at most 0.21 in C_Lα,
+which is up to 13.7 % of a node because C_Lα is the smaller number. The
+bound is not an estimate and the actual bias is not known, but the
+caliber .50 C_Lα nodes that contain rounds above about 3° of yaw (seven of
+the twenty-four) can be several percent too high.
+`CoefficientNode::largest_total_yaw` gives the largest yaw of a node's
+rounds, so that such nodes can be left out.
 
 These are measurements, and they scatter as measurements do: most nodes
 are single rounds, the tables follow that scatter, and they cover only the
@@ -504,7 +529,7 @@ available from `rounds`, at the yaw of the round; the yaw drag
 coefficients that BRL-MR-3476 states (`yaw_drag_coefficient`) and C_2
 (`overturning_moment_cubic_coefficient`) are available as printed.
 
-The data add about 36 kB (gzipped) to the WebAssembly module of the
+The data add about 37 kB (gzipped) to the WebAssembly module of the
 JavaScript package.
 
 ### Atmosphere

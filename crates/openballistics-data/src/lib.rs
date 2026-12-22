@@ -3,8 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Reference projectile data for the `openballistics` library: the
-//! spark-range measurements of eleven small-arms projectiles, as
-//! published in three reports of the US Army Ballistic Research
+//! spark-range measurements of ten small-arms projectiles (one of them,
+//! the APIT M20, in two tracer states), as published in three reports of the US Army Ballistic Research
 //! Laboratory by R. L. McCoy.
 //!
 //! | Report | Projectiles |
@@ -42,7 +42,13 @@
 //! Every number is either printed in a report or derived from printed
 //! numbers by an equation stated in the documentation of the method that
 //! returns it. Nothing is fitted, smoothed, digitized from a figure or
-//! estimated. The values scatter from round to round as measurements do,
+//! estimated. Two numbers used in forming the nodes are choices of this
+//! library and are printed in no report: [`REPEAT_SHOT_MACH_WIDTH`], the
+//! gap in Mach number that joins neighbouring rounds into one node, and
+//! [`RANGE_VALUE_TOTAL_YAW_LIMIT_DEGREES`], the yaw below which the
+//! rounds of the caliber .50 projectiles are used. The nodes of those
+//! projectiles are not reduced to zero yaw and are biased by it; see
+//! [`YawReduction::RangeValuesBelow`] for the bound. The values scatter from round to round as measurements do,
 //! and the tested Mach numbers are those of the firings: about 0.64 to
 //! 2.22 for the 7.62 mm bullets, 0.55 to 2.69 for the caliber .50 Ball M33
 //! and API M8, 0.71 to 2.31 for the APIT M20, and 0.67 to 2.73 for the
@@ -98,7 +104,10 @@ mod source;
 mod tables;
 
 pub use error::Error;
-pub use node::{Coefficient, CoefficientNode, REPEAT_SHOT_MACH_WIDTH, YawReduction};
+pub use node::{
+    Coefficient, CoefficientNode, RANGE_VALUE_TOTAL_YAW_LIMIT_DEGREES, REPEAT_SHOT_MACH_WIDTH,
+    YawReduction,
+};
 pub use projectile::{BySpeedRegime, PhysicalCharacteristics, ReferenceProjectile};
 pub use round::{Cell, Note, Printed, Round, TracerDragRound};
 pub use source::Source;

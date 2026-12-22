@@ -9,8 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- New crate `openballistics-data`: the spark-range measurements of eleven
-  small-arms projectiles from R. L. McCoy's BRL Memorandum Reports
+- New crate `openballistics-data`: the spark-range measurements of ten
+  small-arms projectiles (the APIT M20 in two tracer states) from
+  R. L. McCoy's BRL Memorandum Reports
   BRL-MR-3733 (7.62 mm match bullets), BRL-MR-3810 (caliber .50 Ball M33,
   API M8 and APIT M20) and BRL-MR-3476 (5.56 mm SS-109, M855, L110 and
   M856). `ReferenceProjectile` gives every round as printed (`Round`,
@@ -18,8 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PhysicalCharacteristics`, and the overturning moment and lift force
   coefficients as measured nodes (`CoefficientNode`, `YawReduction`):
   single rounds and means of repeat shots, with linear tables that are
-  not extrapolated (`coefficient_table`, `spin_properties`). `no_std`
-  with `alloc`; optional `serde` serialization.
+  not extrapolated (`coefficient_table`, `spin_properties`). The two
+  choices of the library in forming nodes are the public constants
+  `REPEAT_SHOT_MACH_WIDTH` and `RANGE_VALUE_TOTAL_YAW_LIMIT_DEGREES`;
+  `CoefficientNode::largest_total_yaw` gives the largest yaw among the
+  rounds of a node. `no_std` with `alloc`; optional `serde`
+  serialization.
 - JavaScript `referenceProjectiles`, `referenceData` and
   `referenceSpinProperties`, with the error kind
   `ReferenceDataNotAvailable`; the WebAssembly bindings include the

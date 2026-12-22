@@ -75,6 +75,14 @@ the version of `openballistics` that `openballistics-data` requires.
   number.
 - Test expectations must come from closed-form solutions, published
   references, or independent derivations, never from the code under test.
+- The tables of `openballistics-data` (`src/tables/`) are transcribed from
+  the report pages that each file's header cites. Check any change to a
+  cell against the printed page of the report, and name the table and the
+  printed page in the change. The expected values of that crate's tests
+  (`tests/expected/mod.rs`) must be produced independently of the crate,
+  from the printed tables, never by running it; a change to the tables
+  and the matching change to the expected values must each be derived
+  from the report separately.
 - Dependencies, including npm development dependencies, must use permissive
   licenses compatible with the MPL-2.0 (`cargo deny check` and
   `scripts/check-npm-licenses.mjs` enforce this).

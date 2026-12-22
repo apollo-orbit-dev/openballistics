@@ -456,6 +456,8 @@ pub struct NodeOutput {
     /// Largest effective squared yaw among the rounds, or `null` if it
     /// cannot be computed for every round.
     pub largest_effective_squared_yaw: Option<f64>,
+    /// Largest printed total angle of attack among the rounds, rad.
+    pub largest_total_yaw: f64,
 }
 
 impl TryFrom<&CoefficientNode> for NodeOutput {
@@ -473,6 +475,7 @@ impl TryFrom<&CoefficientNode> for NodeOutput {
             rounds: node.round_labels().collect(),
             yaw_reduction: node.yaw_reduction().try_into()?,
             largest_effective_squared_yaw: node.largest_effective_squared_yaw(),
+            largest_total_yaw: node.largest_total_yaw().radians(),
         })
     }
 }
@@ -513,7 +516,7 @@ pub struct ReferenceDataOutput {
     /// The measured nodes, or `null` for a projectile without any.
     pub nodes: Option<NodesOutput>,
     /// The largest gap in Mach number between neighbouring rounds of one
-    /// node.
+    /// node (a choice of the library, not a number from a report).
     pub repeat_shot_mach_width: f64,
 }
 

@@ -121,6 +121,7 @@ fn node(node: &CoefficientNode) -> Value {
         "rounds": node.round_labels().collect::<Vec<_>>(),
         "yawReduction": yaw_reduction,
         "largestEffectiveSquaredYaw": node.largest_effective_squared_yaw(),
+        "largestTotalYaw": node.largest_total_yaw().radians(),
     })
 }
 

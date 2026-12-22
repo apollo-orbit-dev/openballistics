@@ -112,6 +112,11 @@ const M856_ROWS: (&str, usize, usize) = same_rows(
 /// The group of rows of a table of aerodynamic coefficients, checked when
 /// the crate is compiled to be the same rows as the group of the table of
 /// flight motion parameters.
+///
+/// The `assert!` is a compile-time check of the embedded tables: every
+/// call of this function is the initializer of a `const` (the four
+/// `*_ROWS` constants above), and the function is private, so it never
+/// runs, and cannot panic, in a caller's program.
 const fn same_rows(
     aero: (&'static str, usize, usize),
     motion: (&'static str, usize, usize),
@@ -144,6 +149,8 @@ static M856_ROUNDS: [Round; 9] = Round::join(
     &brl_mr_3476::TABLE_6,
     M856_ROWS.1,
 );
+// Compile-time checks of the embedded tables (a `const` item is evaluated
+// by the compiler only).
 const _: () = {
     assert!(SS109_ROWS.2 - SS109_ROWS.1 == SS109_ROUNDS.len());
     assert!(M855_ROWS.2 - M855_ROWS.1 == M855_ROUNDS.len());
@@ -416,7 +423,7 @@ impl ReferenceProjectile {
             }
             Self::BallM33 | Self::ApiM8 | Self::ApitM20BurntTracer | Self::ApitM20LiveTracer => {
                 YawReduction::RangeValuesBelow {
-                    total_yaw: Angle::from_degrees(node::RANGE_VALUE_YAW_LIMIT_DEGREES),
+                    total_yaw: Angle::from_degrees(node::RANGE_VALUE_TOTAL_YAW_LIMIT_DEGREES),
                 }
             }
             Self::BallSs109 | Self::BallM855 | Self::TracerL110 | Self::TracerM856 => {
@@ -428,6 +435,18 @@ impl ReferenceProjectile {
     /// The measured nodes of a coefficient against Mach number, in
     /// increasing order of Mach number. See [`CoefficientNode`] for how
     /// they are formed and what they are not.
+    ///
+    /// A round enters the nodes of a coefficient only if its value for
+    /// that coefficient can be formed: the cell is printed and legible;
+    /// for C_Mα of the 7.62 mm match bullets, the reduction to zero yaw
+    /// ([`Round::zero_yaw_overturning_moment`]) is available as well; for
+    /// the caliber .50 projectiles, the total angle of attack is below
+    /// [`RANGE_VALUE_TOTAL_YAW_LIMIT_DEGREES`](crate::RANGE_VALUE_TOTAL_YAW_LIMIT_DEGREES).
+    /// Other rounds are not used for that coefficient; they remain in
+    /// [`rounds`](Self::rounds). The rounds of a node are named by
+    /// [`CoefficientNode::rounds`], so the rounds left out are those of
+    /// `rounds()` that no node names. In the data shipped, no round of
+    /// BRL-MR-3733 with a printed C_Mα is left out.
     ///
     /// # Errors
     ///
@@ -445,8 +464,11 @@ impl ReferenceProjectile {
     /// [`openballistics::Error::MachOutOfRange`]: nothing is extrapolated.
     ///
     /// Between two nodes the value is a straight line, across gaps of up
-    /// to 0.7 Mach for the 5.56 mm projectiles and across the transonic
-    /// region for all of them. The error of that line is not known; the
+    /// to 0.86 Mach (the C_Lα table of the Ball M855, from Mach 1.869 to
+    /// 2.730; gaps above 0.7 Mach also occur in tables of the M118 Match,
+    /// the API M8, the Ball SS-109 and the Tracer M856) and across the
+    /// transonic region for all projectiles. The error of that line is
+    /// not known; the
     /// reports print no functional form to put in its place. To use
     /// another interpolation, or to extend a table beyond the tested Mach
     /// numbers with values of your own, build a

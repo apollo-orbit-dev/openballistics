@@ -672,8 +672,12 @@ export function referenceProjectiles(): ReferenceProjectile[] {
  * give are `null`.
  *
  * A node is one round or the mean of repeat shots and says how many
- * rounds it holds, which ones, their lowest and highest values, and how
- * their yaw was treated ({@link ReferenceYawReduction}). These are
+ * rounds it holds, which ones, their lowest and highest values, the
+ * largest yaw among them, and how their yaw was treated
+ * ({@link ReferenceYawReduction}). Two numbers in the forming of nodes
+ * are choices of this library, not of the reports: the gap of 0.05 in
+ * Mach number that joins neighbouring rounds (`repeatShotMachWidth`) and
+ * the limit of 6 degrees of yaw for the caliber .50 rounds. These are
  * measurements, with round-to-round scatter, at the Mach numbers that
  * were fired; nothing is fitted, smoothed or estimated.
  *

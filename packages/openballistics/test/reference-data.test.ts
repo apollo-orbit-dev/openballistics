@@ -113,7 +113,7 @@ function compare(path: string, actual: unknown, expected: Json, failures: string
 }
 
 describe("referenceProjectiles", () => {
-  it("lists the eleven projectiles of the three reports", () => {
+  it("lists the ten projectiles of the three reports, one of them in two tracer states", () => {
     const list = referenceProjectiles();
     expect(list.map((p) => p.id)).toEqual(IDS);
     expect(list.map((p) => p.name)).toEqual([
@@ -234,6 +234,8 @@ describe("referenceData", () => {
     expect(lowest.count).toBe(2);
     expect([lowest.lowestMach, lowest.highestMach]).toEqual([0.703, 0.753]);
     expect(lowest.yawReduction).toEqual({ kind: "reducedToZeroYaw", totalYaw: null });
+    // Table 4: the two rounds flew at 4.65 and 3.73 degrees.
+    expect(units.toDegrees(lowest.largestTotalYaw)).toBeCloseTo(4.65, 12);
     expect(lowest.lowest).toBeLessThanOrEqual(lowest.value);
     expect(lowest.value).toBeLessThanOrEqual(lowest.highest);
     // The top C_Lα node: rounds 12136 and 12135, both 2.69, at Mach 2.202
@@ -249,6 +251,16 @@ describe("referenceData", () => {
     const reduction = m33.overturningMoment[0]!.yawReduction;
     expect(reduction.kind).toBe("rangeValuesBelow");
     expect(units.toDegrees(reduction.totalYaw!)).toBeCloseTo(6, 12);
+    // No node of the caliber .50 projectiles holds a round at or above
+    // the limit; BRL-MR-3810 Table 3 has rounds at 5.00 degrees (18926)
+    // and 7.34 degrees (18930) and none between.
+    const m8 = referenceData("apiM8");
+    const yaws = m8.rounds.map((r) => r.printedTotalYawDegrees.value).sort((a, b) => a - b);
+    expect(yaws.filter((yaw) => yaw > 5 && yaw < 7.34)).toEqual([]);
+    expect(yaws).toContain(5);
+    expect(yaws).toContain(7.34);
+    const largest = Math.max(...m8.nodes!.liftForce.map((node) => units.toDegrees(node.largestTotalYaw)));
+    expect(largest).toBeCloseTo(5, 12);
   });
 
   it("gives the tracer-on drag rounds and no nodes for the live tracer", () => {

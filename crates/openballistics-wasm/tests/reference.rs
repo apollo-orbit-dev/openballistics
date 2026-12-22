@@ -198,6 +198,7 @@ fn the_data_object_carries_what_the_data_crate_returns() {
                     output.largest_effective_squared_yaw,
                     node.largest_effective_squared_yaw()
                 );
+                assert_eq!(output.largest_total_yaw, node.largest_total_yaw().radians());
             }
         }
     }
@@ -250,6 +251,9 @@ fn the_serialized_object_has_the_documented_shape() {
     assert_eq!(node["rounds"], json!(["13941", "13936"]));
     assert_eq!(node["yawReduction"]["kind"], "reducedToZeroYaw");
     assert_eq!(node["yawReduction"]["totalYaw"], json!(null));
+    // BRL-MR-3733 Table 4: rounds 13941 and 13936 flew at 4.65 and 3.73
+    // degrees.
+    assert!((node["largestTotalYaw"].as_f64().unwrap().to_degrees() - 4.65).abs() < 1e-13);
     assert_eq!(
         data["nodes"]["liftForce"][0]["yawReduction"]["kind"],
         "noSignificantYawDependenceReported"

@@ -19,15 +19,12 @@
 //! rational arithmetic (see that file).
 
 mod expected;
-#[path = "../../openballistics/tests/support/mod.rs"]
-mod support;
 
 use openballistics::drag::Interpolation;
-use openballistics::stability::CoefficientTable;
 use openballistics::units::Angle;
 use openballistics_data::{
-    Coefficient, CoefficientNode, Error, REPEAT_SHOT_MACH_WIDTH, ReferenceProjectile, Round,
-    YawReduction,
+    Coefficient, CoefficientNode, Error, RANGE_VALUE_TOTAL_YAW_LIMIT_DEGREES,
+    REPEAT_SHOT_MACH_WIDTH, ReferenceProjectile, Round, YawReduction,
 };
 
 use ReferenceProjectile::{
@@ -295,6 +292,11 @@ fn nodes_match_the_independent_values() {
             assert_eq!(node.lowest_mach(), expected.lowest_mach, "{context}");
             assert_eq!(node.highest_mach(), expected.highest_mach, "{context}");
             assert!(
+                (node.largest_total_yaw().degrees() - expected.largest_total_yaw_degrees).abs()
+                    <= 1e-13,
+                "{context}"
+            );
+            assert!(
                 close(
                     node.largest_effective_squared_yaw(),
                     expected.largest_effective_squared_yaw,
@@ -421,7 +423,8 @@ fn yaw_treatment_is_reported_per_node() {
             }
         }
     }
-    let limit = Angle::from_degrees(6.0);
+    assert_eq!(RANGE_VALUE_TOTAL_YAW_LIMIT_DEGREES, 6.0);
+    let limit = Angle::from_degrees(RANGE_VALUE_TOTAL_YAW_LIMIT_DEGREES);
     let mut largest: f64 = 0.0;
     for projectile in [BallM33, ApiM8, ApitM20BurntTracer] {
         for coefficient in [Coefficient::OverturningMoment, Coefficient::LiftForce] {
@@ -461,6 +464,321 @@ fn yaw_treatment_is_reported_per_node() {
             .count(),
         23
     );
+}
+
+/// The limit of 6 degrees is this library's choice. The reason given for
+/// it is that the tables of BRL-MR-3810 have no round between 5.00 and
+/// 7.34 degrees (Table 3, API M8: rounds 18926 and 18930), so that any
+/// limit between the two gives the same nodes; the other two projectiles
+/// have no round above 3.54 degrees (Table 2, round 18896) and 2.55
+/// degrees (Table 4, round 13559).
+#[test]
+fn the_yaw_limit_falls_in_a_gap_of_the_printed_yaws() {
+    let yaws = |projectile: ReferenceProjectile| -> Vec<f64> {
+        let mut yaws: Vec<f64> = projectile
+            .rounds()
+            .iter()
+            .map(|round| round.printed_total_yaw().value())
+            .collect();
+        yaws.sort_by(f64::total_cmp);
+        yaws
+    };
+    let m8 = yaws(ApiM8);
+    let below: Vec<f64> = m8.iter().copied().filter(|&yaw| yaw < 6.0).collect();
+    let above: Vec<f64> = m8.iter().copied().filter(|&yaw| yaw >= 6.0).collect();
+    assert_eq!(below.last(), Some(&5.0));
+    assert_eq!(above.first(), Some(&7.34));
+    assert_eq!(above.last(), Some(&13.57));
+    assert_eq!(above.len(), 6);
+    assert_eq!(round(ApiM8, "18926").printed_total_yaw().value(), 5.0);
+    assert_eq!(round(ApiM8, "18930").printed_total_yaw().value(), 7.34);
+    assert_eq!(yaws(BallM33).last(), Some(&3.54));
+    assert_eq!(yaws(ApitM20BurntTracer).last(), Some(&2.55));
+}
+
+/// The largest yaw of a node, by hand for two nodes. The top C_Mα node of
+/// the 168 Grain Sierra International holds rounds 12136, 12129, 12130
+/// and 12135 (BRL-MR-3733 Table 4: 6.95, 1.04, 1.63 and 6.24 degrees):
+/// 6.95. The API M8 node at Mach 1.148 holds rounds 18874, 18875 and
+/// 18926 (BRL-MR-3810 Table 3: 1.84, 4.48 and 5.00 degrees): 5.00; it has
+/// no largest effective squared yaw, since that of two of its rounds
+/// cannot be formed, but it has a largest yaw.
+#[test]
+fn the_largest_yaw_of_a_node_is_that_of_its_rounds() {
+    let nodes = Sierra168International
+        .nodes(Coefficient::OverturningMoment)
+        .unwrap();
+    let top = &nodes[5];
+    assert!((top.largest_total_yaw().degrees() - 6.95).abs() < 1e-13);
+    let nodes = ApiM8.nodes(Coefficient::LiftForce).unwrap();
+    let node = nodes
+        .iter()
+        .find(|node| node.round_labels().any(|label| label == "18926"))
+        .unwrap();
+    assert_eq!(
+        node.round_labels().collect::<Vec<_>>(),
+        ["18874", "18875", "18926"]
+    );
+    assert!((node.largest_total_yaw().degrees() - 5.0).abs() < 1e-13);
+    assert_eq!(node.largest_effective_squared_yaw(), None);
+    for projectile in ReferenceProjectile::all() {
+        for coefficient in [Coefficient::OverturningMoment, Coefficient::LiftForce] {
+            for node in projectile.nodes(coefficient).unwrap_or_default() {
+                let largest = node
+                    .rounds()
+                    .iter()
+                    .map(|round| round.printed_total_yaw().value())
+                    .fold(0.0, f64::max);
+                assert!((node.largest_total_yaw().degrees() - largest).abs() < 1e-13);
+            }
+        }
+    }
+}
+
+/// The grouping value bounds the gap between neighbouring rounds, not the
+/// span of a node. The widest node found by the independent script is the
+/// top C_Mα node of the API M8: rounds 18920, 18923, 18856, 18922 and
+/// 18857 (BRL-MR-3810 Table 3), from Mach 2.600 to 2.686, a span of
+/// 0.086, which the documentation of `REPEAT_SHOT_MACH_WIDTH` states.
+#[test]
+fn a_node_can_span_more_than_the_grouping_value() {
+    let mut widest: Option<CoefficientNode> = None;
+    for projectile in ReferenceProjectile::all() {
+        for coefficient in [Coefficient::OverturningMoment, Coefficient::LiftForce] {
+            for node in projectile.nodes(coefficient).unwrap_or_default() {
+                let span = node.highest_mach() - node.lowest_mach();
+                // Strictly wider only: the first of equally wide nodes.
+                if widest
+                    .as_ref()
+                    .is_none_or(|w| span > w.highest_mach() - w.lowest_mach() + 1e-12)
+                {
+                    widest = Some(node);
+                }
+            }
+        }
+    }
+    let widest = widest.unwrap();
+    assert!(
+        widest
+            .rounds()
+            .iter()
+            .all(|round| round.projectile() == ApiM8)
+    );
+    assert_eq!(widest.coefficient(), Coefficient::OverturningMoment);
+    assert_eq!(
+        widest.round_labels().collect::<Vec<_>>(),
+        ["18920", "18923", "18856", "18922", "18857"]
+    );
+    assert_eq!((widest.lowest_mach(), widest.highest_mach()), (2.6, 2.686));
+    assert!(widest.highest_mach() - widest.lowest_mach() > REPEAT_SHOT_MACH_WIDTH);
+    // Each gap between neighbouring rounds inside it is within the value.
+    let machs: Vec<f64> = widest.rounds().iter().map(|round| round.mach()).collect();
+    for pair in machs.windows(2) {
+        assert!(pair[1] - pair[0] <= REPEAT_SHOT_MACH_WIDTH + 1e-12);
+    }
+}
+
+/// The largest difference of Mach number between two neighbouring nodes
+/// of one table, which the documentation of
+/// `ReferenceProjectile::coefficient_table` states: 0.861, in the C_Lα
+/// table of the Ball M855, between the nodes at Mach 1.869 (round 16229)
+/// and 2.730 (round 16222); 2.730 − 1.869 = 0.861.
+#[test]
+fn the_largest_gap_between_nodes_is_the_documented_one() {
+    let mut largest = (0.0, "", "", 0.0, 0.0);
+    for projectile in ReferenceProjectile::all() {
+        for (coefficient, name) in [
+            (Coefficient::OverturningMoment, "overturning_moment"),
+            (Coefficient::LiftForce, "lift_force"),
+        ] {
+            let nodes = projectile.nodes(coefficient).unwrap_or_default();
+            for pair in nodes.windows(2) {
+                let gap = pair[1].mach() - pair[0].mach();
+                if gap > largest.0 {
+                    largest = (gap, projectile.name(), name, pair[0].mach(), pair[1].mach());
+                }
+            }
+        }
+    }
+    let (projectile, coefficient, lower, upper, gap) = expected::LARGEST_NODE_GAP;
+    assert_eq!(
+        (largest.1, largest.2, largest.3, largest.4),
+        (projectile, coefficient, lower, upper)
+    );
+    assert!((largest.0 - gap).abs() < 1e-12);
+    // What the documentation says.
+    assert_eq!((projectile, coefficient), ("Ball, M855", "lift_force"));
+    assert_eq!((lower, upper), (1.869, 2.730));
+    assert!((gap - 0.861).abs() < 1e-12);
+}
+
+/// The statements that the documentation of
+/// `YawReduction::RangeValuesBelow` makes about the bias of the caliber
+/// .50 nodes, against values computed by the independent script.
+///
+/// The bound of a node is 15 (C_Mα) or 20 (C_Lα), the extreme ordinates
+/// of Figures 27 and 31 of BRL-MR-3810, times the largest effective
+/// squared yaw of its rounds. For rounds 18875 and 18874 of the API M8,
+/// whose φ′_S is ".005" and an illegible last digit, the script evaluates
+/// δ_e² for each of the ten digits and takes the largest (0.008293 and
+/// 0.000799).
+#[test]
+fn the_documented_bias_bounds_of_the_caliber_50_nodes_hold() {
+    let illegible = expected::EFFECTIVE_SQUARED_YAW_BOUNDS;
+    assert_eq!(illegible.len(), 2);
+    assert_eq!(illegible[0].0, "18875");
+    assert!(illegible[0].1 <= 0.0083 && illegible[0].1 > 0.0082);
+    assert_eq!(illegible[1].0, "18874");
+    assert!(illegible[1].1 <= 0.0008 && illegible[1].1 > 0.0007);
+
+    let mut index = 0;
+    // (largest δ_e², largest bound, largest fraction) per coefficient.
+    let mut moment = (0.0_f64, 0.0_f64, 0.0_f64);
+    let mut lift = (0.0_f64, 0.0_f64, 0.0_f64);
+    let mut lift_fractions_above_three_degrees = Vec::new();
+    let mut lift_fractions_below = Vec::new();
+    for (projectile, largest_documented) in [
+        (BallM33, 0.0070),
+        (ApiM8, 0.0104),
+        (ApitM20BurntTracer, 0.0024),
+    ] {
+        let mut largest_of_projectile: f64 = 0.0;
+        for (coefficient, name, ordinate) in [
+            (Coefficient::OverturningMoment, "overturning_moment", 15.0),
+            (Coefficient::LiftForce, "lift_force", 20.0),
+        ] {
+            for node in projectile.nodes(coefficient).unwrap() {
+                let (expected_projectile, expected_coefficient, mach, yaw, bound, fraction) =
+                    expected::YAW_BIAS_BOUNDS[index];
+                index += 1;
+                assert_eq!(
+                    (expected_projectile, expected_coefficient, mach),
+                    (projectile.name(), name, node.mach())
+                );
+                // The largest δ_e² of the node from the crate, with the
+                // bound of the script for the rounds that have none.
+                let largest = node
+                    .rounds()
+                    .iter()
+                    .map(|round| {
+                        round.effective_squared_yaw().unwrap_or_else(|| {
+                            illegible
+                                .iter()
+                                .find(|(label, _)| *label == round.label())
+                                .unwrap()
+                                .1
+                        })
+                    })
+                    .fold(0.0, f64::max);
+                assert!((largest - yaw).abs() < 1e-15);
+                assert!((ordinate * largest - bound).abs() < 1e-13);
+                assert!((ordinate * largest / node.value() - fraction).abs() < 1e-13);
+                if let Some(own) = node.largest_effective_squared_yaw() {
+                    assert_eq!(own, largest);
+                }
+                largest_of_projectile = largest_of_projectile.max(yaw);
+                let totals = if coefficient == Coefficient::LiftForce {
+                    if node.largest_total_yaw().degrees() > 3.0 {
+                        lift_fractions_above_three_degrees.push(fraction);
+                    } else {
+                        lift_fractions_below.push(fraction);
+                    }
+                    &mut lift
+                } else {
+                    &mut moment
+                };
+                *totals = (
+                    totals.0.max(yaw),
+                    totals.1.max(bound),
+                    totals.2.max(fraction),
+                );
+            }
+        }
+        // "at most 0.0070 for the Ball M33, 0.0104 for the API M8 and
+        // 0.0024 for the APIT M20".
+        assert!(largest_of_projectile <= largest_documented);
+        assert!(largest_of_projectile > largest_documented - 0.0001);
+    }
+    assert_eq!(index, expected::YAW_BIAS_BOUNDS.len());
+    // "C_Mα: low by at most 0.16, at most 5.1 % of the value of any node."
+    assert!(moment.1 <= 0.16 && moment.1 > 0.15);
+    assert!(moment.2 <= 0.051 && moment.2 > 0.050);
+    // "C_Lα: high by at most 0.21, up to 13.7 % of the value of a node."
+    assert!(lift.1 <= 0.21 && lift.1 > 0.20);
+    assert!(lift.2 <= 0.137 && lift.2 > 0.136);
+    // "For the seven nodes that contain a round of more than 3 degrees
+    // the bound is 3.6 to 13.7 %; for the other seventeen at most 3.3 %."
+    assert_eq!(lift_fractions_above_three_degrees.len(), 7);
+    assert_eq!(lift_fractions_below.len(), 17);
+    let lowest = lift_fractions_above_three_degrees
+        .iter()
+        .copied()
+        .fold(f64::INFINITY, f64::min);
+    assert!((0.036..0.037).contains(&lowest));
+    let highest_below = lift_fractions_below.iter().copied().fold(0.0, f64::max);
+    assert!(highest_below <= 0.033 && highest_below > 0.032);
+}
+
+/// A round enters the C_Mα nodes of the 7.62 mm match bullets only if its
+/// reduction to zero yaw can be formed. In the data shipped that is every
+/// round: BRL-MR-3733 prints C_Mα, K_F, K_S, φ′_F and φ′_S legibly for all
+/// 11 + 12 + 16 = 39 rounds of its Tables 2 to 7 (counted from the tables
+/// by the independent script, which also finds no round at Mach 1 — the
+/// nearest is 0.086 away — and no round with equal frequencies), so each
+/// of them is in exactly one node and none is left out silently.
+#[test]
+fn every_round_of_the_match_bullets_with_a_printed_moment_is_in_a_node() {
+    for (projectile, count) in [
+        (M118Match, 11),
+        (Sierra190Matchking, 12),
+        (Sierra168International, 16),
+    ] {
+        let nodes = projectile.nodes(Coefficient::OverturningMoment).unwrap();
+        let mut complete = 0;
+        for round in projectile.rounds() {
+            let legible = [
+                round.overturning_moment(),
+                round.fast_yaw_amplitude(),
+                round.slow_yaw_amplitude(),
+                round.fast_frequency(),
+                round.slow_frequency(),
+            ]
+            .iter()
+            .all(|cell| cell.value().is_some());
+            let holding = nodes
+                .iter()
+                .filter(|node| node.round_labels().any(|label| label == round.label()))
+                .count();
+            if legible {
+                complete += 1;
+                assert!(round.zero_yaw_overturning_moment().is_some());
+                assert_eq!(holding, 1, "round {}", round.label());
+            } else {
+                assert_eq!(holding, 0, "round {}", round.label());
+            }
+        }
+        assert_eq!(complete, count, "{}", projectile.name());
+        assert_eq!(
+            nodes.iter().map(CoefficientNode::count).sum::<usize>(),
+            count
+        );
+    }
+    // The other way round, with a real case: the API M8 rounds 18875 and
+    // 18874 have an illegible φ′_S and so no effective squared yaw, but
+    // their C_Lα and C_Mα are printed and are not reduced, so they are in
+    // nodes; rounds at or above 6 degrees are in none.
+    let nodes = ApiM8.nodes(Coefficient::OverturningMoment).unwrap();
+    for round in ApiM8.rounds() {
+        let holding = nodes
+            .iter()
+            .filter(|node| node.round_labels().any(|label| label == round.label()))
+            .count();
+        let expected = usize::from(
+            round.overturning_moment().value().is_some() && round.printed_total_yaw().value() < 6.0,
+        );
+        assert_eq!(holding, expected, "round {}", round.label());
+    }
+    assert_eq!(round(ApiM8, "18875").effective_squared_yaw(), None);
 }
 
 /// No rounds, no nodes: the live-tracer M20 has drag measurements only.
@@ -515,15 +833,66 @@ fn tables_are_the_nodes_with_linear_interpolation() {
     }
 }
 
-fn linear(points: &[(f64, f64)]) -> CoefficientTable {
-    CoefficientTable::with_interpolation(points, Interpolation::Linear).unwrap()
+/// Values of the curves that R. L. McCoy, *Modern Exterior Ballistics*,
+/// Ch. 9, Appendix A (pp. 217–218) tabulates for the 168 grain Sierra
+/// International bullet: only the tabulated Mach numbers on either side
+/// of each node compared below, as `(Mach number, C_Mα0, C_Lα)`. No other
+/// tabulated Mach number lies inside any of the six intervals used.
+const PUBLISHED_CURVES: [(f64, f64, f64); 10] = [
+    (0.5, 3.26, 1.63),
+    (0.8, 3.38, 1.45),
+    (0.85, 3.40, 1.40),
+    (1.1, 3.15, 1.70),
+    (1.2, 3.12, 1.90),
+    (1.4, 3.06, 2.15),
+    (1.6, 2.98, 2.32),
+    (1.8, 2.88, 2.45),
+    (2.2, 2.69, 2.68),
+    (2.5, 2.56, 2.85),
+];
+
+/// The pairs of neighbouring tabulated Mach numbers of the book's table
+/// that are both in [`PUBLISHED_CURVES`] (the table also has rows at
+/// 0.90, 0.95, 1.0, 1.05 and 2.0, which are not copied here, so the pairs
+/// 0.85 to 1.1 and 1.8 to 2.2 are not intervals of the table).
+const INTERVALS: [(f64, f64); 6] = [
+    (0.5, 0.8),
+    (0.8, 0.85),
+    (1.1, 1.2),
+    (1.4, 1.6),
+    (1.6, 1.8),
+    (2.2, 2.5),
+];
+
+/// The published curves at a Mach number, `(C_Mα0, C_Lα)`, by a straight
+/// line between the two neighbouring tabulated points. Panics if the Mach
+/// number is not inside one of [`INTERVALS`].
+fn published(mach: f64) -> (f64, f64) {
+    let (low, high) = INTERVALS
+        .iter()
+        .copied()
+        .find(|&(low, high)| low <= mach && mach <= high)
+        .unwrap_or_else(|| panic!("Mach {mach} is outside the intervals copied"));
+    let point = |at: f64| {
+        PUBLISHED_CURVES
+            .iter()
+            .copied()
+            .find(|&(tabulated, _, _)| tabulated == at)
+            .unwrap()
+    };
+    let (_, moment_low, lift_low) = point(low);
+    let (_, moment_high, lift_high) = point(high);
+    let fraction = (mach - low) / (high - low);
+    (
+        moment_low + fraction * (moment_high - moment_low),
+        lift_low + fraction * (lift_high - lift_low),
+    )
 }
 
 /// The nodes of the 168 Grain Sierra International against the curves
 /// that R. L. McCoy, *Modern Exterior Ballistics*, Ch. 9, Appendix A
-/// tabulates for the same bullet (the test inputs of the library's own
-/// tests; McCoy's reduction of the same firings, used here only as a
-/// comparison).
+/// tabulates for the same bullet (McCoy's reduction of the same firings,
+/// used here only as a comparison).
 ///
 /// Differences found by the independent script (node minus curve):
 /// C_Mα0 +0.0025 at Mach 0.728, +0.0155 at 1.431, +0.0116 at 1.798 and
@@ -536,12 +905,15 @@ fn linear(points: &[(f64, f64)]) -> CoefficientTable {
 /// catch a wrong reduction, not to validate either set of numbers.
 #[test]
 fn nodes_agree_loosely_with_the_published_curves_for_the_same_bullet() {
-    let moment = linear(&support::OVERTURNING_MOMENT);
-    for node in Sierra168International
+    // By hand at the lowest node, Mach 0.728: 3.26 + (0.228/0.3) × 0.12 =
+    // 3.3512.
+    assert!((published(0.728).0 - 3.3512).abs() < 1e-12);
+    let nodes = Sierra168International
         .nodes(Coefficient::OverturningMoment)
-        .unwrap()
-    {
-        let difference = node.value() - moment.coefficient(node.mach()).unwrap();
+        .unwrap();
+    assert_eq!(nodes.len(), 6);
+    for node in nodes {
+        let difference = node.value() - published(node.mach()).0;
         let bound = if node.mach() >= 1.4 || node.mach() <= 0.76 {
             0.02
         } else {
@@ -553,12 +925,12 @@ fn nodes_agree_loosely_with_the_published_curves_for_the_same_bullet() {
             node.mach()
         );
     }
-    let lift = linear(&support::LIFT_FORCE);
-    for node in Sierra168International
+    let nodes = Sierra168International
         .nodes(Coefficient::LiftForce)
-        .unwrap()
-    {
-        let difference = node.value() - lift.coefficient(node.mach()).unwrap();
+        .unwrap();
+    assert_eq!(nodes.len(), 6);
+    for node in nodes {
+        let difference = node.value() - published(node.mach()).1;
         assert!(
             difference.abs() < 0.15,
             "C_Lα at Mach {}: {difference}",
@@ -567,8 +939,9 @@ fn nodes_agree_loosely_with_the_published_curves_for_the_same_bullet() {
     }
     // Without the reduction the top node would be the mean of the printed
     // values, (2.61 + 2.69 + 2.66 + 2.62)/4 = 2.645, which is 0.040 below
-    // the curve at Mach 2.212 (2.6848): outside the bound that the
-    // reduced node meets.
+    // the curve at Mach 2.212 (2.69 − (0.012/0.3) × 0.13 = 2.6848):
+    // outside the bound that the reduced node meets.
     let unreduced: f64 = 2.645;
-    assert!((unreduced - moment.coefficient(2.212).unwrap()).abs() > 0.02);
+    assert!((published(2.212).0 - 2.6848).abs() < 1e-12);
+    assert!((unreduced - published(2.212).0).abs() > 0.02);
 }

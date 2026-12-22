@@ -271,6 +271,13 @@ impl Round {
     /// statics only: a row count that does not fit the tables, or a Mach
     /// number that differs between the two tables, fails an assertion
     /// there and is a compile error, not a failure at run time.
+    ///
+    /// The three `assert!`s below are therefore compile-time checks of the
+    /// embedded tables. Every call of this function is the initializer of
+    /// a `static` (the ten tables of rounds in the module of the
+    /// projectiles); it is private to the crate and no function that runs
+    /// at run time calls it, so none of them can panic in a caller's
+    /// program.
     pub(crate) const fn join<const N: usize, const T: usize, const S: usize>(
         projectile: ReferenceProjectile,
         aero: &'static [AeroRow; T],
@@ -597,8 +604,11 @@ impl Round {
     /// cubic form itself.
     ///
     /// `None` for the rounds of the other reports, which print no C_2, and
-    /// where C_Mα or an input of δ_e² is not printed. (No round has a
-    /// Mach number of exactly 1, for which the report gives no C_2.)
+    /// where C_Mα or an input of δ_e² is not printed. It would also be
+    /// `None` at a Mach number of exactly 1, for which the report gives no
+    /// C_2; no round of the report has that Mach number, and none has
+    /// equal frequencies. A round without this value does not enter the
+    /// C_Mα nodes of its projectile.
     #[must_use]
     pub fn zero_yaw_overturning_moment(&self) -> Option<f64> {
         let cubic = self.projectile.overturning_moment_cubic_coefficient()?;
@@ -794,5 +804,76 @@ impl serde::Serialize for TracerDragRound {
         state.serialize_field("range_drag", &self.range_drag)?;
         state.serialize_field("zero_yaw_drag", &self.zero_yaw_drag)?;
         state.end()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A round that no report prints, for the branches that the printed
+    /// tables do not reach: C_Mα 2.50 at the given Mach number, K_F and
+    /// K_S 0.100 and 0.050, and the given frequencies.
+    fn constructed(mach: Number, fast_frequency: Number, slow_frequency: Number) -> Round {
+        Round {
+            projectile: ReferenceProjectile::M118Match,
+            label: "constructed",
+            motion_label: "constructed",
+            mach: Printed::new(mach),
+            total_yaw: Printed::new((300, 2)),
+            aero: [Raw::N, Raw::P(250, 2), Raw::N, Raw::N, Raw::N, Raw::N],
+            motion: [
+                Raw::N,
+                Raw::N,
+                Raw::N,
+                Raw::N,
+                Raw::P(100, 3),
+                Raw::P(50, 3),
+                Raw::P(fast_frequency.0, fast_frequency.1),
+                Raw::P(slow_frequency.0, slow_frequency.1),
+                Raw::N,
+            ],
+        }
+    }
+
+    /// With K_F = 0.1, K_S = 0.05, φ′_F = 0.02 and φ′_S = 0.005:
+    /// δ_e² = 0.01 + 0.0025 + (0.02 × 0.01 − 0.005 × 0.0025)/0.015
+    ///      = 0.0125 + 0.0001875/0.015 = 0.0125 + 0.0125 = 0.025.
+    /// The M118 has C_2 = −5.0 above Mach 1 and −4.3 below (BRL-MR-3733
+    /// Figure 24), so C_Mα0 = 2.50 + 5.0 × 0.025 = 2.625 at Mach 1.001 and
+    /// 2.50 + 4.3 × 0.025 = 2.6075 at Mach 0.999.
+    #[test]
+    fn a_constructed_round_is_reduced_on_either_side_of_mach_one() {
+        let above = constructed((1001, 3), (200, 4), (50, 4));
+        assert!((above.effective_squared_yaw().unwrap_or(f64::NAN) - 0.025).abs() < 1e-15);
+        assert!((above.zero_yaw_overturning_moment().unwrap_or(f64::NAN) - 2.625).abs() < 1e-14);
+        let below = constructed((999, 3), (200, 4), (50, 4));
+        assert!((below.zero_yaw_overturning_moment().unwrap_or(f64::NAN) - 2.6075).abs() < 1e-14);
+    }
+
+    /// The report gives a C_2 above Mach 1 and one below, and none at
+    /// Mach 1: a round at exactly Mach 1 has an effective squared yaw but
+    /// no reduced value, instead of a value from an arbitrary side.
+    #[test]
+    fn a_round_at_exactly_mach_one_has_no_reduced_overturning_moment() {
+        let round = constructed((1000, 3), (200, 4), (50, 4));
+        assert_eq!(round.mach().to_bits(), 1.0_f64.to_bits());
+        assert!((round.effective_squared_yaw().unwrap_or(f64::NAN) - 0.025).abs() < 1e-15);
+        assert_eq!(round.zero_yaw_overturning_moment(), None);
+    }
+
+    /// Equal frequencies make the denominator of the effective squared
+    /// yaw zero: no value (not an infinity or NaN), and therefore no
+    /// reduced overturning moment. The mean squared yaw, which has no
+    /// such denominator, remains: 0.01 + 0.0025 = 0.0125.
+    #[test]
+    fn equal_frequencies_give_no_effective_squared_yaw() {
+        let round = constructed((2000, 3), (200, 4), (200, 4));
+        assert!((round.mean_squared_yaw().unwrap_or(f64::NAN) - 0.0125).abs() < 1e-17);
+        assert_eq!(round.effective_squared_yaw(), None);
+        assert_eq!(round.zero_yaw_overturning_moment(), None);
+        // The same frequency printed to another number of decimals.
+        let round = constructed((2000, 3), (200, 4), (20, 3));
+        assert_eq!(round.effective_squared_yaw(), None);
     }
 }

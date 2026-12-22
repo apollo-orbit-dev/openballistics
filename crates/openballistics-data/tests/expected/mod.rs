@@ -17,6 +17,12 @@
 //! value is the double nearest the exact result. Nothing here was
 //! produced by running the crate.
 //!
+//! Keep it so. The library's tables are transcribed from the report pages
+//! that their headers cite; a change to a table must be checked against
+//! the printed page of the report (naming the table and the page), and
+//! the values here must then be produced again independently of the
+//! crate, from the printed tables, never by copying its output.
+//!
 //! Projectiles are identified by `ReferenceProjectile::name`.
 
 /// The rounds of each projectile: `(projectile, rows)`.
@@ -2304,6 +2310,9 @@ pub struct Node {
     pub lowest_mach: f64,
     pub highest_mach: f64,
     pub largest_effective_squared_yaw: Option<f64>,
+    /// The largest printed total angle of attack among the rounds,
+    /// degrees.
+    pub largest_total_yaw_degrees: f64,
     pub rounds: &'static str,
 }
 
@@ -2325,6 +2334,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.798,
                 highest_mach: 0.803,
                 largest_effective_squared_yaw: Some(0.05071540636363636),
+                largest_total_yaw_degrees: 10.8,
                 rounds: "13930 13929",
             },
             Node {
@@ -2336,6 +2346,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.086,
                 highest_mach: 1.098,
                 largest_effective_squared_yaw: Some(0.025776915865384616),
+                largest_total_yaw_degrees: 7.6,
                 rounds: "13920 13918",
             },
             Node {
@@ -2347,6 +2358,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.395,
                 highest_mach: 1.407,
                 largest_effective_squared_yaw: Some(0.01885520376068376),
+                largest_total_yaw_degrees: 6.64,
                 rounds: "13911 13912",
             },
             Node {
@@ -2358,6 +2370,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.801,
                 highest_mach: 1.848,
                 largest_effective_squared_yaw: Some(0.0011868389743589743),
+                largest_total_yaw_degrees: 1.93,
                 rounds: "13907 13906",
             },
             Node {
@@ -2369,6 +2382,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.181,
                 highest_mach: 2.191,
                 largest_effective_squared_yaw: Some(0.0024633389147286824),
+                largest_total_yaw_degrees: 2.6,
                 rounds: "13902 13901 13903",
             },
         ],
@@ -2387,6 +2401,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.798,
                 highest_mach: 0.803,
                 largest_effective_squared_yaw: Some(0.05071540636363636),
+                largest_total_yaw_degrees: 10.8,
                 rounds: "13930 13929",
             },
             Node {
@@ -2398,6 +2413,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.086,
                 highest_mach: 1.098,
                 largest_effective_squared_yaw: Some(0.025776915865384616),
+                largest_total_yaw_degrees: 7.6,
                 rounds: "13920 13918",
             },
             Node {
@@ -2409,6 +2425,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.395,
                 highest_mach: 1.407,
                 largest_effective_squared_yaw: Some(0.01885520376068376),
+                largest_total_yaw_degrees: 6.64,
                 rounds: "13911 13912",
             },
             Node {
@@ -2420,6 +2437,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.181,
                 highest_mach: 2.191,
                 largest_effective_squared_yaw: Some(0.0024633389147286824),
+                largest_total_yaw_degrees: 2.6,
                 rounds: "13902 13901 13903",
             },
         ],
@@ -2438,6 +2456,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.639,
                 highest_mach: 0.673,
                 largest_effective_squared_yaw: Some(0.14479166733333335),
+                largest_total_yaw_degrees: 18.29,
                 rounds: "13931 13934",
             },
             Node {
@@ -2449,6 +2468,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.732,
                 highest_mach: 0.763,
                 largest_effective_squared_yaw: Some(0.005962138604651163),
+                largest_total_yaw_degrees: 3.73,
                 rounds: "13933 13935",
             },
             Node {
@@ -2460,6 +2480,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.114,
                 highest_mach: 1.14,
                 largest_effective_squared_yaw: Some(0.007282663366336634),
+                largest_total_yaw_degrees: 4.23,
                 rounds: "13921 13922",
             },
             Node {
@@ -2471,6 +2492,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.347,
                 highest_mach: 1.347,
                 largest_effective_squared_yaw: Some(0.0067515),
+                largest_total_yaw_degrees: 4.52,
                 rounds: "13915",
             },
             Node {
@@ -2482,6 +2504,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.44,
                 highest_mach: 1.44,
                 largest_effective_squared_yaw: Some(0.001392683392857143),
+                largest_total_yaw_degrees: 2.37,
                 rounds: "13914",
             },
             Node {
@@ -2493,6 +2516,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.8,
                 highest_mach: 1.821,
                 largest_effective_squared_yaw: Some(0.0020369655172413795),
+                largest_total_yaw_degrees: 2.41,
                 rounds: "13908 13909",
             },
             Node {
@@ -2504,6 +2528,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.138,
                 highest_mach: 2.138,
                 largest_effective_squared_yaw: Some(0.0034642529268292684),
+                largest_total_yaw_degrees: 3.25,
                 rounds: "13905",
             },
             Node {
@@ -2515,6 +2540,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.208,
                 highest_mach: 2.208,
                 largest_effective_squared_yaw: Some(0.0008277464705882353),
+                largest_total_yaw_degrees: 1.43,
                 rounds: "13904",
             },
         ],
@@ -2533,6 +2559,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.639,
                 highest_mach: 0.673,
                 largest_effective_squared_yaw: Some(0.14479166733333335),
+                largest_total_yaw_degrees: 18.29,
                 rounds: "13931 13934",
             },
             Node {
@@ -2544,6 +2571,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.732,
                 highest_mach: 0.732,
                 largest_effective_squared_yaw: Some(0.003454754157303371),
+                largest_total_yaw_degrees: 3.16,
                 rounds: "13933",
             },
             Node {
@@ -2555,6 +2583,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.14,
                 highest_mach: 1.14,
                 largest_effective_squared_yaw: Some(0.007282663366336634),
+                largest_total_yaw_degrees: 4.23,
                 rounds: "13922",
             },
             Node {
@@ -2566,6 +2595,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.347,
                 highest_mach: 1.347,
                 largest_effective_squared_yaw: Some(0.0067515),
+                largest_total_yaw_degrees: 4.52,
                 rounds: "13915",
             },
             Node {
@@ -2577,6 +2607,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.44,
                 highest_mach: 1.44,
                 largest_effective_squared_yaw: Some(0.001392683392857143),
+                largest_total_yaw_degrees: 2.37,
                 rounds: "13914",
             },
             Node {
@@ -2588,6 +2619,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.8,
                 highest_mach: 1.8,
                 largest_effective_squared_yaw: Some(0.0013692413793103448),
+                largest_total_yaw_degrees: 2.11,
                 rounds: "13908",
             },
             Node {
@@ -2599,6 +2631,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.138,
                 highest_mach: 2.138,
                 largest_effective_squared_yaw: Some(0.0034642529268292684),
+                largest_total_yaw_degrees: 3.25,
                 rounds: "13905",
             },
         ],
@@ -2617,6 +2650,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.703,
                 highest_mach: 0.753,
                 largest_effective_squared_yaw: Some(0.011222560476190475),
+                largest_total_yaw_degrees: 4.65,
                 rounds: "13941 13936",
             },
             Node {
@@ -2628,6 +2662,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.817,
                 highest_mach: 0.866,
                 largest_effective_squared_yaw: Some(0.00441456),
+                largest_total_yaw_degrees: 4.18,
                 rounds: "13939 13959",
             },
             Node {
@@ -2639,6 +2674,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.119,
                 highest_mach: 1.15,
                 largest_effective_squared_yaw: Some(0.024443481636363635),
+                largest_total_yaw_degrees: 7.79,
                 rounds: "13923 13924",
             },
             Node {
@@ -2650,6 +2686,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.412,
                 highest_mach: 1.45,
                 largest_effective_squared_yaw: Some(0.0008606631034482759),
+                largest_total_yaw_degrees: 2.08,
                 rounds: "12152 12151",
             },
             Node {
@@ -2661,6 +2698,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.773,
                 highest_mach: 1.826,
                 largest_effective_squared_yaw: Some(0.013659638333333333),
+                largest_total_yaw_degrees: 6.81,
                 rounds: "12145 12144 12137 12138",
             },
             Node {
@@ -2672,6 +2710,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.202,
                 highest_mach: 2.219,
                 largest_effective_squared_yaw: Some(0.017906966603773587),
+                largest_total_yaw_degrees: 6.95,
                 rounds: "12136 12129 12130 12135",
             },
         ],
@@ -2690,6 +2729,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.753,
                 highest_mach: 0.753,
                 largest_effective_squared_yaw: Some(0.004440117959183674),
+                largest_total_yaw_degrees: 3.73,
                 rounds: "13936",
             },
             Node {
@@ -2701,6 +2741,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.817,
                 highest_mach: 0.817,
                 largest_effective_squared_yaw: Some(0.00441456),
+                largest_total_yaw_degrees: 4.18,
                 rounds: "13939",
             },
             Node {
@@ -2712,6 +2753,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.15,
                 highest_mach: 1.15,
                 largest_effective_squared_yaw: Some(0.024443481636363635),
+                largest_total_yaw_degrees: 7.79,
                 rounds: "13924",
             },
             Node {
@@ -2723,6 +2765,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.412,
                 highest_mach: 1.412,
                 largest_effective_squared_yaw: Some(0.0008606631034482759),
+                largest_total_yaw_degrees: 2.08,
                 rounds: "12152",
             },
             Node {
@@ -2734,6 +2777,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.773,
                 highest_mach: 1.817,
                 largest_effective_squared_yaw: Some(0.013659638333333333),
+                largest_total_yaw_degrees: 6.81,
                 rounds: "12145 12144 12137",
             },
             Node {
@@ -2745,6 +2789,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.202,
                 highest_mach: 2.219,
                 largest_effective_squared_yaw: Some(0.017906966603773587),
+                largest_total_yaw_degrees: 6.95,
                 rounds: "12136 12135",
             },
         ],
@@ -2763,6 +2808,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.551,
                 highest_mach: 0.551,
                 largest_effective_squared_yaw: Some(0.00417141),
+                largest_total_yaw_degrees: 3.3,
                 rounds: "18912",
             },
             Node {
@@ -2774,6 +2820,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.606,
                 highest_mach: 0.606,
                 largest_effective_squared_yaw: Some(0.0025389017886178864),
+                largest_total_yaw_degrees: 2.87,
                 rounds: "18911",
             },
             Node {
@@ -2785,6 +2832,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.888,
                 highest_mach: 0.918,
                 largest_effective_squared_yaw: Some(0.006983247325581396),
+                largest_total_yaw_degrees: 3.15,
                 rounds: "18936 18909",
             },
             Node {
@@ -2796,6 +2844,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.989,
                 highest_mach: 1.041,
                 largest_effective_squared_yaw: Some(0.0027671716363636364),
+                largest_total_yaw_degrees: 3.08,
                 rounds: "18906 18908 18907",
             },
             Node {
@@ -2807,6 +2856,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.158,
                 highest_mach: 1.158,
                 largest_effective_squared_yaw: Some(0.0017246431147540985),
+                largest_total_yaw_degrees: 2.26,
                 rounds: "18902",
             },
             Node {
@@ -2818,6 +2868,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.222,
                 highest_mach: 1.222,
                 largest_effective_squared_yaw: Some(0.0008716163414634146),
+                largest_total_yaw_degrees: 1.84,
                 rounds: "18901",
             },
             Node {
@@ -2829,6 +2880,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.475,
                 highest_mach: 1.516,
                 largest_effective_squared_yaw: Some(0.0030952232558139536),
+                largest_total_yaw_degrees: 2.79,
                 rounds: "18898 18899",
             },
             Node {
@@ -2840,6 +2892,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.953,
                 highest_mach: 1.972,
                 largest_effective_squared_yaw: Some(0.005114871739130435),
+                largest_total_yaw_degrees: 3.54,
                 rounds: "18896 18895",
             },
             Node {
@@ -2851,6 +2904,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.57,
                 highest_mach: 2.589,
                 largest_effective_squared_yaw: Some(0.002743773973509934),
+                largest_total_yaw_degrees: 2.54,
                 rounds: "18891 18924",
             },
             Node {
@@ -2862,6 +2916,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.653,
                 highest_mach: 2.653,
                 largest_effective_squared_yaw: Some(0.0011331136666666666),
+                largest_total_yaw_degrees: 1.63,
                 rounds: "18892",
             },
         ],
@@ -2880,6 +2935,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.551,
                 highest_mach: 0.551,
                 largest_effective_squared_yaw: Some(0.00417141),
+                largest_total_yaw_degrees: 3.3,
                 rounds: "18912",
             },
             Node {
@@ -2891,6 +2947,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.888,
                 highest_mach: 0.888,
                 largest_effective_squared_yaw: Some(0.0019390435922330097),
+                largest_total_yaw_degrees: 2.87,
                 rounds: "18936",
             },
             Node {
@@ -2902,6 +2959,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.989,
                 highest_mach: 1.041,
                 largest_effective_squared_yaw: Some(0.0027671716363636364),
+                largest_total_yaw_degrees: 3.08,
                 rounds: "18906 18908 18907",
             },
             Node {
@@ -2913,6 +2971,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.158,
                 highest_mach: 1.158,
                 largest_effective_squared_yaw: Some(0.0017246431147540985),
+                largest_total_yaw_degrees: 2.26,
                 rounds: "18902",
             },
             Node {
@@ -2924,6 +2983,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.222,
                 highest_mach: 1.222,
                 largest_effective_squared_yaw: Some(0.0008716163414634146),
+                largest_total_yaw_degrees: 1.84,
                 rounds: "18901",
             },
             Node {
@@ -2935,6 +2995,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.475,
                 highest_mach: 1.475,
                 largest_effective_squared_yaw: Some(0.0030952232558139536),
+                largest_total_yaw_degrees: 2.79,
                 rounds: "18898",
             },
             Node {
@@ -2946,6 +3007,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.953,
                 highest_mach: 1.972,
                 largest_effective_squared_yaw: Some(0.005114871739130435),
+                largest_total_yaw_degrees: 3.54,
                 rounds: "18896 18895",
             },
             Node {
@@ -2957,6 +3019,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.57,
                 highest_mach: 2.589,
                 largest_effective_squared_yaw: Some(0.002743773973509934),
+                largest_total_yaw_degrees: 2.54,
                 rounds: "18891 18924",
             },
             Node {
@@ -2968,6 +3031,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.653,
                 highest_mach: 2.653,
                 largest_effective_squared_yaw: Some(0.0011331136666666666),
+                largest_total_yaw_degrees: 1.63,
                 rounds: "18892",
             },
         ],
@@ -2986,6 +3050,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.692,
                 highest_mach: 0.692,
                 largest_effective_squared_yaw: Some(0.000610158),
+                largest_total_yaw_degrees: 1.75,
                 rounds: "18934",
             },
             Node {
@@ -2997,6 +3062,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.799,
                 highest_mach: 0.799,
                 largest_effective_squared_yaw: Some(0.006636568559322034),
+                largest_total_yaw_degrees: 4.07,
                 rounds: "18881",
             },
             Node {
@@ -3008,6 +3074,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.892,
                 highest_mach: 0.897,
                 largest_effective_squared_yaw: Some(0.009984740857142857),
+                largest_total_yaw_degrees: 4.39,
                 rounds: "18935 18933",
             },
             Node {
@@ -3019,6 +3086,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.959,
                 highest_mach: 0.976,
                 largest_effective_squared_yaw: Some(0.001736262258064516),
+                largest_total_yaw_degrees: 2.74,
                 rounds: "18879 18878",
             },
             Node {
@@ -3030,6 +3098,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.109,
                 highest_mach: 1.178,
                 largest_effective_squared_yaw: None,
+                largest_total_yaw_degrees: 5.0,
                 rounds: "18874 18875 18926",
             },
             Node {
@@ -3041,6 +3110,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.496,
                 highest_mach: 1.5,
                 largest_effective_squared_yaw: Some(0.00120587),
+                largest_total_yaw_degrees: 1.86,
                 rounds: "18867 18866",
             },
             Node {
@@ -3052,6 +3122,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.926,
                 highest_mach: 1.926,
                 largest_effective_squared_yaw: Some(0.0008447429370629371),
+                largest_total_yaw_degrees: 1.63,
                 rounds: "18860",
             },
             Node {
@@ -3063,6 +3134,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.6,
                 highest_mach: 2.686,
                 largest_effective_squared_yaw: Some(0.009621634394904459),
+                largest_total_yaw_degrees: 4.62,
                 rounds: "18920 18923 18856 18922 18857",
             },
         ],
@@ -3081,6 +3153,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.799,
                 highest_mach: 0.799,
                 largest_effective_squared_yaw: Some(0.006636568559322034),
+                largest_total_yaw_degrees: 4.07,
                 rounds: "18881",
             },
             Node {
@@ -3092,6 +3165,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.892,
                 highest_mach: 0.897,
                 largest_effective_squared_yaw: Some(0.009984740857142857),
+                largest_total_yaw_degrees: 4.39,
                 rounds: "18935 18933",
             },
             Node {
@@ -3103,6 +3177,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.976,
                 highest_mach: 0.976,
                 largest_effective_squared_yaw: Some(0.001736262258064516),
+                largest_total_yaw_degrees: 2.74,
                 rounds: "18878",
             },
             Node {
@@ -3114,6 +3189,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.109,
                 highest_mach: 1.178,
                 largest_effective_squared_yaw: None,
+                largest_total_yaw_degrees: 5.0,
                 rounds: "18874 18875 18926",
             },
             Node {
@@ -3125,6 +3201,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.496,
                 highest_mach: 1.5,
                 largest_effective_squared_yaw: Some(0.00120587),
+                largest_total_yaw_degrees: 1.86,
                 rounds: "18867 18866",
             },
             Node {
@@ -3136,6 +3213,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.926,
                 highest_mach: 1.926,
                 largest_effective_squared_yaw: Some(0.0008447429370629371),
+                largest_total_yaw_degrees: 1.63,
                 rounds: "18860",
             },
             Node {
@@ -3147,6 +3225,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.6,
                 highest_mach: 2.686,
                 largest_effective_squared_yaw: Some(0.009621634394904459),
+                largest_total_yaw_degrees: 4.62,
                 rounds: "18920 18923 18856 18922 18857",
             },
         ],
@@ -3165,6 +3244,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.71,
                 highest_mach: 0.71,
                 largest_effective_squared_yaw: Some(0.0016677554109589042),
+                largest_total_yaw_degrees: 2.41,
                 rounds: "13561",
             },
             Node {
@@ -3176,6 +3256,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.819,
                 highest_mach: 0.819,
                 largest_effective_squared_yaw: Some(0.0023500747826086955),
+                largest_total_yaw_degrees: 2.55,
                 rounds: "13559",
             },
             Node {
@@ -3187,6 +3268,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.941,
                 highest_mach: 0.941,
                 largest_effective_squared_yaw: Some(0.0014460687096774193),
+                largest_total_yaw_degrees: 1.5,
                 rounds: "13557",
             },
             Node {
@@ -3198,6 +3280,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.075,
                 highest_mach: 1.075,
                 largest_effective_squared_yaw: Some(0.0016063110365853658),
+                largest_total_yaw_degrees: 2.37,
                 rounds: "13556",
             },
             Node {
@@ -3209,6 +3292,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.134,
                 highest_mach: 1.134,
                 largest_effective_squared_yaw: Some(0.0006127892024539877),
+                largest_total_yaw_degrees: 1.78,
                 rounds: "13555",
             },
             Node {
@@ -3220,6 +3304,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.362,
                 highest_mach: 1.362,
                 largest_effective_squared_yaw: Some(0.0013824161676646706),
+                largest_total_yaw_degrees: 2.13,
                 rounds: "13554",
             },
             Node {
@@ -3231,6 +3316,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.42,
                 highest_mach: 1.42,
                 largest_effective_squared_yaw: Some(0.00035365443113772455),
+                largest_total_yaw_degrees: 1.29,
                 rounds: "13553",
             },
             Node {
@@ -3242,6 +3328,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.855,
                 highest_mach: 1.855,
                 largest_effective_squared_yaw: Some(0.0003088137426900585),
+                largest_total_yaw_degrees: 1.04,
                 rounds: "13549",
             },
             Node {
@@ -3253,6 +3340,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.958,
                 highest_mach: 1.965,
                 largest_effective_squared_yaw: Some(0.00121072),
+                largest_total_yaw_degrees: 1.9,
                 rounds: "13552 13551",
             },
             Node {
@@ -3264,6 +3352,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.309,
                 highest_mach: 2.309,
                 largest_effective_squared_yaw: Some(0.0008368632402234637),
+                largest_total_yaw_degrees: 1.59,
                 rounds: "13550",
             },
         ],
@@ -3282,6 +3371,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.819,
                 highest_mach: 0.819,
                 largest_effective_squared_yaw: Some(0.0023500747826086955),
+                largest_total_yaw_degrees: 2.55,
                 rounds: "13559",
             },
             Node {
@@ -3293,6 +3383,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.075,
                 highest_mach: 1.075,
                 largest_effective_squared_yaw: Some(0.0016063110365853658),
+                largest_total_yaw_degrees: 2.37,
                 rounds: "13556",
             },
             Node {
@@ -3304,6 +3395,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.134,
                 highest_mach: 1.134,
                 largest_effective_squared_yaw: Some(0.0006127892024539877),
+                largest_total_yaw_degrees: 1.78,
                 rounds: "13555",
             },
             Node {
@@ -3315,6 +3407,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.362,
                 highest_mach: 1.362,
                 largest_effective_squared_yaw: Some(0.0013824161676646706),
+                largest_total_yaw_degrees: 2.13,
                 rounds: "13554",
             },
             Node {
@@ -3326,6 +3419,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.42,
                 highest_mach: 1.42,
                 largest_effective_squared_yaw: Some(0.00035365443113772455),
+                largest_total_yaw_degrees: 1.29,
                 rounds: "13553",
             },
             Node {
@@ -3337,6 +3431,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.855,
                 highest_mach: 1.855,
                 largest_effective_squared_yaw: Some(0.0003088137426900585),
+                largest_total_yaw_degrees: 1.04,
                 rounds: "13549",
             },
             Node {
@@ -3348,6 +3443,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.958,
                 highest_mach: 1.965,
                 largest_effective_squared_yaw: Some(0.00121072),
+                largest_total_yaw_degrees: 1.9,
                 rounds: "13552 13551",
             },
             Node {
@@ -3359,6 +3455,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.309,
                 highest_mach: 2.309,
                 largest_effective_squared_yaw: Some(0.0008368632402234637),
+                largest_total_yaw_degrees: 1.59,
                 rounds: "13550",
             },
         ],
@@ -3377,6 +3474,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.736,
                 highest_mach: 0.736,
                 largest_effective_squared_yaw: Some(0.009930519166666667),
+                largest_total_yaw_degrees: 4.82,
                 rounds: "16246",
             },
             Node {
@@ -3388,6 +3486,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.179,
                 highest_mach: 1.179,
                 largest_effective_squared_yaw: Some(0.0023697925),
+                largest_total_yaw_degrees: 2.9,
                 rounds: "16238",
             },
             Node {
@@ -3399,6 +3498,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.86,
                 highest_mach: 1.86,
                 largest_effective_squared_yaw: Some(0.005128815),
+                largest_total_yaw_degrees: 3.78,
                 rounds: "16230",
             },
             Node {
@@ -3410,6 +3510,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.964,
                 highest_mach: 1.964,
                 largest_effective_squared_yaw: Some(0.00021947204081632654),
+                largest_total_yaw_degrees: 0.88,
                 rounds: "16231",
             },
             Node {
@@ -3421,6 +3522,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.622,
                 highest_mach: 2.638,
                 largest_effective_squared_yaw: Some(0.0007423207960199005),
+                largest_total_yaw_degrees: 1.7,
                 rounds: "16220 14416 16221",
             },
         ],
@@ -3439,6 +3541,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.736,
                 highest_mach: 0.746,
                 largest_effective_squared_yaw: None,
+                largest_total_yaw_degrees: 4.82,
                 rounds: "16246 16245(b)",
             },
             Node {
@@ -3450,6 +3553,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.179,
                 highest_mach: 1.179,
                 largest_effective_squared_yaw: Some(0.0023697925),
+                largest_total_yaw_degrees: 2.9,
                 rounds: "16238",
             },
             Node {
@@ -3461,6 +3565,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.86,
                 highest_mach: 1.86,
                 largest_effective_squared_yaw: Some(0.005128815),
+                largest_total_yaw_degrees: 3.78,
                 rounds: "16230",
             },
             Node {
@@ -3472,6 +3577,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.622,
                 highest_mach: 2.622,
                 largest_effective_squared_yaw: Some(0.0005432686432160804),
+                largest_total_yaw_degrees: 1.28,
                 rounds: "16220",
             },
         ],
@@ -3490,6 +3596,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.674,
                 highest_mach: 0.674,
                 largest_effective_squared_yaw: Some(0.0104547456),
+                largest_total_yaw_degrees: 6.04,
                 rounds: "16243",
             },
             Node {
@@ -3501,6 +3608,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.072,
                 highest_mach: 1.072,
                 largest_effective_squared_yaw: Some(0.002102360163934426),
+                largest_total_yaw_degrees: 2.87,
                 rounds: "16238",
             },
             Node {
@@ -3512,6 +3620,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.137,
                 highest_mach: 1.137,
                 largest_effective_squared_yaw: Some(0.0011953064516129033),
+                largest_total_yaw_degrees: 2.27,
                 rounds: "16237",
             },
             Node {
@@ -3523,6 +3632,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.869,
                 highest_mach: 1.875,
                 largest_effective_squared_yaw: Some(0.004720270819672131),
+                largest_total_yaw_degrees: 3.65,
                 rounds: "16229 16228",
             },
             Node {
@@ -3534,6 +3644,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.714,
                 highest_mach: 2.73,
                 largest_effective_squared_yaw: Some(0.0013792885483870968),
+                largest_total_yaw_degrees: 1.9,
                 rounds: "16223 16222",
             },
         ],
@@ -3552,6 +3663,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.674,
                 highest_mach: 0.674,
                 largest_effective_squared_yaw: Some(0.0104547456),
+                largest_total_yaw_degrees: 6.04,
                 rounds: "16243",
             },
             Node {
@@ -3563,6 +3675,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.072,
                 highest_mach: 1.072,
                 largest_effective_squared_yaw: Some(0.002102360163934426),
+                largest_total_yaw_degrees: 2.87,
                 rounds: "16238",
             },
             Node {
@@ -3574,6 +3687,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.137,
                 highest_mach: 1.137,
                 largest_effective_squared_yaw: Some(0.0011953064516129033),
+                largest_total_yaw_degrees: 2.27,
                 rounds: "16237",
             },
             Node {
@@ -3585,6 +3699,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.869,
                 highest_mach: 1.869,
                 largest_effective_squared_yaw: Some(0.004720270819672131),
+                largest_total_yaw_degrees: 3.65,
                 rounds: "16229",
             },
             Node {
@@ -3596,6 +3711,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.73,
                 highest_mach: 2.73,
                 largest_effective_squared_yaw: Some(0.0013792885483870968),
+                largest_total_yaw_degrees: 1.9,
                 rounds: "16222",
             },
         ],
@@ -3614,6 +3730,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.89,
                 highest_mach: 1.89,
                 largest_effective_squared_yaw: Some(0.019337452767857144),
+                largest_total_yaw_degrees: 6.14,
                 rounds: "16234",
             },
             Node {
@@ -3625,6 +3742,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.533,
                 highest_mach: 2.543,
                 largest_effective_squared_yaw: Some(0.0038879795798319326),
+                largest_total_yaw_degrees: 2.76,
                 rounds: "16225 16224",
             },
         ],
@@ -3643,6 +3761,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.89,
                 highest_mach: 1.89,
                 largest_effective_squared_yaw: Some(0.019337452767857144),
+                largest_total_yaw_degrees: 6.14,
                 rounds: "16234",
             },
             Node {
@@ -3654,6 +3773,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.533,
                 highest_mach: 2.533,
                 largest_effective_squared_yaw: Some(0.0038879795798319326),
+                largest_total_yaw_degrees: 2.76,
                 rounds: "16225",
             },
         ],
@@ -3672,6 +3792,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.758,
                 highest_mach: 0.758,
                 largest_effective_squared_yaw: None,
+                largest_total_yaw_degrees: 7.59,
                 rounds: "16247",
             },
             Node {
@@ -3683,6 +3804,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.117,
                 highest_mach: 1.184,
                 largest_effective_squared_yaw: Some(0.007496945294117647),
+                largest_total_yaw_degrees: 5.95,
                 rounds: "16241 16240(b) 16240(a)",
             },
             Node {
@@ -3694,6 +3816,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.87,
                 highest_mach: 1.87,
                 largest_effective_squared_yaw: Some(0.008512423663366337),
+                largest_total_yaw_degrees: 4.01,
                 rounds: "16233",
             },
             Node {
@@ -3705,6 +3828,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.995,
                 highest_mach: 1.995,
                 largest_effective_squared_yaw: Some(0.0038586346153846153),
+                largest_total_yaw_degrees: 2.77,
                 rounds: "16232",
             },
             Node {
@@ -3716,6 +3840,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.566,
                 highest_mach: 2.575,
                 largest_effective_squared_yaw: Some(0.001414554770642202),
+                largest_total_yaw_degrees: 1.7,
                 rounds: "16227 16226",
             },
         ],
@@ -3734,6 +3859,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 0.758,
                 highest_mach: 0.758,
                 largest_effective_squared_yaw: None,
+                largest_total_yaw_degrees: 7.59,
                 rounds: "16247",
             },
             Node {
@@ -3745,6 +3871,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.117,
                 highest_mach: 1.184,
                 largest_effective_squared_yaw: Some(0.007496945294117647),
+                largest_total_yaw_degrees: 5.95,
                 rounds: "16241 16240(b) 16240(a)",
             },
             Node {
@@ -3756,6 +3883,7 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 1.995,
                 highest_mach: 1.995,
                 largest_effective_squared_yaw: Some(0.0038586346153846153),
+                largest_total_yaw_degrees: 2.77,
                 rounds: "16232",
             },
             Node {
@@ -3767,8 +3895,448 @@ pub const NODES: &[(&str, &str, usize, &[Node])] = &[
                 lowest_mach: 2.566,
                 highest_mach: 2.575,
                 largest_effective_squared_yaw: Some(0.001414554770642202),
+                largest_total_yaw_degrees: 1.7,
                 rounds: "16227 16226",
             },
         ],
+    ),
+];
+
+/// The largest difference of Mach number between two neighbouring nodes
+/// of one table, over all tables:
+/// `(projectile, coefficient, lower node, upper node, difference)`.
+pub const LARGEST_NODE_GAP: (&str, &str, f64, f64, f64) =
+    ("Ball, M855", "lift_force", 1.869, 2.73, 0.861);
+
+/// BRL-MR-3810 Table 6 prints the slow frequency of two rounds of the
+/// API M8 as ".005" and a last digit that cannot be read. The largest
+/// effective squared yaw that each round has for any of the ten digits:
+/// `(round, bound)`.
+pub const EFFECTIVE_SQUARED_YAW_BOUNDS: &[(&str, f64)] =
+    &[("18875", 0.00829266874015748), ("18874", 0.000798552)];
+
+/// The caliber .50 nodes: the bound of the bias of each node that is
+/// not reduced to zero yaw, as a fraction of the node value. The bound
+/// is 15 (overturning moment) or 20 (lift force), the extreme ordinates
+/// of Figures 27 and 31 of BRL-MR-3810, times the largest effective
+/// squared yaw of the rounds of the node (for the two rounds above,
+/// their bound): `(projectile, coefficient, node Mach number, largest
+/// effective squared yaw, bound, bound / node value)`.
+pub const YAW_BIAS_BOUNDS: &[(&str, &str, f64, f64, f64, f64)] = &[
+    (
+        "Ball, M33",
+        "overturning_moment",
+        0.551,
+        0.00417141,
+        0.06257115,
+        0.017675466101694914,
+    ),
+    (
+        "Ball, M33",
+        "overturning_moment",
+        0.606,
+        0.0025389017886178864,
+        0.03808352682926829,
+        0.010265101571231346,
+    ),
+    (
+        "Ball, M33",
+        "overturning_moment",
+        0.903,
+        0.006983247325581396,
+        0.10474870988372093,
+        0.023779502811287385,
+    ),
+    (
+        "Ball, M33",
+        "overturning_moment",
+        1.011,
+        0.0027671716363636364,
+        0.04150757454545455,
+        0.0099857837719618,
+    ),
+    (
+        "Ball, M33",
+        "overturning_moment",
+        1.158,
+        0.0017246431147540985,
+        0.025869646721311475,
+        0.006719388758782202,
+    ),
+    (
+        "Ball, M33",
+        "overturning_moment",
+        1.222,
+        0.0008716163414634146,
+        0.01307424512195122,
+        0.0034225772570552933,
+    ),
+    (
+        "Ball, M33",
+        "overturning_moment",
+        1.4955,
+        0.0030952232558139536,
+        0.0464283488372093,
+        0.01256518236460333,
+    ),
+    (
+        "Ball, M33",
+        "overturning_moment",
+        1.9625,
+        0.005114871739130435,
+        0.07672307608695653,
+        0.022598844208234617,
+    ),
+    (
+        "Ball, M33",
+        "overturning_moment",
+        2.5795,
+        0.002743773973509934,
+        0.041156609602649004,
+        0.013538358421924015,
+    ),
+    (
+        "Ball, M33",
+        "overturning_moment",
+        2.653,
+        0.0011331136666666666,
+        0.016996705,
+        0.00564674584717608,
+    ),
+    (
+        "Ball, M33",
+        "lift_force",
+        0.551,
+        0.00417141,
+        0.0834282,
+        0.04995700598802395,
+    ),
+    (
+        "Ball, M33",
+        "lift_force",
+        0.888,
+        0.0019390435922330097,
+        0.0387808718446602,
+        0.026931161003236247,
+    ),
+    (
+        "Ball, M33",
+        "lift_force",
+        1.011,
+        0.0027671716363636364,
+        0.055343432727272726,
+        0.036410153110047846,
+    ),
+    (
+        "Ball, M33",
+        "lift_force",
+        1.158,
+        0.0017246431147540985,
+        0.034492862295081965,
+        0.01926975547211283,
+    ),
+    (
+        "Ball, M33",
+        "lift_force",
+        1.222,
+        0.0008716163414634146,
+        0.017432326829268294,
+        0.009223453348819202,
+    ),
+    (
+        "Ball, M33",
+        "lift_force",
+        1.475,
+        0.0030952232558139536,
+        0.06190446511627907,
+        0.030050711221494695,
+    ),
+    (
+        "Ball, M33",
+        "lift_force",
+        1.9625,
+        0.005114871739130435,
+        0.10229743478260869,
+        0.043346370670596907,
+    ),
+    (
+        "Ball, M33",
+        "lift_force",
+        2.5795,
+        0.002743773973509934,
+        0.054875479470198676,
+        0.02380714944477166,
+    ),
+    (
+        "Ball, M33",
+        "lift_force",
+        2.653,
+        0.0011331136666666666,
+        0.022662273333333333,
+        0.010254422322775264,
+    ),
+    (
+        "API, M8",
+        "overturning_moment",
+        0.692,
+        0.000610158,
+        0.00915237,
+        0.0024085184210526317,
+    ),
+    (
+        "API, M8",
+        "overturning_moment",
+        0.799,
+        0.006636568559322034,
+        0.09954852838983051,
+        0.02578977419425661,
+    ),
+    (
+        "API, M8",
+        "overturning_moment",
+        0.8945,
+        0.009984740857142857,
+        0.14977111285714287,
+        0.03549078503723764,
+    ),
+    (
+        "API, M8",
+        "overturning_moment",
+        0.9675,
+        0.001736262258064516,
+        0.02604393387096774,
+        0.005397706501754972,
+    ),
+    (
+        "API, M8",
+        "overturning_moment",
+        1.1483333333333334,
+        0.010357920839694657,
+        0.15536881259541985,
+        0.04121188663008484,
+    ),
+    (
+        "API, M8",
+        "overturning_moment",
+        1.498,
+        0.00120587,
+        0.01808805,
+        0.004989806896551724,
+    ),
+    (
+        "API, M8",
+        "overturning_moment",
+        1.926,
+        0.0008447429370629371,
+        0.012671144055944055,
+        0.003805148365148365,
+    ),
+    (
+        "API, M8",
+        "overturning_moment",
+        2.6398,
+        0.009621634394904459,
+        0.14432451592356688,
+        0.05035747240878118,
+    ),
+    (
+        "API, M8",
+        "lift_force",
+        0.799,
+        0.006636568559322034,
+        0.13273137118644068,
+        0.09480812227602906,
+    ),
+    (
+        "API, M8",
+        "lift_force",
+        0.8945,
+        0.009984740857142857,
+        0.19969481714285714,
+        0.13677727201565557,
+    ),
+    (
+        "API, M8",
+        "lift_force",
+        0.976,
+        0.001736262258064516,
+        0.03472524516129032,
+        0.022403383975026014,
+    ),
+    (
+        "API, M8",
+        "lift_force",
+        1.1483333333333334,
+        0.010357920839694657,
+        0.20715841679389313,
+        0.12257894484845748,
+    ),
+    (
+        "API, M8",
+        "lift_force",
+        1.498,
+        0.00120587,
+        0.0241174,
+        0.010839280898876405,
+    ),
+    (
+        "API, M8",
+        "lift_force",
+        1.926,
+        0.0008447429370629371,
+        0.01689485874125874,
+        0.0072510123353041805,
+    ),
+    (
+        "API, M8",
+        "lift_force",
+        2.6398,
+        0.009621634394904459,
+        0.19243268789808918,
+        0.07740655184959339,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        "overturning_moment",
+        0.71,
+        0.0016677554109589042,
+        0.02501633116438356,
+        0.00683506315966764,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        "overturning_moment",
+        0.819,
+        0.0023500747826086955,
+        0.035251121739130434,
+        0.009108816986855409,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        "overturning_moment",
+        0.941,
+        0.0014460687096774193,
+        0.02169103064516129,
+        0.005277623028019779,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        "overturning_moment",
+        1.075,
+        0.0016063110365853658,
+        0.024094665548780488,
+        0.006943707650945386,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        "overturning_moment",
+        1.134,
+        0.0006127892024539877,
+        0.009191838036809816,
+        0.0026489446791959125,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        "overturning_moment",
+        1.362,
+        0.0013824161676646706,
+        0.02073624251497006,
+        0.006208455842805407,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        "overturning_moment",
+        1.42,
+        0.00035365443113772455,
+        0.005304816467065868,
+        0.0015882684033131343,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        "overturning_moment",
+        1.855,
+        0.0003088137426900585,
+        0.0046322061403508774,
+        0.0015237520198522622,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        "overturning_moment",
+        1.9615,
+        0.00121072,
+        0.0181608,
+        0.006073846153846154,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        "overturning_moment",
+        2.309,
+        0.0008368632402234637,
+        0.012552948603351955,
+        0.00438914286830488,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        "lift_force",
+        0.819,
+        0.0023500747826086955,
+        0.047001495652173916,
+        0.03241482458770615,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        "lift_force",
+        1.075,
+        0.0016063110365853658,
+        0.03212622073170732,
+        0.020726594020456332,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        "lift_force",
+        1.134,
+        0.0006127892024539877,
+        0.012255784049079755,
+        0.00795830133057127,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        "lift_force",
+        1.362,
+        0.0013824161676646706,
+        0.027648323353293414,
+        0.013165868263473053,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        "lift_force",
+        1.42,
+        0.00035365443113772455,
+        0.007073088622754491,
+        0.004235382408835024,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        "lift_force",
+        1.855,
+        0.0003088137426900585,
+        0.006176274853801169,
+        0.0023045801693287946,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        "lift_force",
+        1.9615,
+        0.00121072,
+        0.0242144,
+        0.010152788259958072,
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        "lift_force",
+        2.309,
+        0.0008368632402234637,
+        0.016737264804469274,
+        0.00750549991231806,
     ),
 ];

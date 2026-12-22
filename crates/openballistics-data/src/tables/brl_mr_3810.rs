@@ -14,6 +14,12 @@
 //! printed digits and the count of digits printed after the decimal point; `N`
 //! is a cell printed as dashes and `I` a cell that is not legible with
 //! certainty in the scanned report.
+//!
+//! The tables are transcribed from the pages of the report cited above. Any
+//! change to a cell must be checked against the printed page of the report,
+//! naming the table and the printed page, and the expected values of this
+//! crate's tests must be changed independently of it, from the report and not
+//! from this file.
 
 #[allow(unused_imports)]
 use super::{

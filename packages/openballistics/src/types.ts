@@ -1508,10 +1508,17 @@ export interface BySpeedRegime {
  * - `noSignificantYawDependenceReported`: the printed values are used,
  *   the report finding no significant dependence on yaw;
  * - `rangeValuesBelow`: the printed range values of the rounds below
- *   `totalYaw` (rad) are used without reduction, although the report
- *   found a dependence on yaw (it gives its cubic coefficients as plots
- *   only); the values are biased by at most 0.16 in C_Mα (low) and about
- *   0.2 in C_Lα (high).
+ *   `totalYaw` (rad; 6 degrees) are used without reduction, although the
+ *   report (BRL-MR-3810, caliber .50) found a dependence on yaw: it gives
+ *   its cubic coefficients as plots only. The limit of 6 degrees is a
+ *   choice of this library, not a number from the report; it was chosen
+ *   because the report's tables have no round between 5.00 and 7.34
+ *   degrees. The values are biased: C_Mα low by at most 0.16 (at most
+ *   5.1 % of a node), C_Lα high by at most 0.21, which is up to 13.7 % of
+ *   a node. These are bounds from the extreme ordinates of the report's
+ *   plots, not estimates, but the caliber .50 C_Lα nodes that contain
+ *   rounds above about 3 degrees can be several percent too high; use
+ *   `largestTotalYaw` of a node to leave such nodes out.
  */
 export type ReferenceYawReduction =
   | {
@@ -1523,7 +1530,14 @@ export type ReferenceYawReduction =
 /**
  * A measured node of a coefficient: one round, or the arithmetic mean of
  * repeat shots (rounds each within `repeatShotMachWidth` in Mach number
- * of the next).
+ * of the next, in order of Mach number; a chain of such rounds is one
+ * node, so a node can span more than that value).
+ *
+ * Two numbers in the forming of nodes are choices of this library and
+ * are printed in no report: `repeatShotMachWidth` (0.05) and, for the
+ * caliber .50 projectiles, the limit of 6 degrees of total yaw above
+ * which a round is left out ({@link ReferenceYawReduction}). Each node
+ * names its rounds, so other choices can be applied to the rounds.
  */
 export interface ReferenceNode {
   /** Mach number: the mean of the rounds. */
@@ -1549,6 +1563,12 @@ export interface ReferenceNode {
    * cannot be computed for every round.
    */
   readonly largestEffectiveSquaredYaw: number | null;
+  /**
+   * Largest total angle of attack that the report prints for a round of
+   * the node, rad. Available for every node; use it to leave out nodes
+   * measured at a larger yaw than wanted.
+   */
+  readonly largestTotalYaw: number;
 }
 
 /**
@@ -1591,8 +1611,9 @@ export interface ReferenceData {
     readonly liftForce: readonly ReferenceNode[];
   } | null;
   /**
-   * The largest gap in Mach number between neighbouring rounds of one
-   * node (0.05).
+   * The largest gap in Mach number between two neighbouring rounds (in
+   * order of Mach number) that still joins them into one node (0.05). A
+   * choice of this library, not a number from a report.
    */
   readonly repeatShotMachWidth: number;
 }
