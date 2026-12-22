@@ -22,7 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `overturning_moment_table`, `lift_force_table` (C_Lα = C_Nα − C_D0 with
   the projectile's own drag coefficient, taken from the `Projectile` as
   its trajectory takes it) and `apply_to` give tables for the spin
-  properties of a `Projectile`. Bodies outside the offered class are refused with the
+  properties of a `Projectile`. A lift table in which the projectile's
+  drag steps (at a velocity band bound of the ballistic coefficient, or at
+  a zone limit of the Ingalls or small-sphere law) accepts only linear
+  interpolation; any other rule is refused with the new
+  `Error::Moore72LiftForceStep`, and velocity bands without a speed of
+  sound with the new `Error::Moore72SpeedOfSoundMissing`. Bodies outside
+  the offered class are refused with the
   new `Error::Moore72GeometryWithheld`. It is a separately named
   empirical option that nothing uses by default, and a rough estimate for
   small arms: its documentation gives a comparison with measured

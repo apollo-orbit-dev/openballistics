@@ -518,10 +518,27 @@ pub const SAMPLE_MACH_SPAN: (f64, f64) = (0.5, 1.05);
 /// **Experimental.**
 pub const MACH_NUMBERS: [f64; 1162] = mach_numbers();
 
-/// The least distance in Mach number at which a table point of the drag
-/// model is added to a lift force table beside a Mach number the table
-/// already has ([`Moore72Estimate::lift_force_table`]).
-const DRAG_NODE_SEPARATION: f64 = 1e-9;
+/// How far apart, in units of `f64::EPSILON` times the larger of the
+/// two, the drag coefficients at two neighbouring `f64` Mach numbers may
+/// be without being a step of the drag
+/// ([`Moore72Estimate::lift_force_table`]).
+///
+/// A continuous drag model gives two values there that differ by its
+/// rounding and by its rise over one unit in the last place of the Mach
+/// number, which relative to the value is the logarithmic slope
+/// d ln C_D / d ln M in units of `f64::EPSILON` (14 for a drag
+/// coefficient that doubles over 5 % of Mach number). 64 allows for
+/// both.
+/// A real step is larger by many orders of magnitude (the smallest in
+/// this library, of the small-sphere law, is 3.5e-7); one below this
+/// limit would be 1.5e-14 of the drag coefficient.
+const STEP_ROUNDING: f64 = 64.0;
+
+/// The least distance in Mach number, 2⁻³⁶ (about 1.5e-11), between
+/// two Mach numbers of a lift force table that is not interpolated
+/// linearly ([`Moore72Estimate::lift_force_table`]). The closest Mach
+/// numbers of [`MACH_NUMBERS`] are 1.5e-10 apart.
+const CUBIC_NODE_SEPARATION: f64 = 1.0 / 68_719_476_736.0;
 
 /// Builds [`MACH_NUMBERS`]. Evaluated at compile time only, where an
 /// index out of range is a compile error and not a panic.
@@ -2213,18 +2230,35 @@ impl Moore72Estimate {
     /// # Steps of the drag need linear interpolation
     ///
     /// Where the projectile's drag coefficient steps inside the table,
-    /// the lift steps with it and the table holds both sides. That
-    /// happens at a velocity band bound and at the zone limits of a drag
-    /// model given by zones ([`IngallsDrag`](crate::drag::IngallsDrag),
-    /// whose value steps by up to 0.0013 at Mach 0.705, 0.866 and 1.098,
-    /// and [`SmallSphereDrag`](crate::drag::SmallSphereDrag)); a drag
-    /// model states them through [`DragModel::mach_nodes`]. Such a table
-    /// is given with [`Interpolation::Linear`] only, which treats each
-    /// side of a step as its own piece.
-    /// [`Interpolation::MonotoneCubic`] is refused with
-    /// [`Error::InvalidParameter`]: it would take the slopes on the two
+    /// the lift steps with it and the table holds both sides. A step is
+    /// two neighbouring `f64` Mach numbers of the table at which the
+    /// projectile's drag coefficients differ by more than rounding (64
+    /// units in the last place). That is how the table holds a velocity
+    /// band bound between two different ballistic coefficients, and how
+    /// a drag model states a step through [`DragModel::mach_nodes`]: the
+    /// zone limits of [`IngallsDrag`](crate::drag::IngallsDrag) (whose
+    /// law steps by up to 0.0013 at Mach 0.705, 0.866 and 1.098; the
+    /// projectile's drag by that times its form factor) and of
+    /// [`SmallSphereDrag`](crate::drag::SmallSphereDrag), and two
+    /// neighbouring points of a drag table with different values. Mach
+    /// numbers that are merely close, and a band bound between equal
+    /// ballistic coefficients, are not steps.
+    ///
+    /// A table with a step is given with [`Interpolation::Linear`] only,
+    /// which treats each side of a step as its own piece. Any other rule
+    /// is refused with [`Error::Moore72LiftForceStep`]:
+    /// [`Interpolation::MonotoneCubic`] would take the slopes on the two
     /// sides of a step from the step and bend the intervals beside it. A
-    /// step that lies outside the table does not count.
+    /// step whose two sides are not both within the table does not
+    /// count; one whose upper side is the table's upper end does.
+    ///
+    /// The library can only see a step that is reported. A custom
+    /// [`DragModel`] whose value steps must return both sides of each
+    /// step from `mach_nodes`. If it does not, the table joins the
+    /// values on either side by its interpolation and is wrong near the
+    /// step by up to the size of the step under either rule (measured:
+    /// 0.038 with `Linear` and 0.043 with `MonotoneCubic` for a step of
+    /// 0.05 that the model does not report).
     ///
     /// # Mach numbers covered
     ///
@@ -2239,50 +2273,78 @@ impl Moore72Estimate {
     /// leaves the drag model's range, since the drag is not extrapolated
     /// there either.
     ///
-    /// # The table's Mach numbers, and between them
+    /// # What the table guarantees, and what it does not
     ///
     /// The table holds, within that interval: its two ends; the Mach
-    /// numbers of [`MACH_NUMBERS`]; the Mach numbers at which the drag
+    /// numbers of [`MACH_NUMBERS`]; every Mach number at which the drag
     /// model changes piece, as it states them
     /// ([`DragModel::mach_nodes`]: the points of a drag table, the zone
-    /// limits of a law given by zones), except one that is within 1e-9
-    /// of a Mach number already there; and both sides of every band
-    /// bound. At each of these Mach numbers the table's value is exactly
-    /// [`coefficients_at`]'s normal-force slope less
+    /// limits of a law given by zones); and both sides of every band
+    /// bound. Equal Mach numbers are held once; close ones are all held.
+    /// (With a rule other than `Linear`, a Mach number less than 2⁻³⁶,
+    /// 1.5e-11, above the one before it is left out, because the slopes
+    /// such a rule forms from so short an interval would be rounding
+    /// noise. That moves a change of piece of the drag by less than
+    /// 1.5e-11, and changes the drag there by less than 1.5e-11 times
+    /// the change of its slope.)
+    ///
+    /// **The guarantee:** at each Mach number of the table, its value is
+    /// exactly [`coefficients_at`]'s normal-force slope less
     /// [`Projectile::own_drag_coefficient`] there.
     ///
-    /// Between them the table returns its own interpolation, and the
-    /// equality holds only to the following measured figures (the
-    /// largest difference from the direct evaluation at seven points
-    /// inside every interval of the table, for a 7.62 mm bullet body of
-    /// 4.19 calibres):
+    /// Between its Mach numbers the table returns its own interpolation,
+    /// and nothing is guaranteed beyond the following measured figures.
+    /// They are the largest difference from the direct evaluation at
+    /// seven points inside every interval of the table, for one body, a
+    /// 7.62 mm bullet of 4.19 calibres, and they include the resampling
+    /// of the normal-force slope (7e-6 for this body; at most 2.3e-5
+    /// for the bodies listed at [`MACH_NUMBERS`]).
     ///
-    /// - a drag table interpolated linearly, in a table with
-    ///   [`Interpolation::Linear`]: the drag is reproduced exactly, and
-    ///   what is left is the resampling of the normal-force slope, at
-    ///   most 2.3e-5 for the bodies listed at [`MACH_NUMBERS`] (7e-6 for
-    ///   this body);
-    /// - the G7 function with a form factor of 1.195: 5.7e-5 with
-    ///   `Linear`, 1.5e-5 with `MonotoneCubic`; the G1 function with the
-    ///   same ballistic coefficient: 1.5e-5 and 1.0e-5. These functions
-    ///   are curved between their points (cubic in Mach number for G7,
-    ///   in other variables for G1), which no table reproduces exactly;
-    ///   the figures grow in proportion to the form factor;
-    /// - the Ingalls law with the same ballistic coefficient, `Linear`:
-    ///   8e-6;
-    /// - a drag table interpolated by the monotone cubic rule: 4.3e-5
-    ///   with `Linear`, 1.0e-5 with `MonotoneCubic`, for a curve that
-    ///   rises from 0.16 to 0.43 between Mach 0.9 and 1.0;
-    /// - a drag table interpolated linearly, in a table with
-    ///   `MonotoneCubic`: the cubic rounds each corner of the drag curve
-    ///   over the intervals beside it, by 2.0e-4 for that same curve,
-    ///   whose slope changes by up to 3.4 per unit of Mach number at a
-    ///   point. A sharper corner gives more; use `Linear` for a
-    ///   linearly interpolated drag table.
+    /// | Drag of the projectile | `Linear` table | `MonotoneCubic` table |
+    /// |---|---|---|
+    /// | drag table interpolated linearly | 7e-6: the drag is reproduced to rounding | 2.0e-4, see below |
+    /// | drag table interpolated by the monotone cubic rule (same points) | 4.3e-5 | 1.0e-5 |
+    /// | G1, ballistic coefficient 0.22 lb/in² | 1.5e-5 | 1.0e-5 |
+    /// | G2, same | 4.3e-5 | 1.6e-5 |
+    /// | G5, same | 9.4e-6 | 1.0e-5 |
+    /// | G6, same | 8.7e-6 | 1.0e-5 |
+    /// | G7, same (form factor 1.195) | 5.7e-5 | 1.5e-5 |
+    /// | G8, same | 3.8e-5 | 1.3e-5 |
+    /// | Ingalls law, same | 7.8e-6 | refused: steps |
+    /// | small-sphere law, same | 7.4e-6 | refused: steps |
+    /// | G7 with a band bound inside the table | 5.7e-5 (6e-6 beside the bound) | refused: step |
     ///
-    /// A custom drag model that does not state its Mach numbers is
-    /// sampled at the other Mach numbers of the table only, and the
-    /// difference then depends on that model.
+    /// The standard functions are curved between their points, which no
+    /// table reproduces exactly; their figures grow in proportion to the
+    /// form factor.
+    ///
+    /// **Corners under `MonotoneCubic`.** A cubic table rounds each
+    /// corner of a linearly interpolated drag curve over the intervals
+    /// beside it, by an amount that grows with the corner and has no
+    /// bound: 2.0e-4 for the curve of the first row, which rises from
+    /// 0.16 to 0.43 between Mach 0.9 and 1.0 and whose slope changes by
+    /// up to 3.4 per unit of Mach number at a point; 9.4e-3 for a ramp of
+    /// 0.1 in the drag coefficient over 1e-6 (or 2e-9) of Mach number.
+    /// The same drag in a `Linear` table is reproduced to rounding. Use
+    /// `Linear` for the lift table of a linearly interpolated drag
+    /// table.
+    ///
+    /// **Corrected drag models.** [`CorrectedDrag`](crate::drag::CorrectedDrag),
+    /// which drag-curve truing returns, multiplies its base by a factor
+    /// that is linear between its knots. The table holds the base's
+    /// points and the knots, but over a linearly interpolated base the
+    /// product is a parabola between them, which a `Linear` table does
+    /// not reproduce exactly: 6e-7 in the drag for the curve above with
+    /// corrections of 0.03, −0.02 and 0.04 at Mach 0.85, 0.97 and 1.1
+    /// (7.3e-6 with the normal force). In a `MonotoneCubic` table the
+    /// knots are corners too: 2.0e-4 over that linear base (its own
+    /// corners dominate) and 4.2e-5 over G7, against 1.5e-5 for G7
+    /// alone.
+    ///
+    /// **Custom drag models.** One that does not state its Mach numbers
+    /// is sampled at the other Mach numbers of the table only; the
+    /// difference then depends on the model, and an unreported step is
+    /// not found (above).
     ///
     /// # Errors
     ///
@@ -2291,11 +2353,13 @@ impl Moore72Estimate {
     /// - [`Error::InvalidParameter`] if the diameter of the spin
     ///   properties is not the reference diameter of the estimated
     ///   geometry (to a relative 1e-12): the coefficients would be
-    ///   referred to different areas. Also if the ballistic coefficient
-    ///   has velocity bands and `speed_of_sound` is `None`, or if
-    ///   `speed_of_sound` is not finite and positive. Also if
-    ///   `interpolation` is not [`Interpolation::Linear`] and the drag
-    ///   coefficient steps inside the table (above).
+    ///   referred to different areas. Also if `speed_of_sound` is given
+    ///   and is not finite and positive.
+    /// - [`Error::Moore72SpeedOfSoundMissing`] if the ballistic
+    ///   coefficient has velocity bands and `speed_of_sound` is `None`.
+    /// - [`Error::Moore72LiftForceStep`] if `interpolation` is not
+    ///   [`Interpolation::Linear`] and the drag coefficient steps inside
+    ///   the table (above).
     /// - [`Error::MachOutOfRange`] if the drag model's Mach range and
     ///   [`MACH_RANGE`] have no interval in common.
     /// - The error of the drag model, unchanged, if it gives no drag
@@ -2340,13 +2404,7 @@ impl Moore72Estimate {
                 }
                 speed
             }
-            None if banded => {
-                return Err(invalid(
-                    "speed of sound",
-                    f64::NAN,
-                    "a speed of sound (m/s): the ballistic coefficient has velocity bands, so the drag coefficient at a Mach number depends on the airspeed",
-                ));
-            }
+            None if banded => return Err(Error::Moore72SpeedOfSoundMissing),
             // Unused: a single band holds at every airspeed.
             None => 1.0,
         };
@@ -2374,79 +2432,100 @@ impl Moore72Estimate {
                 max: drag_high,
             });
         }
-        // The Mach numbers: the two ends, the grid between them, the drag
-        // model's own table points between them, and both sides of every
-        // band bound between them.
+        // The Mach numbers: the two ends, the grid between them, every
+        // Mach number at which the drag model says it changes piece, and
+        // both sides of every band bound. Only Mach numbers that are
+        // equal are merged; close ones are kept as they are.
+        let inside = |mach: f64| mach >= low && mach <= high;
         let mut machs: Vec<f64> = Vec::with_capacity(self.nodes.len() + 2);
         machs.push(low);
         machs.extend(
             self.nodes
                 .iter()
                 .map(|node| node.mach)
-                .filter(|&mach| mach > low && mach < high),
+                .filter(|&mach| inside(mach)),
         );
         machs.push(high);
-        // A Mach number of the drag model that is within
-        // DRAG_NODE_SEPARATION of a Mach number of the grid (or of an
-        // end) is not added: the two would give an interval too short
-        // for a slope to be formed from its ends, and moving the change
-        // of piece by that much changes the drag by less than 1e-8. Two
-        // Mach numbers of the drag model that close to each other are
-        // the two sides of a step of the drag; both are always added.
-        let mut jumps = false;
-        let grid_count = machs.len();
-        let drag_nodes = projectile.drag().mach_nodes();
-        for (index, &mach) in drag_nodes.iter().enumerate() {
-            if !(mach > low && mach < high) {
-                continue;
-            }
-            let beside = |other: Option<&f64>| {
-                other.is_some_and(|&other| fabs(other - mach) <= DRAG_NODE_SEPARATION)
-            };
-            let step = beside(index.checked_sub(1).and_then(|i| drag_nodes.get(i)))
-                || beside(drag_nodes.get(index + 1));
-            let grid = machs.get(..grid_count).unwrap_or(&[]);
-            let above = grid.partition_point(|&g| g < mach);
-            let on_grid =
-                beside(grid.get(above)) || beside(above.checked_sub(1).and_then(|i| grid.get(i)));
-            if step {
-                jumps = true;
-                machs.push(mach);
-            } else if !on_grid {
-                machs.push(mach);
-            }
-        }
+        machs.extend(
+            projectile
+                .drag()
+                .mach_nodes()
+                .into_iter()
+                .filter(|&mach| inside(mach)),
+        );
         if banded {
             for (bound, _) in projectile.ballistic_coefficient().bands().skip(1) {
                 let (below, at) = band_bound_machs(bound.meters_per_second(), sound);
-                for mach in [below, at] {
-                    if mach > low && mach < high {
-                        machs.push(mach);
-                        jumps = true;
-                    }
-                }
+                machs.extend([below, at].into_iter().filter(|&mach| inside(mach)));
             }
         }
-        if jumps && interpolation != Interpolation::Linear {
-            return Err(invalid(
-                "interpolation",
-                f64::NAN,
-                "Interpolation::Linear: the projectile's drag coefficient steps inside the table (at a velocity band bound of the ballistic coefficient or at a zone limit of the drag model), the lift force steps with it, and only linear interpolation keeps the two sides of a step apart",
-            ));
-        }
-        if machs.len() > grid_count {
-            machs.sort_by(f64::total_cmp);
-            machs.dedup();
-        }
-        let points = machs
+        machs.sort_by(f64::total_cmp);
+        machs.dedup();
+        // The drag and the lift at each.
+        let values = machs
             .into_iter()
             .map(|mach| {
                 let node = coefficients_at(&self.geometry, mach)?;
                 let drag_coefficient = projectile
                     .own_drag_coefficient(mach, Velocity::from_meters_per_second(mach * sound))?;
-                Ok((mach, node.lift_force_slope(drag_coefficient)))
+                Ok((
+                    mach,
+                    drag_coefficient,
+                    node.lift_force_slope(drag_coefficient),
+                ))
             })
-            .collect::<Result<Vec<(f64, f64)>, Error>>()?;
+            .collect::<Result<Vec<(f64, f64, f64)>, Error>>()?;
+        // A step of the drag: two neighbouring `f64` Mach numbers (which
+        // is how a band bound and a zone limit are held) with different
+        // drag coefficients, where different means by more than rounding
+        // (STEP_ROUNDING). Close Mach numbers that are not neighbours,
+        // and neighbours with the same drag, are ordinary points.
+        let mut points: Vec<(f64, f64)> = Vec::with_capacity(values.len());
+        if interpolation == Interpolation::Linear {
+            // Every interval of a linear table is its own straight line
+            // through its two ends, whatever its length: a short one
+            // takes nothing from its neighbours and gives them nothing.
+            points.extend(values.iter().map(|&(mach, _, lift)| (mach, lift)));
+        } else {
+            let step = values.windows(2).find_map(|pair| match pair {
+                [(a, drag_a, _), (b, drag_b, _)]
+                    if b.to_bits() == a.to_bits() + 1
+                        && fabs(drag_b - drag_a)
+                            > STEP_ROUNDING * f64::EPSILON * fabs(*drag_a).max(fabs(*drag_b)) =>
+                {
+                    Some(*b)
+                }
+                _ => None,
+            });
+            if let Some(mach) = step {
+                return Err(Error::Moore72LiftForceStep { mach });
+            }
+            // A rule that forms a slope at each Mach number from the
+            // secants of the two intervals beside it divides by their
+            // lengths. Over an interval of length Δ the two values, each
+            // rounded to about 1e-15, give a secant uncertain by about
+            // 2e-15/Δ, and that uncertainty enters the neighbouring
+            // interval of length h as up to 4/27 of h times it (the
+            // largest effect of an end slope on a cubic Hermite piece).
+            // A Mach number closer than CUBIC_NODE_SEPARATION to the one
+            // kept before it is therefore left out: with Δ ≥ 2⁻³⁶ and
+            // h ≤ 0.00125 the effect is below 3e-8. Leaving it out moves
+            // a change of piece of the drag by less than 2⁻³⁶, which
+            // changes the drag there by less than the change of its
+            // slope times 1.5e-11.
+            for (index, &(mach, _, lift)) in values.iter().enumerate() {
+                let close = points
+                    .last()
+                    .is_some_and(|&(kept, _)| mach - kept < CUBIC_NODE_SEPARATION);
+                if close && index + 1 == values.len() {
+                    // The upper end of the table is always a point.
+                    points.pop();
+                    points.push((mach, lift));
+                } else if !close {
+                    points.push((mach, lift));
+                }
+            }
+        }
         CoefficientTable::with_interpolation(&points, interpolation)
     }
 

@@ -72,6 +72,15 @@
  *   not offered for a feature of the body given (`feature`; `reason`): a
  *   pointed nose, a rotating band, no boattail and the like. Nothing is
  *   estimated in its place. Thrown as a {@link NotAvailableError}.
+ * - `Moore72SpeedOfSoundMissing`: a Moore 1972 lift force table was asked
+ *   for a projectile with a velocity-banded ballistic coefficient without
+ *   `speedOfSound`.
+ * - `Moore72LiftForceStep`: a Moore 1972 lift force table was asked for
+ *   with an interpolation other than `"linear"` and the projectile's drag
+ *   coefficient steps inside the table (`mach`: the upper side of the
+ *   first step): at a velocity band bound or at a zone limit of the
+ *   `"ingalls"` or `"smallSphere"` drag model. Pass
+ *   `interpolation: "linear"`.
  * - `Other`: an error kind added to the library after this package's
  *   mapping; see the message.
  */
@@ -169,6 +178,8 @@ export type ErrorDetails =
       readonly reason: string;
     }
   | { readonly kind: "Moore72GeometryWithheld"; readonly feature: string; readonly reason: string }
+  | { readonly kind: "Moore72SpeedOfSoundMissing" }
+  | { readonly kind: "Moore72LiftForceStep"; readonly mach: number }
   | { readonly kind: "Other" };
 
 /** The kind of an error: a stable name. */
@@ -196,7 +207,8 @@ export class OpenBallisticsError extends Error {
 /**
  * An input object or value is invalid (kinds `InvalidInput`,
  * `InvalidParameter`, `InvalidDragTable`, `InvalidCoefficientTable`,
- * `MissingProjectileData`, `RegionNotNested`), or a fit's observations cannot determine its
+ * `MissingProjectileData`, `RegionNotNested`, `Moore72SpeedOfSoundMissing`,
+ * `Moore72LiftForceStep`), or a fit's observations cannot determine its
  * parameters (`ParametersNotIdentifiable`).
  */
 export class InvalidInputError extends OpenBallisticsError {}
@@ -277,6 +289,8 @@ const CATEGORY: { readonly [K in ErrorKind]: typeof OpenBallisticsError } = {
   ReferenceDataNotAvailable: NotAvailableError,
   Spin73CoefficientWithheld: NotAvailableError,
   Moore72GeometryWithheld: NotAvailableError,
+  Moore72SpeedOfSoundMissing: InvalidInputError,
+  Moore72LiftForceStep: InvalidInputError,
   Other: OpenBallisticsError,
 };
 

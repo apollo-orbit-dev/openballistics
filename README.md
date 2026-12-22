@@ -649,11 +649,23 @@ drag table in a monotone cubic lift table has its corners rounded, by
 0.0002 for a curve with a sharp transonic rise, so use linear
 interpolation for the lift table of a linearly interpolated drag curve.
 
+The rounding of corners by a monotone cubic lift table grows with the
+corner and has no bound: a ramp of 0.1 in the drag coefficient over a
+millionth of a Mach number is missed by 0.009. A linear lift table
+reproduces the same drag to rounding.
+
 Where the projectile's drag steps inside the table, at a velocity band
 bound or at a zone limit of the Ingalls or small-sphere law, the lift
 steps with it. The table then holds both sides of the step and is given
 with linear interpolation only; the monotone cubic rule, which would bend
-the table beside the step, is refused with an error that says so.
+the table beside the step, is refused with `Error::Moore72LiftForceStep`.
+The library sees only the steps a drag model reports: a custom `DragModel`
+whose value steps must return both sides of each step, as two neighbouring
+`f64` values, from `mach_nodes`, or its lift table is wrong near the step
+by up to the size of the step under either rule. A `CorrectedDrag` (what
+drag-curve truing returns) over a linearly interpolated base is a parabola
+between its Mach numbers, which a linear lift table does not reproduce
+exactly (measured: 0.0000006 for corrections of 2 to 4 % on a test curve).
 
 Two deliberate departures from the printed listing, both documented with
 their size in the module:
@@ -804,7 +816,12 @@ and `moore72CoefficientTable(geometry, coefficient, options)` returns the
 `"overturningMoment"` or `"liftForce"` table for a shot's `spin`
 (`options.projectile`, the projectile with its drag model, ballistic
 coefficient and spin properties, is required for the lift, and
-`options.speedOfSound` with velocity bands). The geometry is an object with a
+`options.speedOfSound` with velocity bands). The default interpolation of
+the table is `"monotoneCubic"`, and for a lift table that default
+**throws** (an `InvalidInputError` of kind `Moore72LiftForceStep`) when the
+projectile's drag steps inside the table: with a velocity-banded ballistic
+coefficient whose bound falls inside it, and with the `"ingalls"` or
+`"smallSphere"` drag model. Pass `interpolation: "linear"` there. The geometry is an object with a
 `kind` of `"profile"`, `"geometry"`, `"points"` or `"dimensions"`. A body
 outside the offered class throws a `NotAvailableError` of kind
 `Moore72GeometryWithheld`. All are experimental, and everything above
@@ -841,6 +858,8 @@ const projectile = {
     twist: { length: 0.3048, direction: "right" },
   },
 } as const;
+// With velocity bands, or the "ingalls" or "smallSphere" drag model, add
+// interpolation: "linear" (and speedOfSound for bands).
 const liftForce = moore72CoefficientTable(geometry, "liftForce", { projectile });
 ```
 

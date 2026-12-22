@@ -30,7 +30,7 @@
 
 use openballistics::Error;
 use openballistics::drag::{
-    ConstantDrag, DragModel, DragTable, G1Drag, G7Drag, IngallsDrag, Interpolation,
+    ConstantDrag, CorrectedDrag, DragModel, DragTable, G1Drag, G7Drag, IngallsDrag, Interpolation,
 };
 use openballistics::estimation::moore72::{
     MACH_NUMBERS, MACH_RANGE, Moore72Coefficient, Moore72Geometry, Moore72Warning,
@@ -1299,10 +1299,11 @@ fn lift_with_velocity_bands_changes_drag_at_the_band_bound() {
     assert!((other.coefficient(1.0).unwrap() - at_one).abs() < 1e-13);
 
     // Without a speed of sound the bands cannot be placed.
-    match estimate.lift_force_table(&projectile, None, Interpolation::Linear) {
-        Err(Error::InvalidParameter { parameter, .. }) => assert_eq!(parameter, "speed of sound"),
-        other => panic!("{other:?}"),
-    }
+    let missing = estimate
+        .lift_force_table(&projectile, None, Interpolation::Linear)
+        .unwrap_err();
+    assert_eq!(missing, Error::Moore72SpeedOfSoundMissing);
+    assert!(missing.to_string().contains("needs a speed of sound"));
     for bad in [0.0, -340.0, f64::NAN, f64::INFINITY] {
         assert!(matches!(
             estimate.lift_force_table(
@@ -1645,6 +1646,28 @@ fn lift_table_follows_the_normal_force_less_the_drag_between_its_mach_numbers() 
     let table = estimate.lift_force_table(&off_grid, None, linear).unwrap();
     let residual = worst_lift_residual(&g, &off_grid, &table, 340.0);
     assert!(residual < 5e-5, "{residual:e}");
+    // That the drag itself is reproduced: with the normal-force slope
+    // interpolated linearly between the same Mach numbers (by hand
+    // here), the table is that less the drag evaluated directly, to
+    // rounding. A drag sampled anywhere but at its own points would miss
+    // this by the 1e-4 to 1e-3 of its corners.
+    let points: Vec<(f64, f64)> = table.points().collect();
+    let mut drag_residual = 0.0_f64;
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0].0, pair[1].0);
+        let at_a = coefficients_at(&g, a).unwrap().normal_force_slope;
+        let at_b = coefficients_at(&g, b).unwrap().normal_force_slope;
+        for step in 1..8 {
+            let mach = a + (b - a) * f64::from(step) / 8.0;
+            let normal_force = at_a + (at_b - at_a) * ((mach - a) / (b - a));
+            let drag = off_grid
+                .own_drag_coefficient(mach, Velocity::from_meters_per_second(340.0 * mach))
+                .unwrap();
+            drag_residual =
+                drag_residual.max((table.coefficient(mach).unwrap() - (normal_force - drag)).abs());
+        }
+    }
+    assert!(drag_residual < 1e-12, "{drag_residual:e}");
 
     // Every other pairing leaves, besides that, the difference between
     // two interpolation rules over one interval of the table. The bounds
@@ -1736,13 +1759,12 @@ fn lift_table_with_a_band_bound_inside_it_is_linear_on_each_side() {
     // the rule to use.
     let projectile = Projectile::new(G7Drag::new(), bands.clone()).with_spin(bullet_spin());
     match estimate.lift_force_table(&projectile, sound, Interpolation::MonotoneCubic) {
-        Err(Error::InvalidParameter {
-            parameter,
-            expected,
-            ..
-        }) => {
-            assert_eq!(parameter, "interpolation");
-            assert!(expected.starts_with("Interpolation::Linear"));
+        Err(error @ Error::Moore72LiftForceStep { mach }) => {
+            // The upper side of the bound, Mach 300/340.
+            assert!(mach * 340.0 >= 300.0 && (mach - 300.0 / 340.0).abs() < 2.5e-16);
+            let message = error.to_string();
+            assert!(message.contains("linear interpolation only"), "{message}");
+            assert!(!message.contains("NaN"), "{message}");
         }
         other => panic!("{other:?}"),
     }
@@ -1753,7 +1775,7 @@ fn lift_table_with_a_band_bound_inside_it_is_linear_on_each_side() {
             sound,
             Interpolation::MonotoneCubic,
         ),
-        Err(Error::InvalidParameter { .. })
+        Err(Error::Moore72LiftForceStep { .. })
     ));
     // With the bound outside the table (a speed of sound of 250 m/s puts
     // it at Mach 1.2) there is no jump in it, and either rule is given.
@@ -1804,11 +1826,301 @@ fn lift_table_keeps_the_two_sides_of_a_zone_limit_of_the_drag_model() {
     // A step cannot be given to the monotone cubic rule.
     assert!(matches!(
         estimate.lift_force_table(&projectile, None, Interpolation::MonotoneCubic),
-        Err(Error::InvalidParameter {
-            parameter: "interpolation",
-            ..
-        })
+        Err(Error::Moore72LiftForceStep { mach }) if (mach - 790.0 / 1120.27).abs() < 5e-16
     ));
+}
+
+/// The Mach number one unit in the last place above `mach`.
+fn next_up(mach: f64) -> f64 {
+    f64::from_bits(mach.to_bits() + 1)
+}
+
+/// The Mach number one unit in the last place below `mach`.
+fn next_down(mach: f64) -> f64 {
+    f64::from_bits(mach.to_bits() - 1)
+}
+
+/// A drag model of the caller with its own list of Mach numbers.
+struct ListedDrag {
+    table: DragTable,
+    nodes: Vec<f64>,
+}
+
+impl DragModel for ListedDrag {
+    fn drag_coefficient(&self, mach: f64) -> Result<f64, Error> {
+        self.table.drag_coefficient(mach)
+    }
+
+    fn mach_range(&self) -> (f64, f64) {
+        self.table.mach_range()
+    }
+
+    fn mach_nodes(&self) -> Vec<f64> {
+        self.nodes.clone()
+    }
+}
+
+#[test]
+fn close_mach_numbers_of_a_continuous_drag_model_are_not_a_step() {
+    let g = bullet();
+    let estimate = estimate_coefficients(&g);
+    let cubic = Interpolation::MonotoneCubic;
+    let linear = Interpolation::Linear;
+    let curve = DragTable::with_interpolation(&off_grid_drag_points(), linear).unwrap();
+    let reference = estimate
+        .lift_force_table(
+            &own_curve_projectile(curve.clone(), bullet_spin()),
+            None,
+            cubic,
+        )
+        .unwrap();
+    let reference_residual = worst_lift_residual(
+        &g,
+        &own_curve_projectile(curve.clone(), bullet_spin()),
+        &reference,
+        340.0,
+    );
+
+    // A continuous table with two points 5e-10 apart: both are ordinary
+    // points of the lift table under either rule.
+    let near = 0.9006 + 5e-10;
+    let mut points = off_grid_drag_points().to_vec();
+    points.insert(4, (near, curve.drag_coefficient(near).unwrap()));
+    let close = own_curve_projectile(
+        DragTable::with_interpolation(&points, linear).unwrap(),
+        bullet_spin(),
+    );
+    for interpolation in [linear, cubic] {
+        let table = estimate
+            .lift_force_table(&close, None, interpolation)
+            .unwrap();
+        let machs: Vec<f64> = table.points().map(|(mach, _)| mach).collect();
+        assert!(machs.contains(&0.9006) && machs.contains(&near));
+        assert_eq!(machs.len(), MACH_NUMBERS.len() + 7);
+    }
+    // And the cubic table is no further from the direct evaluation than
+    // without the extra point.
+    let table = estimate.lift_force_table(&close, None, cubic).unwrap();
+    let residual = worst_lift_residual(&g, &close, &table, 340.0);
+    assert!(
+        residual <= reference_residual * (1.0 + 1e-6),
+        "{residual:e}"
+    );
+
+    // A point 5e-10 from a Mach number of the grid (0.95): kept beside it.
+    let near_grid = 0.95 + 5e-10;
+    let mut points = off_grid_drag_points().to_vec();
+    points.insert(4, (near_grid, curve.drag_coefficient(near_grid).unwrap()));
+    let beside = own_curve_projectile(
+        DragTable::with_interpolation(&points, linear).unwrap(),
+        bullet_spin(),
+    );
+    let table = estimate.lift_force_table(&beside, None, cubic).unwrap();
+    let machs: Vec<f64> = table.points().map(|(mach, _)| mach).collect();
+    assert!(machs.contains(&0.95) && machs.contains(&near_grid));
+    let residual = worst_lift_residual(&g, &beside, &table, 340.0);
+    assert!(
+        residual <= reference_residual * (1.0 + 1e-6),
+        "{residual:e}"
+    );
+
+    // Closer than 2⁻³⁶ (1.5e-11) the two secants a cubic table forms
+    // would be dominated by rounding, so a cubic table leaves the upper
+    // one out; a linear table, whose intervals do not depend on each
+    // other, keeps it.
+    let nearer = 0.9006 + 1e-12;
+    let mut points = off_grid_drag_points().to_vec();
+    points.insert(4, (nearer, curve.drag_coefficient(nearer).unwrap()));
+    let nearest = own_curve_projectile(
+        DragTable::with_interpolation(&points, linear).unwrap(),
+        bullet_spin(),
+    );
+    let table = estimate.lift_force_table(&nearest, None, linear).unwrap();
+    assert_eq!(table.points().count(), MACH_NUMBERS.len() + 7);
+    let table = estimate.lift_force_table(&nearest, None, cubic).unwrap();
+    assert_eq!(table.points().count(), MACH_NUMBERS.len() + 6);
+    assert!(table.points().any(|(mach, _)| mach == 0.9006));
+    let residual = worst_lift_residual(&g, &nearest, &table, 340.0);
+    assert!(
+        residual <= reference_residual * (1.0 + 1e-6),
+        "{residual:e}"
+    );
+
+    // A correction with a knot 5e-10 from a point of its base.
+    let corrected = CorrectedDrag::new(
+        curve.clone(),
+        &[(0.5, 0.0), (0.9006 + 5e-10, 0.03), (1.3, 0.0)],
+    )
+    .unwrap();
+    let projectile = own_curve_projectile(corrected, bullet_spin());
+    for interpolation in [linear, cubic] {
+        let table = estimate
+            .lift_force_table(&projectile, None, interpolation)
+            .unwrap();
+        assert_eq!(table.mach_range(), (0.5, 1.18));
+    }
+
+    // A model that lists a Mach number twice, and others out of order
+    // and outside its range: the table has each once.
+    let listed = ListedDrag {
+        table: curve.clone(),
+        nodes: vec![0.9006, 0.5004, 0.9006, 0.9006, 3.0, -1.0, 0.8003],
+    };
+    let projectile = own_curve_projectile(listed, bullet_spin());
+    for interpolation in [linear, cubic] {
+        let table = estimate
+            .lift_force_table(&projectile, None, interpolation)
+            .unwrap();
+        assert_eq!(table.points().count(), MACH_NUMBERS.len() + 3);
+    }
+
+    // Two neighbouring Mach numbers with the same drag are not a step:
+    // a velocity band bound between two equal ballistic coefficients.
+    let equal = BallisticCoefficient::banded(&[
+        (
+            Velocity::from_meters_per_second(0.0),
+            ArealDensity::from_pounds_per_square_inch(0.22),
+        ),
+        (
+            Velocity::from_meters_per_second(300.0),
+            ArealDensity::from_pounds_per_square_inch(0.22),
+        ),
+    ])
+    .unwrap();
+    let projectile = Projectile::new(G7Drag::new(), equal).with_spin(bullet_spin());
+    let sound = Some(Velocity::from_meters_per_second(340.0));
+    let table = estimate
+        .lift_force_table(&projectile, sound, cubic)
+        .unwrap();
+    let residual = worst_lift_residual(&g, &projectile, &table, 340.0);
+    assert!(residual < 5e-5, "{residual:e}");
+}
+
+#[test]
+fn a_step_of_the_drag_is_two_neighbouring_mach_numbers_with_different_drag() {
+    let g = bullet();
+    let estimate = estimate_coefficients(&g);
+    let cubic = Interpolation::MonotoneCubic;
+    let linear = Interpolation::Linear;
+    let bands = BallisticCoefficient::banded(&[
+        (
+            Velocity::from_meters_per_second(0.0),
+            ArealDensity::from_pounds_per_square_inch(0.20),
+        ),
+        (
+            Velocity::from_meters_per_second(300.0),
+            ArealDensity::from_pounds_per_square_inch(0.22),
+        ),
+    ])
+    .unwrap();
+    let projectile = Projectile::new(G7Drag::new(), bands).with_spin(bullet_spin());
+    // A band bound on a Mach number of the grid (Mach 1 and Mach 0.9),
+    // and 5e-10 to either side of one.
+    for bound in [1.0, 0.9, 0.9 + 5e-10, 0.9 - 5e-10] {
+        let sound = Some(Velocity::from_meters_per_second(300.0 / bound));
+        match estimate.lift_force_table(&projectile, sound, cubic) {
+            Err(Error::Moore72LiftForceStep { mach }) => {
+                assert!((mach - bound).abs() < 1e-15, "{bound} {mach}");
+            }
+            other => panic!("{bound}: {other:?}"),
+        }
+        // The linear table holds both sides.
+        let table = estimate
+            .lift_force_table(&projectile, sound, linear)
+            .unwrap();
+        let points: Vec<(f64, f64)> = table.points().collect();
+        let at = points
+            .iter()
+            .position(|&(mach, _)| mach * (300.0 / bound) >= 300.0)
+            .unwrap();
+        assert_eq!(points[at].0, next_up(points[at - 1].0));
+        assert!(points[at].1 - points[at - 1].1 > 0.01);
+    }
+
+    // A drag table with a step between two neighbouring Mach numbers: at
+    // the lower end of the lift table, inside it, and at its upper end.
+    // (name, points of the drag table, upper side of the step)
+    type StepTable = (&'static str, Vec<(f64, f64)>, f64);
+    let step_tables: [StepTable; 3] = [
+        (
+            "start",
+            vec![(0.5, 0.2), (next_up(0.5), 0.25), (1.5, 0.3)],
+            next_up(0.5),
+        ),
+        (
+            "interior",
+            vec![(0.0, 0.2), (0.7, 0.2), (next_up(0.7), 0.25), (1.5, 0.3)],
+            next_up(0.7),
+        ),
+        (
+            "end",
+            vec![(0.0, 0.2), (next_down(1.0), 0.2), (1.0, 0.25)],
+            1.0,
+        ),
+    ];
+    for (name, points, upper_side) in step_tables {
+        let projectile = own_curve_projectile(
+            DragTable::with_interpolation(&points, linear).unwrap(),
+            bullet_spin(),
+        );
+        match estimate.lift_force_table(&projectile, None, cubic) {
+            Err(Error::Moore72LiftForceStep { mach }) => assert_eq!(mach, upper_side, "{name}"),
+            other => panic!("{name}: {other:?}"),
+        }
+        let table = estimate
+            .lift_force_table(&projectile, None, linear)
+            .unwrap();
+        // Both sides are in the table with their own drag: the lift
+        // falls by 0.05 across the step. (To 1e-6 and not to rounding:
+        // just below Mach 1 the routine's boattail term, a function of
+        // √(1 − M²), itself changes by about 1e-8 over one unit in the
+        // last place.)
+        let lower = table.coefficient(next_down(upper_side)).unwrap();
+        let upper = table.coefficient(upper_side).unwrap();
+        assert!((lower - upper - 0.05).abs() < 1e-6, "{name}");
+        assert_eq!(
+            upper,
+            coefficients_at(&g, upper_side).unwrap().normal_force_slope - 0.25
+        );
+        let residual = worst_lift_residual(&g, &projectile, &table, 340.0);
+        assert!(residual < 5e-5, "{name} {residual:e}");
+    }
+}
+
+#[test]
+fn a_corrected_drag_model_changes_piece_at_its_base_points_and_knots() {
+    let g = bullet();
+    let estimate = estimate_coefficients(&g);
+    let linear = Interpolation::Linear;
+    let curve = DragTable::with_interpolation(&off_grid_drag_points(), linear).unwrap();
+    let knots = [
+        (0.5, 0.0),
+        (0.85, 0.03),
+        (0.97, -0.02),
+        (1.1, 0.04),
+        (1.3, 0.0),
+    ];
+    let corrected = CorrectedDrag::new(curve, &knots).unwrap();
+    // Only the Mach numbers inside the corrected model's own range.
+    assert_eq!(corrected.mach_range(), (0.5, 1.3));
+    assert_eq!(
+        corrected.mach_nodes(),
+        [
+            0.5, 0.5004, 0.8003, 0.85, 0.9006, 0.9504, 0.97, 1.0003, 1.0506, 1.1, 1.2004, 1.3
+        ]
+    );
+    // The factor 1 + δ is linear between knots, so over a linear base
+    // the corrected drag is a parabola between neighbouring Mach
+    // numbers, which a linear table does not reproduce exactly: 6.2e-7
+    // here in the drag alone, and 7.3e-6 with the resampling of the
+    // normal force.
+    let projectile = own_curve_projectile(corrected, bullet_spin());
+    let table = estimate
+        .lift_force_table(&projectile, None, linear)
+        .unwrap();
+    assert_eq!(table.mach_range(), (0.5, 1.18));
+    let residual = worst_lift_residual(&g, &projectile, &table, 340.0);
+    assert!(residual < 5e-5, "{residual:e}");
 }
 
 /// The largest distance of a lift table from the direct evaluation in

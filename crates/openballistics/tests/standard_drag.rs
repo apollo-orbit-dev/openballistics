@@ -440,10 +440,12 @@ fn mach_nodes_are_the_mach_numbers_of_the_tables() {
         assert_eq!(of(&table), [0.0, 0.7, 1.1, 3.0]);
     }
     // A corrected model changes piece at its base's points and at the
-    // knots of the correction.
+    // knots of the correction, within its own range: the correction is
+    // defined from Mach 0.5 to 2 only.
     let table = DragTable::new(&points).unwrap();
     let corrected = CorrectedDrag::new(table, &[(0.5, 0.0), (1.1, 0.02), (2.0, 0.0)]).unwrap();
-    assert_eq!(corrected.mach_nodes(), [0.0, 0.5, 0.7, 1.1, 2.0, 3.0]);
+    assert_eq!(corrected.mach_range(), (0.5, 2.0));
+    assert_eq!(corrected.mach_nodes(), [0.5, 0.7, 1.1, 2.0]);
     // A constant has none.
     assert!(ConstantDrag::new(0.3).unwrap().mach_nodes().is_empty());
     // The small-sphere law: both sides of its nine zone limits, the

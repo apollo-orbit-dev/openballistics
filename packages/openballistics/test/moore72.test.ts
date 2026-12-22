@@ -361,7 +361,14 @@ describe("Moore 1972 estimate", () => {
     // default) is refused: only the linear rule keeps the two sides apart.
     const cubic = thrown(() => moore72CoefficientTable(SAMPLE, "liftForce", { projectile, speedOfSound: 340 }));
     expect(cubic).toBeInstanceOf(InvalidInputError);
-    expect((cubic as InvalidInputError).details).toMatchObject({ kind: "InvalidParameter", parameter: "interpolation" });
+    expect((cubic as InvalidInputError).details).toMatchObject({ kind: "Moore72LiftForceStep" });
+    const step = (cubic as InvalidInputError).details;
+    if (step.kind === "Moore72LiftForceStep") {
+      // The upper side of the bound.
+      expect(Math.abs(step.mach - 300 / 340)).toBeLessThan(2.5e-16);
+    }
+    expect((cubic as Error).message).toContain('pass `interpolation: "linear"`');
+    expect((cubic as Error).message).not.toContain("NaN");
     // The same holds for a drag model that steps at its zone limits.
     const ingalls = { drag: { kind: "ingalls" }, ballisticCoefficient: { value: 2000 }, spin: SPIN } as const;
     expect(thrown(() => moore72CoefficientTable(SAMPLE, "liftForce", { projectile: ingalls }))).toBeInstanceOf(
@@ -375,7 +382,8 @@ describe("Moore 1972 estimate", () => {
     // Without a speed of sound the bands cannot be placed.
     const error = thrown(() => moore72CoefficientTable(SAMPLE, "liftForce", { projectile, interpolation: "linear" }));
     expect(error).toBeInstanceOf(InvalidInputError);
-    expect((error as InvalidInputError).details).toMatchObject({ kind: "InvalidParameter" });
+    expect((error as InvalidInputError).details).toMatchObject({ kind: "Moore72SpeedOfSoundMissing" });
+    expect((error as Error).message).toContain("speedOfSound");
   });
 
   it("covers the Mach numbers the drag model covers", () => {

@@ -4,6 +4,7 @@
 
 //! Errors returned to JavaScript.
 
+use alloc::format;
 use alloc::string::{String, ToString};
 use core::fmt;
 
@@ -433,6 +434,19 @@ impl From<&BindingError> for ErrorObject {
                 kind: "Moore72GeometryWithheld",
                 feature: Some(feature),
                 reason: Some(reason),
+                ..base
+            },
+            Error::Moore72SpeedOfSoundMissing => Self {
+                kind: "Moore72SpeedOfSoundMissing",
+                // The option's name in JavaScript.
+                message: format!("{}; give `speedOfSound` (m/s)", base.message),
+                ..base
+            },
+            Error::Moore72LiftForceStep { mach } => Self {
+                kind: "Moore72LiftForceStep",
+                mach: Some(mach),
+                // The option's name and value in JavaScript.
+                message: format!("{}; pass `interpolation: \"linear\"`", base.message),
                 ..base
             },
             Error::CoefficientPerturbationInvalid {

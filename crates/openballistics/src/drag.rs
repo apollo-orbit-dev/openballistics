@@ -75,12 +75,63 @@ pub trait DragModel {
     /// Empty (the default) for a model that has no such Mach numbers or
     /// does not state them: a constant, a single formula, or a custom
     /// model that does not override this method. The list does not
-    /// affect a trajectory; it helps code that samples the model, such
+    /// affect a trajectory; it is for code that samples the model, such
     /// as
     /// [`Moore72Estimate::lift_force_table`](crate::estimation::moore72::Moore72Estimate::lift_force_table),
-    /// to sample it where it changes piece. A custom model that
-    /// interpolates a table should return the Mach numbers of its
-    /// table.
+    /// which takes the model's value at these Mach numbers and
+    /// interpolates between them.
+    ///
+    /// # What a custom model must report
+    ///
+    /// - A model that interpolates a table returns the Mach numbers of
+    ///   its table. Without them, a table sampled from the model misses
+    ///   its corners.
+    /// - A model whose value steps **must** return both sides of every
+    ///   step as two neighbouring `f64` values: the largest Mach number
+    ///   that still takes the lower piece and the next `f64` above it.
+    ///   A sampled table cannot find a step that is not reported: it
+    ///   then joins the values on either side of the step by its own
+    ///   interpolation, and is wrong near the step by up to the size of
+    ///   the step, whatever its interpolation rule.
+    /// - Values outside [`Self::mach_range`], repeated values and any
+    ///   order are tolerated by the library's own callers, but the
+    ///   documented form is increasing, without repeats, inside the
+    ///   range.
+    ///
+    /// # Example
+    ///
+    /// A law of two zones that steps at Mach 1, which belongs to the
+    /// lower zone:
+    ///
+    /// ```
+    /// use openballistics::Error;
+    /// use openballistics::drag::DragModel;
+    ///
+    /// struct TwoZones;
+    ///
+    /// impl DragModel for TwoZones {
+    ///     fn drag_coefficient(&self, mach: f64) -> Result<f64, Error> {
+    ///         if !(0.0..=3.0).contains(&mach) {
+    ///             return Err(Error::MachOutOfRange { mach, min: 0.0, max: 3.0 });
+    ///         }
+    ///         Ok(if mach <= 1.0 { 0.2 } else { 0.4 - 0.05 * (mach - 1.0) })
+    ///     }
+    ///
+    ///     fn mach_range(&self) -> (f64, f64) {
+    ///         (0.0, 3.0)
+    ///     }
+    ///
+    ///     fn mach_nodes(&self) -> Vec<f64> {
+    ///         // Both sides of the step: Mach 1 and the next `f64` above.
+    ///         vec![1.0, f64::from_bits(1.0_f64.to_bits() + 1)]
+    ///     }
+    /// }
+    ///
+    /// let nodes = TwoZones.mach_nodes();
+    /// assert_eq!(TwoZones.drag_coefficient(nodes[0])?, 0.2);
+    /// assert_eq!(TwoZones.drag_coefficient(nodes[1])?, 0.4);
+    /// # Ok::<(), Error>(())
+    /// ```
     fn mach_nodes(&self) -> Vec<f64> {
         Vec::new()
     }
@@ -241,10 +292,13 @@ impl<D: DragModel> DragModel for CorrectedDrag<D> {
     }
 
     /// The Mach numbers of the base model and the knots of the
-    /// correction, merged in increasing order.
+    /// correction that lie within [`DragModel::mach_range`], merged in
+    /// increasing order.
     fn mach_nodes(&self) -> Vec<f64> {
+        let (min, max) = self.mach_range();
         let mut nodes = self.base.mach_nodes();
         nodes.extend_from_slice(&self.mach);
+        nodes.retain(|&mach| mach >= min && mach <= max);
         nodes.sort_by(f64::total_cmp);
         nodes.dedup();
         nodes

@@ -715,11 +715,20 @@ export function moore72CoefficientsAt(geometry: Moore72Geometry, mach: number): 
  * by 0.0002 for a curve with a sharp transonic rise, so use `"linear"`
  * for the lift table of a linearly interpolated drag curve.
  *
- * Where the projectile's drag steps inside the table (at a velocity band
- * bound, or at a zone limit of `"ingalls"` or `"smallSphere"`) the lift
- * steps with it, the table holds both sides, and only
- * `interpolation: "linear"` is accepted: the default `"monotoneCubic"`
- * would bend the table beside the step and is refused.
+ * The rounding of corners by a `"monotoneCubic"` lift table grows with
+ * the corner and has no bound (0.009 for a ramp of 0.1 in the drag
+ * coefficient over a millionth of a Mach number); a `"linear"` lift table
+ * reproduces the same drag to rounding. What the table guarantees is its
+ * values at its own Mach numbers.
+ *
+ * **The default interpolation throws for some projectiles.** Where the
+ * projectile's drag steps inside the table (at a velocity band bound
+ * between different ballistic coefficients, or at a zone limit of the
+ * `"ingalls"` or `"smallSphere"` drag model) the lift steps with it, the
+ * table holds both sides, and only `interpolation: "linear"` is accepted:
+ * the default `"monotoneCubic"` would bend the table beside the step and
+ * is refused with an {@link InvalidInputError} of kind
+ * `Moore72LiftForceStep`.
  *
  * @param geometry - The body.
  * @param coefficient - The coefficient to tabulate.
@@ -728,8 +737,9 @@ export function moore72CoefficientsAt(geometry: Moore72Geometry, mach: number): 
  * @throws {@link InvalidInputError} for `"liftForce"` without
  *   `options.projectile`, without `spin` in it, with a `spin` of another
  *   diameter than the geometry, with velocity bands and no
- *   `options.speedOfSound`, or with a step of the drag inside the table
- *   and an interpolation other than `"linear"`; {@link OutOfRangeError} if the drag model
+ *   `options.speedOfSound` (kind `Moore72SpeedOfSoundMissing`), or with a
+ *   step of the drag inside the table and an interpolation other than
+ *   `"linear"` (kind `Moore72LiftForceStep`); {@link OutOfRangeError} if the drag model
  *   covers no part of Mach 0 to 1.18; otherwise as
  *   {@link estimateMoore72}.
  */

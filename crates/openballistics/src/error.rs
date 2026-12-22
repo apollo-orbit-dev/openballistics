@@ -312,6 +312,26 @@ pub enum Error {
         /// Why the estimator is not offered for it, and what is covered.
         reason: &'static str,
     },
+    /// A lift force table of the Moore 1972 estimator
+    /// ([`crate::estimation::moore72::Moore72Estimate::lift_force_table`])
+    /// was asked for a projectile with a velocity-banded ballistic
+    /// coefficient without a speed of sound. The band, and with it the
+    /// projectile's drag coefficient at a Mach number, depends on the
+    /// airspeed.
+    Moore72SpeedOfSoundMissing,
+    /// A lift force table of the Moore 1972 estimator
+    /// ([`crate::estimation::moore72::Moore72Estimate::lift_force_table`])
+    /// was asked for with an interpolation rule other than
+    /// [`Interpolation::Linear`](crate::drag::Interpolation::Linear),
+    /// and the projectile's drag coefficient steps inside the table: at
+    /// a velocity band bound of the ballistic coefficient or at a step
+    /// of the drag model. The lift force steps with the drag, and only
+    /// linear interpolation keeps the two sides of a step apart.
+    Moore72LiftForceStep {
+        /// The Mach number on the upper side of the first step in the
+        /// table.
+        mach: f64,
+    },
 }
 
 impl fmt::Display for Error {
@@ -481,6 +501,14 @@ impl fmt::Display for Error {
             Self::Moore72GeometryWithheld { feature, reason } => write!(
                 f,
                 "the Moore 1972 normal-force estimator is not offered for {feature}: {reason}"
+            ),
+            Self::Moore72SpeedOfSoundMissing => write!(
+                f,
+                "the lift force table needs a speed of sound: the ballistic coefficient has velocity bands, so the projectile's drag coefficient at a Mach number depends on the airspeed"
+            ),
+            Self::Moore72LiftForceStep { mach } => write!(
+                f,
+                "the projectile's drag coefficient steps at Mach {mach}, inside the lift force table (at a velocity band bound of the ballistic coefficient or at a step of the drag model), and the lift force steps with it: such a table is given with linear interpolation only"
             ),
         }
     }

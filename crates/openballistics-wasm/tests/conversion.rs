@@ -1335,7 +1335,16 @@ fn moore72_estimate_is_the_core_estimate() {
     let error =
         api::moore72_coefficient_table(&input, Moore72CoefficientInput::LiftForce, &options)
             .unwrap_err();
-    assert_eq!(ErrorObject::from(&error).kind, "InvalidParameter");
+    let object = ErrorObject::from(&error);
+    assert_eq!(object.kind, "Moore72LiftForceStep");
+    // The upper side of the bound, Mach 300/340.
+    assert!((object.mach.unwrap() - 300.0 / 340.0).abs() < 2.5e-16);
+    assert!(
+        object
+            .message
+            .ends_with(r#"pass `interpolation: "linear"`"#)
+    );
+    assert!(!object.message.contains("NaN"));
     let options: Moore72TableOptions = read(&format!(
         r#"{{ {banded}, "speedOfSound": 340, "interpolation": "linear" }}"#
     ))
@@ -1385,7 +1394,9 @@ fn moore72_estimate_is_the_core_estimate() {
     let error =
         api::moore72_coefficient_table(&input, Moore72CoefficientInput::LiftForce, &options)
             .unwrap_err();
-    assert_eq!(ErrorObject::from(&error).kind, "InvalidParameter");
+    let object = ErrorObject::from(&error);
+    assert_eq!(object.kind, "Moore72SpeedOfSoundMissing");
+    assert!(object.message.ends_with("give `speedOfSound` (m/s)"));
     // A drag model alone is not accepted.
     assert!(read::<Moore72TableOptions>(r#"{ "drag": { "kind": "g7" } }"#).is_err());
     // The lift force without a projectile is an invalid input.
