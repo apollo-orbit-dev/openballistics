@@ -945,14 +945,19 @@ export function aerodynamicJump(spin: SpinProperties, conditions: MuzzleConditio
  * when no correction of the table reproduces the windages (windages of
  * the sign opposite to the model's drift: the message names the hand of
  * the twist and the sign of windage, positive to the right), and when a
- * correction of the overturning moment would make the projectile
- * gyroscopically unstable (the message names `liftForceScale`, which can
- * carry it; a projectile that another fitted parameter makes unstable,
- * with the correction at its neutral value, is reported as
- * `GyroscopicallyUnstable` instead). A shift of the centre of gravity
- * that is stopped by a value of the overturning moment table at a Mach
- * number that no shot flies is refused with kind
- * `CorrectionLimitedByTable`, which gives that Mach number. The cant, the twist, the moments of inertia, the spin
+ * correction of the overturning moment makes the projectile
+ * gyroscopically unstable at the step that stops the fit while it is
+ * stable there without the correction (the message adds that
+ * `liftForceScale` does not change the gyroscopic stability factor,
+ * which is not a statement that a fit with it succeeds: when other
+ * parameters are fitted too it can meet the stability limit through
+ * them; a projectile that is unstable without the correction as well is
+ * reported as `GyroscopicallyUnstable` instead). A shift of the centre
+ * of gravity that is stopped, itself or at an end of its confidence
+ * interval (`interval`), by a value of the overturning moment table at
+ * a Mach number outside those of the shots at the muzzle and at the
+ * observation distances is refused with kind `CorrectionLimitedByTable`,
+ * which gives that Mach number. The cant, the twist, the moments of inertia, the spin
  * damping and the Magnus coefficients are taken as given.
  *
  * The result is plain numbers and carries no record of where the

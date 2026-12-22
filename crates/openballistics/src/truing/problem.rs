@@ -56,12 +56,12 @@ const REASON_EDGE: &str = "the observations drive the correction to a coefficien
      right)";
 /// Why a correction of the overturning moment that the iteration has
 /// driven to the limit of gyroscopic stability refuses the fit.
-const REASON_STABILITY: &str = "the correction that the observations ask for makes the \
-     projectile gyroscopically unstable (a larger overturning moment coefficient would be \
-     needed than a gyroscopic stability factor above 1 allows), and the model has no yaw of \
-     repose there: the overturning moment table cannot carry this correction; a factor on the \
-     lift force table (LiftMomentCorrection::LiftForceScale) leaves the stability as it is and \
-     can carry it";
+const REASON_STABILITY: &str = "at the step that stops the fit the projectile is \
+     gyroscopically unstable with the correction of the overturning moment and stable without \
+     it, the other fitted parameters being the same (a larger overturning moment coefficient \
+     would be needed than a gyroscopic stability factor above 1 allows), and the model has no \
+     yaw of repose for an unstable projectile; a factor on the lift force table \
+     (LiftMomentCorrection::LiftForceScale) does not change the gyroscopic stability factor";
 /// Why observations of the sign opposite to the drift of the model, met at
 /// the limit of gyroscopic stability, refuse the fit.
 const REASON_SIGN: &str = "the observed windages have the sign opposite to the drift of the \
@@ -760,6 +760,25 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
         Ok(columns)
     }
 
+    /// The Jacobian of an iteration at the estimate `theta`. The
+    /// difference steps about an estimate that the iteration has moved
+    /// (`moved`) to the edge of the correction's domain leave it: such an
+    /// error is the refusal of that edge, if the correction is its cause
+    /// at the difference step that failed ([`Self::correction_edge`] with
+    /// the parameters of that step, not those of the estimate: a step of
+    /// another parameter can be what leaves the domain). At the starting
+    /// point an error is one of the shot as given and is returned as it is.
+    fn jacobian_inside(&self, theta: &[f64], moved: bool) -> Result<Vec<Vec<f64>>, Error> {
+        match self.jacobian_at(self.parameters, theta, DIFFERENCE_STEP) {
+            Ok(columns) => Ok(columns),
+            Err((e, at)) if moved => match self.correction_edge(&e, &at) {
+                Some(edge) => Err(self.edge_refusal(edge, None).unwrap_or(e)),
+                None => Err(e),
+            },
+            Err((e, _)) => Err(e),
+        }
+    }
+
     /// Checks identifiability and decomposes the column-scaled Jacobian.
     fn linearize(&self, columns: Vec<Vec<f64>>) -> Result<Linearization, Error> {
         let mut norms = Vec::with_capacity(columns.len());
@@ -872,6 +891,7 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
                     parameter: name,
                     index,
                     mach,
+                    interval: false,
                 });
             }
         }
@@ -902,7 +922,11 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
     ///
     /// The Mach numbers flown by a configuration are taken as the interval
     /// spanned by the Mach numbers of its trajectory at the muzzle and at
-    /// the observation distances, at the estimate. The table shifted by
+    /// the observation distances, with the parameters of the estimate (not
+    /// those of the trial, whose table is outside the domain). A Mach
+    /// number that the projectile has only between two of those points
+    /// and that lies outside the interval they span (past the apex of a
+    /// high-angle shot) is not counted. The table shifted by
     /// the trial keeps the sign of the table over that interval if it
     /// does at the two ends of the interval and at every node inside it
     /// (between nodes neither interpolation passes beyond the values at
@@ -978,6 +1002,40 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
         nearest.map(|(mach, _)| mach)
     }
 
+    /// The refusal of a shift of the centre of gravity whose confidence
+    /// interval reaches a zero of the shifted table only at Mach numbers
+    /// that the shots do not fly: each end of the interval that is outside
+    /// the domain of the correction is, from the estimate, stopped by a
+    /// value that is not flown ([`Self::unflown_limit`]). The Mach number
+    /// is that of the lower end if it is outside, else of the upper.
+    /// `None` if an end outside the domain reaches a zero where a shot
+    /// flies: the interval then says that the observations do not
+    /// determine the correction.
+    fn interval_limited_by_table(
+        &self,
+        index: usize,
+        values: &[Estimate<f64>],
+        estimate: &Estimate<f64>,
+    ) -> Option<Error> {
+        let theta: Vec<f64> = values.iter().map(|e| e.value).collect();
+        let mut limit = None;
+        for end in [estimate.lower, estimate.upper] {
+            let mut trial = theta.clone();
+            *trial.get_mut(index)? = end;
+            if !self.outside_correction_domain(&trial) {
+                continue;
+            }
+            let mach = self.unflown_limit(index, &theta, &trial)?;
+            limit = limit.or(Some(mach));
+        }
+        Some(Error::CorrectionLimitedByTable {
+            parameter: self.parameters.get(index)?.name(),
+            index,
+            mach: limit?,
+            interval: true,
+        })
+    }
+
     /// The factor on the lift force table that the observations ask for,
     /// by one undamped Gauss–Newton step from the starting point of the
     /// fit with that factor in the place of the correction (parameter
@@ -1039,18 +1097,7 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
                     return Err(refusal);
                 }
             }
-            let columns = match self.jacobian_at(self.parameters, &theta, DIFFERENCE_STEP) {
-                Ok(columns) => columns,
-                // The difference steps about an estimate that the iteration
-                // has moved to the edge of the correction's domain leave
-                // it. (At the starting point that is an error of the shot
-                // as given, and is returned as it is.)
-                Err((e, at)) if iterations > 1 => match self.correction_edge(&e, &at) {
-                    Some(edge) => return Err(self.edge_refusal(edge, None).unwrap_or(e)),
-                    None => return Err(e),
-                },
-                Err((e, _)) => return Err(e),
-            };
+            let columns = self.jacobian_inside(&theta, iterations > 1)?;
             let linearization = self.linearize(columns)?;
             let scales = self.scales(&theta);
             // Convergence: the undamped Gauss–Newton step is negligible. It
@@ -1203,7 +1250,9 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
                         // A node that is zero whatever the shift (C_Mα and
                         // C_Nα both zero there) does not change sign.
                         if !(one_sign(a, b) || (a == 0.0 && b == 0.0)) {
-                            return Err(refusal);
+                            return Err(self
+                                .interval_limited_by_table(index, values, estimate)
+                                .unwrap_or(refusal));
                         }
                     }
                 }
@@ -1323,6 +1372,13 @@ mod tests {
     }
 
     fn shot(spin: SpinProperties) -> Shot<ConstantDrag, StandardAtmosphere> {
+        shot_at(spin, 800.0)
+    }
+
+    fn shot_at(
+        spin: SpinProperties,
+        muzzle_velocity: f64,
+    ) -> Shot<ConstantDrag, StandardAtmosphere> {
         Shot::new(
             Projectile::from_mass_and_diameter(
                 ConstantDrag::new(0.3).unwrap(),
@@ -1333,7 +1389,7 @@ mod tests {
             .unwrap()
             .with_spin(spin),
             StandardAtmosphere::new(),
-            Velocity::from_meters_per_second(800.0),
+            Velocity::from_meters_per_second(muzzle_velocity),
         )
         .with_elevation(Angle::from_milliradians(4.0))
         .with_model(Model::ModifiedPointMass {
@@ -1454,6 +1510,229 @@ mod tests {
         for scale in [0, 1] {
             assert_eq!(limit(far.clone(), scale, 1.0, -0.2), None);
         }
+    }
+
+    /// The largest of two values between which `stable` changes from true
+    /// (at `low`) to false (at `high`), to 10⁻¹² of their difference.
+    fn last_stable(mut low: f64, mut high: f64, stable: impl Fn(f64) -> bool) -> f64 {
+        assert!(stable(low) && !stable(high));
+        let width = high - low;
+        while high - low > 1e-12 * width {
+            let middle = 0.5 * (low + high);
+            if stable(middle) {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        low
+    }
+
+    /// A difference step of the Jacobian that leaves the domain of the
+    /// model is put down to the correction only if the correction is its
+    /// cause at that step. The moment coefficient is 3 up to Mach 2.36 and
+    /// rises to 7 at Mach 2.5, so the projectile is unstable above some
+    /// muzzle velocity (found here from the trajectory itself, by
+    /// bisection), and at 800 m/s above some factor on the moment (found
+    /// the same way). The fitted parameters are the muzzle velocity and
+    /// that factor.
+    ///
+    /// - An estimate 4 mm/s below the limiting velocity, with the factor
+    ///   1: the step of the muzzle velocity (8 mm/s) crosses the limit.
+    ///   The correction is neutral there, so the error is that of the
+    ///   trajectory, although the estimate itself is stable without the
+    ///   correction.
+    /// - An estimate at 800 m/s with a factor 4 × 10⁻⁶ below its limit:
+    ///   the steps of the velocity stay stable (below Mach 2.36 the
+    ///   stability factor does not depend on the velocity) and the step
+    ///   of the factor (10⁻⁵) crosses. The refusal is the correction's
+    ///   (the observed windages here are zero, which ask for no drift,
+    ///   so of the two reasons at the limit of stability it is that one).
+    /// - At the starting point either error is returned as it is.
+    #[test]
+    fn a_failed_difference_step_is_judged_where_it_failed() {
+        let moment = CoefficientTable::new(&[(0.0, 3.0), (2.36, 3.0), (2.5, 7.0)]).unwrap();
+        let stable = |velocity: f64, factor: f64| {
+            let table = moment
+                .scaled(CoefficientKind::OverturningMoment, factor)
+                .unwrap();
+            let result = shot_at(spin().with_overturning_moment(table), velocity)
+                .trajectory(&[Length::from_meters(400.0)]);
+            assert!(matches!(
+                result,
+                Ok(_) | Err(Error::GyroscopicallyUnstable { .. })
+            ));
+            result.is_ok()
+        };
+        let velocity = last_stable(800.0, 840.0, |v| stable(v, 1.0));
+        let factor = last_stable(1.0, 2.0, |k| stable(800.0, k));
+        assert!(velocity > 805.0 && factor > 1.2);
+        let shot = shot_at(spin().with_overturning_moment(moment.clone()), 800.0);
+        let observations = [
+            windage(200.0, 0.0),
+            windage(400.0, 0.0),
+            Observation::height(
+                Length::from_meters(200.0),
+                Length::from_meters(0.0),
+                Length::from_meters(1e-3),
+            ),
+            Observation::height(
+                Length::from_meters(400.0),
+                Length::from_meters(0.0),
+                Length::from_meters(1e-3),
+            ),
+        ];
+        let configurations = [Configuration::new(&shot, &observations)];
+        let truing = Truing::new()
+            .with_muzzle_velocity(true)
+            .with_lift_moment_correction(LiftMomentCorrection::OverturningMomentScale)
+            .with_earth_rotation_required(false);
+        let parameters = truing.parameters();
+        assert_eq!(
+            parameters,
+            [Parameter::MuzzleVelocity, Parameter::OverturningMomentScale]
+        );
+        let problem = Problem::new(&truing, &parameters, &configurations).unwrap();
+
+        let by_velocity = [velocity - 4e-3, 1.0];
+        assert!(problem.predict(&by_velocity).is_ok());
+        for moved in [true, false] {
+            assert!(matches!(
+                problem.jacobian_inside(&by_velocity, moved),
+                Err(Error::GyroscopicallyUnstable { .. })
+            ));
+        }
+        let by_factor = [800.0, factor - 4e-6];
+        assert!(problem.predict(&by_factor).is_ok());
+        let refusal = problem.jacobian_inside(&by_factor, true).unwrap_err();
+        assert!(
+            matches!(
+                refusal,
+                Error::ParametersNotIdentifiable {
+                    parameter: "overturning moment scale",
+                    index: 1,
+                    reason: REASON_SIGN,
+                }
+            ),
+            "{refusal:?}"
+        );
+        assert!(matches!(
+            problem.jacobian_inside(&by_factor, false),
+            Err(Error::GyroscopicallyUnstable { .. })
+        ));
+    }
+
+    /// The first value of the table to reach zero, by hand. With
+    /// C_Nα = 2.5 the value C at a node becomes N = C + 2.5 Δ:
+    ///
+    /// - 0.1 at Mach 4 and 0.2 at Mach 5, trial Δ = −0.2: the values are
+    ///   −0.4 and −0.3, both through zero; the first is zero at
+    ///   −0.2 × 0.1/(0.1 + 0.4) = −0.04 and the second at
+    ///   −0.2 × 0.2/(0.2 + 0.3) = −0.08. From Δ = 0 the nearest is the
+    ///   value at Mach 4, at 0.04; from Δ = −0.01, at 0.03;
+    /// - the same table without the value at Mach 4: Mach 5, at 0.08;
+    /// - a trial Δ = −0.03 changes no sign: no limit;
+    /// - 3 everywhere but −0.1 at Mach 1 (a table of both signs), trial
+    ///   Δ = +0.1: that value becomes 0.15, zero at
+    ///   0.1 × (−0.1)/(−0.1 − 0.15) = 0.04.
+    #[test]
+    fn the_limit_of_a_shift_is_the_first_value_to_reach_zero() {
+        let table = |points: &[(f64, f64)]| CoefficientTable::new(points).unwrap();
+        let force = constant(2.5);
+        let close = |limit: Option<(f64, f64)>, mach: f64, distance: f64| {
+            let (m, d) = limit.unwrap();
+            assert_eq!(m, mach);
+            assert!((d - distance).abs() < 1e-15, "{d} against {distance}");
+        };
+        let two = table(&[(0.0, 3.0), (3.0, 3.0), (4.0, 0.1), (4.5, 3.0), (5.0, 0.2)]);
+        close(shift_limit(&two, &force, 0.0, -0.2).unwrap(), 4.0, 0.04);
+        close(shift_limit(&two, &force, -0.01, -0.2).unwrap(), 4.0, 0.03);
+        let one = table(&[(0.0, 3.0), (3.0, 3.0), (4.5, 3.0), (5.0, 0.2)]);
+        close(shift_limit(&one, &force, 0.0, -0.2).unwrap(), 5.0, 0.08);
+        // The nearest, whatever the order of the nodes.
+        let reversed = table(&[(0.0, 3.0), (3.0, 3.0), (4.0, 0.2), (4.5, 3.0), (5.0, 0.1)]);
+        close(
+            shift_limit(&reversed, &force, 0.0, -0.2).unwrap(),
+            5.0,
+            0.04,
+        );
+        assert_eq!(shift_limit(&two, &force, 0.0, -0.03).unwrap(), None);
+        assert_eq!(shift_limit(&two, &force, 0.0, f64::NAN).unwrap(), None);
+        let signs = table(&[(0.0, 3.0), (0.9, 3.0), (1.0, -0.1), (1.1, 3.0), (5.0, 3.0)]);
+        close(shift_limit(&signs, &force, 0.0, 0.1).unwrap(), 1.0, 0.04);
+    }
+
+    /// The Mach numbers flown reach from the muzzle on, and the limit is
+    /// the nearest among the tables of all configurations.
+    ///
+    /// - Observations at 300 m and 400 m only, and a value of 0.2 at Mach
+    ///   2.2, which the shot has between the muzzle and 300 m (checked
+    ///   here on the trajectory): it is flown, and a trial that takes it
+    ///   through zero is not limited by an unflown value.
+    /// - Two shots with different tables, one stopped at Mach 5 at
+    ///   Δ = −0.08 and one at Mach 4 at Δ = −0.04: the limit is Mach 4, in
+    ///   either order of the configurations.
+    /// - A value of 0.2 at Mach 2.8: a shot at 800 m/s (below Mach 2.36)
+    ///   does not fly it and is limited there; with a second shot at
+    ///   1000 m/s, which has Mach 2.8 between its muzzle and 400 m
+    ///   (checked here), the value is flown, in either order.
+    #[test]
+    fn the_flight_starts_at_the_muzzle_and_every_configuration_counts() {
+        let table = |points: &[(f64, f64)]| CoefficientTable::new(points).unwrap();
+        let limit = |shots: &[&Shot<ConstantDrag, StandardAtmosphere>], distances: &[f64]| {
+            let observations: Vec<Observation> =
+                distances.iter().map(|&x| windage(x, 0.0)).collect();
+            let configurations: Vec<_> = shots
+                .iter()
+                .map(|shot| Configuration::new(*shot, &observations))
+                .collect();
+            let truing = Truing::new()
+                .with_lift_moment_correction(carriers()[2].clone())
+                .with_earth_rotation_required(false);
+            let parameters = truing.parameters();
+            let problem = Problem::new(&truing, &parameters, &configurations).unwrap();
+            problem.unflown_limit(0, &[0.0], &[-0.2])
+        };
+        let mach_at = |shot: &Shot<ConstantDrag, StandardAtmosphere>, distance: f64| {
+            shot.trajectory(&[Length::from_meters(distance)]).unwrap()[0].mach
+        };
+
+        let early = shot(spin().with_overturning_moment(table(&[
+            (0.0, 3.0),
+            (2.15, 3.0),
+            (2.2, 0.2),
+            (2.25, 3.0),
+            (5.0, 3.0),
+        ])));
+        assert!(mach_at(&early, 0.0) > 2.2 && mach_at(&early, 300.0) < 2.2);
+        assert_eq!(limit(&[&early], &[300.0, 400.0]), None);
+
+        let at_five =
+            shot(spin().with_overturning_moment(table(&[(0.0, 3.0), (4.0, 3.0), (5.0, 0.2)])));
+        let at_four = shot(spin().with_overturning_moment(table(&[
+            (0.0, 3.0),
+            (3.0, 3.0),
+            (4.0, 0.1),
+            (5.0, 3.0),
+        ])));
+        assert_eq!(limit(&[&at_five], &[200.0, 400.0]), Some(5.0));
+        assert_eq!(limit(&[&at_five, &at_four], &[200.0, 400.0]), Some(4.0));
+        assert_eq!(limit(&[&at_four, &at_five], &[200.0, 400.0]), Some(4.0));
+
+        let node = spin().with_overturning_moment(table(&[
+            (0.0, 3.0),
+            (2.5, 3.0),
+            (2.8, 0.2),
+            (3.0, 3.0),
+            (5.0, 3.0),
+        ]));
+        let slow = shot_at(node.clone(), 800.0);
+        let fast = shot_at(node, 1000.0);
+        assert!(mach_at(&slow, 0.0) < 2.8);
+        assert!(mach_at(&fast, 0.0) > 2.8 && mach_at(&fast, 400.0) < 2.8);
+        assert_eq!(limit(&[&slow], &[200.0, 400.0]), Some(2.8));
+        assert_eq!(limit(&[&slow, &fast], &[200.0, 400.0]), None);
+        assert_eq!(limit(&[&fast, &slow], &[200.0, 400.0]), None);
     }
 
     /// The numerical derivatives of the new parameters do not depend on

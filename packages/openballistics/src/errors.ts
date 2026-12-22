@@ -53,9 +53,12 @@
  *   the fitted parameter `index` (named `parameter`); see `reason`.
  * - `CorrectionLimitedByTable`: a fitted shift of the centre of gravity
  *   (the fitted parameter `index`, named `parameter`) is stopped by a value
- *   of the overturning moment table at the Mach number `mach`, which the
- *   shots do not fly: the shift must leave every value of the table with
- *   its sign, over the whole table.
+ *   of the overturning moment table at the Mach number `mach`, which is
+ *   outside those of the shots at the muzzle and at the observation
+ *   distances: the shift and its confidence interval must leave every
+ *   value of the table with its sign, over the whole table. `interval` is
+ *   true if it is an end of the confidence interval of the fitted shift
+ *   that reaches the value, false if the iteration itself does.
  * - `FitNotConverged`: a fit did not converge (`iterations`, `chiSquared`).
  * - `SpecialFunctionNotConverged`: a statistical function or matrix
  *   decomposition did not converge (`function`).
@@ -176,6 +179,7 @@ export type ErrorDetails =
       readonly parameter: string;
       readonly index: number;
       readonly mach: number;
+      readonly interval: boolean;
     }
   | { readonly kind: "FitNotConverged"; readonly iterations: number; readonly chiSquared: number }
   | {

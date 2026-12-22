@@ -337,38 +337,74 @@
 //!     factor on the drift that they ask for, which is not positive. In
 //!     both cases the reason names the hand of the twist and the sign of
 //!     windage (positive to the right), the first things to check;
-//!   - the correction would make the projectile gyroscopically unstable
+//!   - the correction makes the projectile gyroscopically unstable
 //!     ([`Error::GyroscopicallyUnstable`] in a trial step). The drift goes
 //!     as 1/C_Mα and so does the gyroscopic stability factor S_g, so a
 //!     drift below the fraction 1/S_g of the model's (with the smallest
 //!     S_g along the flight) cannot be put on the overturning moment
 //!     table, by a factor or by a shift of the centre of gravity, however
-//!     well the observations determine it. This is a limit of the
-//!     carrier, not of the data, and the reason says so: a factor on the
-//!     lift force table does not change the stability and carries a
-//!     correction of any size. This reason is given only where the
-//!     correction is what makes the projectile unstable: it is carried by
-//!     the overturning moment, and the projectile of the trial step is
-//!     stable with the correction at its neutral value (the factor 1, the
-//!     shift 0) and the other parameters as they are in the step. That
-//!     includes a projectile which the correction and another fitted
-//!     parameter make unstable together and neither alone. A projectile
-//!     that is unstable with the neutral correction too (a fitted muzzle
-//!     velocity that takes it to Mach numbers where the table makes it
-//!     unstable, say) is not the correction's doing, whatever carries
-//!     the correction: the fit then goes on as a fit without a correction
-//!     does, and if it cannot, returns [`Error::GyroscopicallyUnstable`]
-//!     as it is.
+//!     well the observations determine it. The reason states what holds
+//!     at the step that stops the fit, and no more: the projectile of
+//!     that step is unstable with the correction and stable with the
+//!     correction at its neutral value (the factor 1, the shift 0) and
+//!     the other parameters as they are in the step. That is the rule by
+//!     which this reason is given, and it is given only for a correction
+//!     carried by the overturning moment. It includes a projectile which
+//!     the correction and another fitted parameter make unstable together
+//!     and neither alone. A projectile that is unstable with the neutral
+//!     correction too (a fitted muzzle velocity that takes it to Mach
+//!     numbers where the table makes it unstable, say) is not the
+//!     correction's doing, whatever carries the correction: the fit then
+//!     goes on as a fit without a correction does, and if it cannot,
+//!     returns [`Error::GyroscopicallyUnstable`] as it is. Which step
+//!     stops a fit of several parameters depends on the path of the
+//!     iteration, so the same observations can end in either of the two.
+//!
+//!     The reason also says that a factor on the lift force table does
+//!     not change the gyroscopic stability factor. That is a property of
+//!     S_g (McCoy (10.85) has no lift force in it), not a statement that
+//!     a fit with that carrier succeeds: when other parameters are fitted
+//!     too, such a fit can meet the limit of stability through them (a
+//!     muzzle velocity that the heights pull to where the projectile is
+//!     unstable).
+//!
+//! What a factor k on the lift force table can reach is limited as well,
+//! on the side of a larger drift. It puts k h_L in the place of h_L in
+//! the sideways term F above. Without the Magnus terms that is
+//! k h_L/(1 + k² h_L²): proportional to k only while k h_L is small,
+//! largest at k h_L = 1, where it is 1/2, against h_L/(1 + h_L²) for the
+//! model. So the drift can be made smaller without limit, and larger by
+//! at most the multiple (1 + h_L²)/(2 h_L), some tens for the h_L of a
+//! rifle bullet; and for a large factor the windage is no longer
+//! proportional to it (windages 20 times the model's ask for a factor
+//! above 20). With the Magnus terms the maximum is near k h_L = 1 in the
+//! same way. A yaw of repose of that size is far outside the linear
+//! theory in any case. Observations beyond the reach of the carrier end
+//! as [`Error::FitNotConverged`]: the best fit is at the maximum, where
+//! the derivative with respect to the factor vanishes.
 //!
 //! A shift of the centre of gravity has one more refusal, with an error
 //! of its own, [`Error::CorrectionLimitedByTable`]. The domain of the
 //! shift is the whole table: every value C_Mα + Δ C_Nα must keep the sign
-//! of C_Mα, also at Mach numbers that no shot of the fit flies. If the
-//! shift that the observations ask for is stopped by such a value, while
-//! the shifted table keeps its sign over the Mach numbers flown (the
-//! interval spanned by the Mach numbers at the muzzle and at the
-//! observation distances), the error gives the Mach number of the value
-//! that reaches zero first. A scale factor has no such limit.
+//! of C_Mα, also at Mach numbers that no shot of the fit flies. The
+//! error is given when the shift that the observations ask for, or an
+//! end of the confidence interval of the fitted shift, is stopped by such
+//! a value while the shifted table keeps its sign over the Mach numbers
+//! flown; it gives the Mach number of the value that reaches zero first
+//! and says which of the two reached it. The Mach numbers flown are taken
+//! as the interval spanned by the Mach numbers of each shot at the muzzle
+//! and at the observation distances, with the parameters of the estimate.
+//! A Mach number that a projectile has only between two of those points
+//! and outside the interval they span (past the apex of a high-angle
+//! shot) is not counted as flown. The domain of a scale factor does not
+//! depend on the values of the table.
+//!
+//! A shift driven toward a zero of a value that a shot does fly is
+//! refused too, in one of two ways that depend on where the iteration
+//! stands when it stops, and so on the iteration limit: with the first
+//! reason above if a trial step of its last iteration left the domain,
+//! and otherwise, when the steps have become too short to leave it
+//! without having converged, with [`Error::FitNotConverged`].
 //!
 //! A correction and a zero offset fitted to windages at one distance are
 //! refused by the condition number, as are any parameters the data cannot
@@ -1200,8 +1236,9 @@ impl Truing {
     /// [`Error::ParametersNotIdentifiable`] if the data cannot
     /// determine the parameters (see the module documentation),
     /// [`Error::CorrectionLimitedByTable`] if a shift of the centre of
-    /// gravity is stopped by a value of the overturning moment table at a
-    /// Mach number that is not flown,
+    /// gravity, or an end of its confidence interval, is stopped by a
+    /// value of the overturning moment table at a Mach number outside
+    /// those of the shots at the muzzle and at the observation distances,
     /// [`Error::FitNotConverged`] if the iteration does not converge, and any
     /// error of the trajectories at the starting point.
     pub fn fit<D: DragModel, A: Atmosphere, W: WindModel>(

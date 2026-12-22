@@ -980,9 +980,9 @@ fn muzzle_stability(moment: f64) -> f64 {
 /// S_g = 1.49 at the muzzle (computed here), so f = 0.75 can be carried by
 /// all three carriers (k_M = 1/f, Δ = (1/f − 1) C_Mα/C_Nα) and f = 0.6
 /// only by the lift force table. For f = 0.6 the two moment carriers
-/// refuse, and say that it is the stability that stops them and that the
-/// lift force table can carry the correction; they do not send the user
-/// to the twist. Tolerance of the fitted values: twice the bound of the
+/// refuse, and say that it is the stability that stops them and name the
+/// lift force table, which does not enter the stability factor; they do
+/// not send the user to the twist. Tolerance of the fitted values: twice the bound of the
 /// closed form (the model's own windage differs from it by that much).
 #[test]
 fn a_smaller_drift_is_carried_by_the_moment_only_while_the_projectile_is_stable() {
@@ -1175,8 +1175,8 @@ fn an_instability_that_the_correction_does_not_cause_is_reported_as_it_is() {
 /// 815 m/s with either correction it is not. So the two moment carriers
 /// refuse with the reason of stability, which says that a larger moment
 /// coefficient would be needed than stability allows and that a factor
-/// on the lift force table can carry the correction; and it can: that fit
-/// returns 815 m/s and the factor 0.8.
+/// on the lift force table does not change the stability factor; here
+/// that fit succeeds and returns 815 m/s and the factor 0.8.
 ///
 /// Tolerance of the factor: the model's moment coefficient is larger than
 /// the truth's above Mach 2.36 only, which the shot at 815 m/s leaves
@@ -1292,6 +1292,7 @@ fn a_shift_stopped_by_a_value_that_is_not_flown_names_its_mach_number() {
                     parameter: "centre of gravity shift",
                     index: 0,
                     mach,
+                    interval: false,
                 } if mach == 5.0
             ),
             "{error:?}"
@@ -1299,6 +1300,14 @@ fn a_shift_stopped_by_a_value_that_is_not_flown_names_its_mach_number() {
         let text = error.to_string();
         assert!(text.contains("at Mach 5,"), "{text}");
         assert!(text.contains("over the whole table"), "{text}");
+        assert!(
+            text.contains("at the muzzle and at the observation distances"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("confidence interval of the fitted"),
+            "{text}"
+        );
         assert!(!text.contains("twist"), "{text}");
 
         let shorter = test_shot(
@@ -1323,6 +1332,257 @@ fn a_shift_stopped_by_a_value_that_is_not_flown_names_its_mach_number() {
             .value;
         assert!((k / 1.2 - 1.0).abs() <= bound, "k = {k}");
     }
+}
+
+/// The reason of stability states what holds at the step that stops the
+/// fit, and promises nothing about another carrier: when the muzzle
+/// velocity is fitted too, a fit with the lift force table can meet the
+/// limit of stability through the velocity.
+///
+/// Lieske–Reiter yaw of repose with Magnus tables; the moment coefficient
+/// of the model rises above Mach 2.36; the observations are those of a
+/// shot at 840 m/s with a flat moment coefficient and `fraction` times
+/// the lift force, for the fractions 1 and 0.6. By McCoy (10.85),
+/// computed here, the model's projectile is unstable at 840 m/s without
+/// any correction. So with the lift force table, and without a
+/// correction, the fit follows the heights toward 840 m/s and returns the
+/// error of the trajectory. For the fraction 0.6 the overturning moment
+/// would need the factor 1/0.6, with which the projectile is unstable at
+/// the model's own velocity already (S_g × 0.6 < 1): the two moment
+/// carriers refuse with the reason of stability. For the fraction 1 a
+/// moment carrier is stopped either by the velocity alone (the error of
+/// the trajectory) or at a step that is stable without the correction
+/// (the reason of stability), depending on the steps of the iteration;
+/// both are true of the step concerned.
+///
+/// The reason says that a factor on the lift force does not change the
+/// stability factor, which is a property of McCoy (10.85), and does not
+/// say that such a factor can carry the correction: here it cannot.
+#[test]
+fn the_reason_of_stability_promises_nothing_about_another_carrier() {
+    let stability = muzzle_stability(MOMENT);
+    assert!(muzzle_stability(rising_moment(840.0 / 340.0)) < 1.0);
+    assert!(stability * 0.6 < 1.0);
+    let magnus = |spin: SpinProperties| {
+        spin.with_magnus_force(constant(-0.3))
+            .with_magnus_moment(constant(-0.5))
+    };
+    let shot = test_shot(
+        magnus(spin_with(constant(LIFT), rising_moment_table())),
+        LIESKE_REITER,
+    );
+    for fraction in [1.0, 0.6] {
+        let truth = shot_at(
+            magnus(spin_with(constant(fraction * LIFT), constant(MOMENT))),
+            LIESKE_REITER,
+            840.0,
+        );
+        let observations = windages_and_heights(&truth, 1.0);
+        let configurations = [Configuration::new(&shot, &observations)];
+        for fit in [
+            Truing::new().with_muzzle_velocity(true),
+            truing(LiftMomentCorrection::LiftForceScale).with_muzzle_velocity(true),
+        ] {
+            let result = fit.fit(&configurations);
+            assert!(
+                matches!(result, Err(Error::GyroscopicallyUnstable { .. })),
+                "fraction {fraction}, {fit:?}: {result:?}"
+            );
+        }
+        for correction in [
+            LiftMomentCorrection::OverturningMomentScale,
+            shift_carrier(),
+        ] {
+            let result = truing(correction)
+                .with_muzzle_velocity(true)
+                .fit(&configurations);
+            match result {
+                Err(Error::ParametersNotIdentifiable { reason, .. }) => {
+                    assert!(
+                        reason.contains("gyroscopically unstable with the correction"),
+                        "{reason}"
+                    );
+                    assert!(reason.contains("stable without it"), "{reason}");
+                    assert!(
+                        reason.contains("does not change the gyroscopic stability factor"),
+                        "{reason}"
+                    );
+                    assert!(!reason.contains("carry"), "{reason}");
+                    assert!(!reason.contains(" can "), "{reason}");
+                    assert!(!reason.contains("twist"), "{reason}");
+                }
+                Err(Error::GyroscopicallyUnstable { .. }) if fraction == 1.0 => {}
+                other => panic!("fraction {fraction}: {other:?}"),
+            }
+        }
+    }
+}
+
+/// The confidence interval of a shift must stay inside the domain of the
+/// correction too. If it reaches a zero of the shifted table only at a
+/// Mach number that is not flown, the refusal names that Mach number and
+/// says that it is the interval that reaches it; it does not say that
+/// the observations do not determine the shift, and does not send the
+/// user to the twist.
+///
+/// The moment coefficient is MOMENT but for 0.1 at Mach 4, which is zero
+/// at Δ = −0.1/2.5 = −0.04; the flight is below Mach 2.36. The
+/// observations are the model's windages with 1.02 times the lift force,
+/// which over the flight is Δ = (1/1.02 − 1) C_Mα/C_Nα = −0.0235. On the
+/// table without the value at Mach 4 (the same over the flight) the fit
+/// returns that shift with an interval whose lower end is below −0.04
+/// and far above −1.2, where the flown values would be zero (asserted
+/// here): so on the full table the interval reaches the value at Mach 4
+/// and no flown value. With observations ten times as precise the
+/// interval is inside the domain and the full table gives the same shift.
+#[test]
+fn an_interval_that_reaches_a_value_that_is_not_flown_names_its_mach_number() {
+    let points = [(0.0, MOMENT), (3.0, MOMENT), (4.0, 0.1), (5.0, MOMENT)];
+    let full = CoefficientTable::with_interpolation(&points, Interpolation::Linear).unwrap();
+    let flown = CoefficientTable::with_interpolation(&points[..2], Interpolation::Linear).unwrap();
+    let expected = (1.0 / 1.02 - 1.0) * MOMENT / NORMAL_FORCE;
+    let bound = 2.0 * closed_form_bound(LIFT / MOMENT, RANGES[RANGES.len() - 1]);
+    let tolerance = bound * MOMENT * 1.02 / NORMAL_FORCE;
+    let shot = test_shot(spin_with(constant(LIFT), full), CLASSICAL);
+    let shorter = test_shot(spin_with(constant(LIFT), flown), CLASSICAL);
+    let truth = test_shot(
+        spin_with(constant(1.02 * LIFT), constant(MOMENT)),
+        CLASSICAL,
+    );
+    let values = windages(&truth, &RANGES);
+
+    let observations = observe(&RANGES, &values, 1e-3);
+    let free = truing(shift_carrier())
+        .fit(&[Configuration::new(&shorter, &observations)])
+        .unwrap()
+        .center_of_gravity_shift()
+        .unwrap();
+    assert!((free.value - expected).abs() <= tolerance, "{free:?}");
+    assert!(free.lower < -0.04 && free.lower > -1.0 && free.upper < 1.0);
+    let error = truing(shift_carrier())
+        .fit(&[Configuration::new(&shot, &observations)])
+        .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            Error::CorrectionLimitedByTable {
+                parameter: "centre of gravity shift",
+                index: 0,
+                mach,
+                interval: true,
+            } if mach == 4.0
+        ),
+        "{error:?}"
+    );
+    let text = error.to_string();
+    assert!(text.contains("an end of the confidence interval"), "{text}");
+    assert!(text.contains("at Mach 4,"), "{text}");
+    assert!(
+        text.contains("at the muzzle and at the observation distances"),
+        "{text}"
+    );
+    assert!(!text.contains("twist"), "{text}");
+    assert!(!text.contains("do not determine"), "{text}");
+
+    let precise = observe(&RANGES, &values, 1e-4);
+    let fit = truing(shift_carrier())
+        .fit(&[Configuration::new(&shot, &precise)])
+        .unwrap()
+        .center_of_gravity_shift()
+        .unwrap();
+    assert!((fit.value - expected).abs() <= tolerance, "{fit:?}");
+    assert!(fit.lower > -0.04);
+}
+
+/// A shift driven toward a zero of a value of the table that the shot
+/// flies is refused, at any iteration limit; which of the two refusals
+/// is given depends on where the iteration stands when it stops, as the
+/// documentation says. The moment coefficient is 0.2 at Mach 2 (flown:
+/// the flight is from Mach 2.35 down, and below Mach 2 at 300 m), zero at
+/// Δ = −0.08, and the observations are those of three times the lift
+/// force, which over the rest of the flight would need Δ = −0.8. It is
+/// never the refusal for a value that is not flown, and never a result.
+#[test]
+fn a_shift_driven_to_a_zero_that_is_flown_is_refused_at_any_iteration_limit() {
+    let node = CoefficientTable::with_interpolation(
+        &[
+            (0.0, MOMENT),
+            (1.9, MOMENT),
+            (2.0, 0.2),
+            (2.1, MOMENT),
+            (5.0, MOMENT),
+        ],
+        Interpolation::Linear,
+    )
+    .unwrap();
+    let shot = test_shot(spin_with(constant(LIFT), node.clone()), CLASSICAL);
+    let machs: Vec<f64> = shot
+        .trajectory(&meters(&[0.0, 300.0]))
+        .unwrap()
+        .iter()
+        .map(|p| p.mach)
+        .collect();
+    assert!(machs[0] > 2.0 && machs[1] < 2.0);
+    let truth = test_shot(spin_with(constant(3.0 * LIFT), node), CLASSICAL);
+    let observations = observe(&RANGES, &windages(&truth, &RANGES), 1e-3);
+    let configurations = [Configuration::new(&shot, &observations)];
+    for limit in [5, 20, 100, 400] {
+        let result = truing(shift_carrier())
+            .with_max_iterations(limit)
+            .fit(&configurations);
+        match result {
+            Err(Error::ParametersNotIdentifiable { reason, .. }) => assert!(
+                reason.contains("drive the correction to a coefficient of zero"),
+                "limit {limit}: {reason}"
+            ),
+            Err(Error::FitNotConverged { iterations, .. }) => assert_eq!(iterations, limit),
+            other => panic!("limit {limit}: {other:?}"),
+        }
+    }
+}
+
+/// The windage is proportional to a factor k on the lift force table only
+/// while k h_L is small: with the classical yaw of repose the sideways
+/// acceleration is g k h_L/(1 + k² h_L²) (the form of which
+/// `derivative_bound` uses the derivative), so k times the lift force
+/// gives k (1 + h_L²)/(1 + k² h_L²) times the drift, which is largest at
+/// k h_L = 1. Windages 20 times the model's therefore ask for a factor
+/// above 20: the smaller root of 20 h² k² − (1 + h²) k + 20 = 0. h_L
+/// grows along the flight from its value at the muzzle by
+/// e^{(K + k) x} (as in `derivative_bound`), so the fitted factor lies
+/// between the roots for the two ends of the flight, to the relative
+/// (g T/v)² of the closed form.
+#[test]
+fn a_large_lift_factor_is_not_proportional_to_the_windage() {
+    let multiple = 20.0;
+    let root = |h: f64| {
+        let b = 1.0 + h * h;
+        (b - (b * b - 4.0 * multiple * multiple * h * h).sqrt()) / (2.0 * multiple * h * h)
+    };
+    let range = RANGES[RANGES.len() - 1];
+    let at_muzzle = h_l(LIFT / MOMENT);
+    let at_end = at_muzzle * ((spin_rate() + drag_rate()) * range).exp();
+    let (low, high) = (root(at_muzzle), root(at_end));
+    assert!(low > multiple * 1.03 && high > low && high < multiple * 1.2);
+    // The largest multiple of the drift within reach, at the muzzle.
+    assert!((1.0 + at_muzzle * at_muzzle) / (2.0 * at_muzzle) > 2.0 * multiple);
+    let slack = closed_form_bound(LIFT / MOMENT, range);
+    let shot = test_shot(test_spin(), CLASSICAL);
+    let values: Vec<f64> = windages(&shot, &RANGES)
+        .iter()
+        .map(|z| multiple * z)
+        .collect();
+    let observations = observe(&RANGES, &values, 1e-3);
+    let k = truing(LiftMomentCorrection::LiftForceScale)
+        .fit(&[Configuration::new(&shot, &observations)])
+        .unwrap()
+        .lift_force_scale()
+        .unwrap()
+        .value;
+    assert!(
+        k > low * (1.0 - slack) && k < high * (1.0 + slack),
+        "k = {k}, between {low} and {high}"
+    );
 }
 
 /// The zero offset is added to the windage angle that a shot already has:

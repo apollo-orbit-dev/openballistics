@@ -227,6 +227,7 @@ describe("truing the lift-to-moment ratio", () => {
       parameter: "centre of gravity shift",
       index: 0,
       mach: 5,
+      interval: false,
     });
     expect((thrown as InvalidInputError).message).toContain("over the whole table");
     // The table that ends at Mach 4 is the same over the flight and
@@ -236,6 +237,46 @@ describe("truing the lift-to-moment ratio", () => {
       liftMomentCorrection: { kind: "centerOfGravityShift", normalForce: constant(2.5) },
     });
     expect(Math.abs(fit.estimates[0]!.value + 0.24)).toBeLessThan(1e-6);
+  });
+
+  it("says when it is the interval of a shift that reaches a value that is not flown", () => {
+    // The overturning moment is 3 but for 0.1 at Mach 4, which a shift of
+    // -0.04 calibres takes to zero; the shot flies below Mach 2.4. The
+    // truth has 1.02 times the lift force. On the table that ends at
+    // Mach 3 the fit succeeds, and the lower end of its interval is below
+    // -0.04: on the full table that end reaches the value at Mach 4.
+    const points: [number, number][] = [
+      [0, 3.0],
+      [3, 3.0],
+      [4, 0.1],
+      [5, 3.0],
+    ];
+    const settings: TruingSettings = {
+      liftMomentCorrection: { kind: "centerOfGravityShift", normalForce: constant(2.5) },
+    };
+    const truth = shotWith({ ...spin, liftForce: scaled(borrowedLift, 1.02) });
+    const observations = windages(truth, 1e-3);
+    const shorter = shotWith({ ...spin, overturningMoment: { points: points.slice(0, 2), interpolation: "linear" } });
+    const free = fitTruing([{ shot: shorter, observations }], settings).estimates[0]!;
+    expect(free.lower).toBeLessThan(-0.04);
+    expect(free.lower).toBeGreaterThan(-1);
+    expect(free.value).toBeGreaterThan(-0.04);
+    const full = shotWith({ ...spin, overturningMoment: { points, interpolation: "linear" } });
+    let thrown: unknown;
+    try {
+      fitTruing([{ shot: full, observations }], settings);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(InvalidInputError);
+    expect((thrown as InvalidInputError).details).toEqual({
+      kind: "CorrectionLimitedByTable",
+      parameter: "centre of gravity shift",
+      index: 0,
+      mach: 4,
+      interval: true,
+    });
+    expect((thrown as InvalidInputError).message).toContain("an end of the confidence interval");
   });
 
   it("does not apply a correction outside its domain", () => {

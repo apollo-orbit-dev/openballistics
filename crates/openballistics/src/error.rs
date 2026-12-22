@@ -346,10 +346,12 @@ pub enum Error {
     /// A fit of a shift of the centre of gravity
     /// ([`crate::truing::LiftMomentCorrection::CenterOfGravityShift`]) was
     /// stopped by a value of the overturning moment table at a Mach number
-    /// that the shots do not fly: the shift that the observations ask for
-    /// takes that value to zero or through it. The shift must leave every
-    /// value of the table with its sign, over the whole table and not only
-    /// over the Mach numbers flown.
+    /// other than those of the shots at the muzzle and at the observation
+    /// distances: the shift that the observations ask for, or an end of
+    /// its confidence interval, takes that value to zero or through it.
+    /// The shift, with its interval, must leave every value of the table
+    /// with its sign, over the whole table and not only over the Mach
+    /// numbers flown.
     CorrectionLimitedByTable {
         /// The parameter concerned.
         parameter: &'static str,
@@ -357,6 +359,10 @@ pub enum Error {
         index: usize,
         /// The Mach number of the value of the table that stops the shift.
         mach: f64,
+        /// Whether it is the confidence interval of the fitted shift that
+        /// reaches that value (`true`), the fit having converged inside
+        /// the domain, or the iteration itself (`false`).
+        interval: bool,
     },
 }
 
@@ -488,10 +494,18 @@ impl fmt::Display for Error {
                 parameter,
                 index,
                 mach,
-            } => write!(
-                f,
-                "the fitted parameter {index} ({parameter}) cannot be determined from the observations: the shift of the centre of gravity that they ask for takes the overturning moment coefficient to zero or through it at Mach {mach}, a Mach number outside those of the shots between the muzzle and the observations; the shift must leave every value of the overturning moment table with its sign, over the whole table and not only over the Mach numbers flown, so this table cannot carry the correction; a scale factor (LiftMomentCorrection::LiftForceScale or LiftMomentCorrection::OverturningMomentScale) has no such limit"
-            ),
+                interval,
+            } => {
+                let what = if *interval {
+                    "an end of the confidence interval of the fitted shift of the centre of gravity takes"
+                } else {
+                    "the shift of the centre of gravity that they ask for takes"
+                };
+                write!(
+                    f,
+                    "the fitted parameter {index} ({parameter}) cannot be determined from the observations: {what} the overturning moment coefficient to zero or through it at Mach {mach}, a Mach number outside the interval spanned by those of the shots at the muzzle and at the observation distances; the shift and its confidence interval must leave every value of the overturning moment table with its sign, over the whole table and not only over the Mach numbers flown; the domain of a scale factor (LiftMomentCorrection::LiftForceScale or LiftMomentCorrection::OverturningMomentScale) does not depend on the values of the table"
+                )
+            }
             Self::FitNotConverged {
                 iterations,
                 chi_squared,

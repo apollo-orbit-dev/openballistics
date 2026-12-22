@@ -44,8 +44,11 @@ use crate::units::{Angle, Velocity};
 /// overturning moment coefficient, which lowers the stability factor in
 /// the same proportion, so the two variants on the overturning moment
 /// cannot carry a drift below the fraction 1/S_g of the model's and are
-/// refused there, while a factor on the lift force table carries a
-/// correction of any size. The choice is the caller's statement of
+/// refused there, while a factor on the lift force table does not change
+/// the stability factor. Such a factor can make the drift smaller without
+/// limit and larger by some tens of times at most, and the windage is
+/// proportional to it only while the factor times h_L is small (see
+/// [`crate::truing`]). The choice is the caller's statement of
 /// which table is believed to be in error, not something the fit has
 /// found, and it decides what the corrected projectile predicts for
 /// everything that reads one of the two tables alone, such as the

@@ -1402,7 +1402,12 @@ projectile stays gyroscopically stable: a drift smaller than the model's
 needs a larger overturning moment coefficient, which lowers the
 stability factor S_g in the same proportion, so the two carriers on the
 overturning moment cannot carry a drift below the fraction 1/S_g of the
-model's, and the lift force table can. Which table carries the
+model's. A factor k on the lift force table does not change S_g. It can
+make the drift smaller without limit, and larger only up to a point: the
+sideways term of the yaw of repose goes as k h_L/(1 + k² h_L²) (h_L is
+of the order of 0.01 for a rifle bullet), which is proportional to k
+only while k h_L is small and is largest at k h_L = 1, some tens of
+times the model's drift. Which table carries the
 correction is your statement of what is believed to be in error, not an
 identified cause, and it decides what the corrected projectile predicts
 where one table is read alone (the gyroscopic stability factor, for
@@ -1474,25 +1479,33 @@ flagged result, in four cases, each with its own reason in the error:
   sign opposite to the model's drift end here, with any carrier and at
   any iteration limit, and the reason says to check the hand of the
   twist and the sign of windage (positive to the right);
-- the correction that the observations ask for would make the projectile
-  gyroscopically unstable (a carrier on the overturning moment and a
-  drift below 1/S_g of the model's). The observations may determine the
-  factor well; it is the carrier that cannot hold it, and the reason
-  names the lift force table, which can. This reason is given only when
-  the correction is what makes the projectile unstable: with the
-  correction at its neutral value and the other fitted parameters as
-  they are, the projectile is stable. A projectile that another fitted
-  parameter makes unstable (a muzzle velocity, say) is reported as
+- a correction of the overturning moment makes the projectile
+  gyroscopically unstable (a drift below 1/S_g of the model's, for
+  example). The observations may determine the factor well; it is the
+  carrier that cannot hold it. The reason states what holds at the step
+  that stops the fit: the projectile is unstable with the correction and
+  stable with the correction at its neutral value and the other fitted
+  parameters as they are. It adds that a factor on the lift force table
+  does not change the stability factor, which is a fact about S_g and
+  not a statement that a fit with that carrier succeeds: when other
+  parameters are fitted too (a muzzle velocity, say), such a fit can
+  still meet the stability limit through them. A projectile that is
+  unstable without the correction as well is reported as
   `GyroscopicallyUnstable`, whatever carries the correction;
 - as for every fit, parameters that cannot be told apart, such as a
   correction and a zero offset from windages at one distance.
 
 A shift of the centre of gravity must leave every value of the
 overturning moment table with its sign, over the whole table and not only
-where the shots fly. A shift that the observations ask for and that is
-stopped by a value at a Mach number that is not flown is refused with
-`CorrectionLimitedByTable`, which gives that Mach number. A scale factor
-has no such limit.
+where the shots fly. When the shift that the observations ask for, or an
+end of its confidence interval, is stopped by a value at a Mach number
+outside those of the shots at the muzzle and at the observation
+distances, the fit is refused with `CorrectionLimitedByTable`, which
+gives that Mach number and says whether the estimate or its interval
+reached it. The domain of a scale factor does not depend on the values
+of the table. A shift driven toward a zero of a value that is flown is
+refused as well, with the second reason above or as `FitNotConverged`,
+depending on where the iteration stops.
 
 There is no prior on the correction.
 

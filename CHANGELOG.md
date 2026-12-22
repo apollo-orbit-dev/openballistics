@@ -40,17 +40,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   coefficient of zero; when no correction of the table reproduces the
   observations (windages of the sign opposite to the model's drift: the
   reason names the hand of the twist and the sign convention); and when
-  a correction of the overturning moment would make the projectile
-  gyroscopically unstable (the reason names the lift force table, which
-  can carry it). A projectile that another fitted parameter makes
-  unstable, with the correction at its neutral value, is reported as
-  `Error::GyroscopicallyUnstable`.
+  a correction of the overturning moment makes the projectile
+  gyroscopically unstable at the step that stops the fit while it is
+  stable there without the correction (the reason adds that a factor on
+  the lift force table does not change the stability factor). A
+  projectile that is unstable with the correction at its neutral value
+  as well is reported as `Error::GyroscopicallyUnstable`.
 - `Error::CorrectionLimitedByTable` (kind `CorrectionLimitedByTable` in
   JavaScript): a fitted shift of the centre of gravity is stopped by a
-  value of the overturning moment table at a Mach number that the shots
-  do not fly. The shift must leave every value of the table with its
-  sign; the error gives the Mach number of the value that reaches zero
-  first.
+  value of the overturning moment table at a Mach number outside those
+  of the shots at the muzzle and at the observation distances. The shift
+  and its confidence interval must leave every value of the table with
+  its sign; the error gives the Mach number of the value that reaches
+  zero first, and whether the iteration or the interval reached it
+  (`interval`).
 - `Truing::expected_precision` (`ExpectedPrecision`,
   `ParameterStandardError`): the standard errors and correlations that a
   set of observations can give any of the parameters, from their kinds,

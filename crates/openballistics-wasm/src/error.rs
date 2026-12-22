@@ -128,6 +128,10 @@ pub struct ErrorObject {
     /// The projectile data a calculation needs but was not given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<&'static str>,
+    /// Whether a limit of a fitted correction is reached by its confidence
+    /// interval and not by the iteration.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interval: Option<bool>,
     /// Gyroscopic stability factor.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stability_factor: Option<f64>,
@@ -410,11 +414,13 @@ impl From<&BindingError> for ErrorObject {
                 parameter,
                 index,
                 mach,
+                interval,
             } => Self {
                 kind: "CorrectionLimitedByTable",
                 parameter: Some(parameter),
                 index: Some(index),
                 mach: Some(mach),
+                interval: Some(interval),
                 ..base
             },
             Error::FitNotConverged {
