@@ -230,7 +230,7 @@ use alloc::vec::Vec;
 use crate::drag::Interpolation;
 use crate::error::Error;
 use crate::estimation::{MassProperties, ProjectileGeometry};
-use crate::stability::{CoefficientTable, SpinProperties};
+use crate::stability::{CoefficientTable, EstimationMethod, SpinProperties};
 use crate::statistics::standard_deviation_from_probable_error;
 use crate::uncertainty::{CoefficientUncertainty, MachCorrelation, MachProfile};
 use crate::units::Length;
@@ -1296,6 +1296,12 @@ impl Spin73Estimate {
     /// spacing is coarse above Mach 2. The table covers Mach 0.01 to 5
     /// and is not extrapolated.
     ///
+    /// The table is marked as an estimate of this method
+    /// ([`CoefficientOrigin::Estimated`](crate::stability::CoefficientOrigin::Estimated)),
+    /// as is the table of [`Self::coefficient_table_between`]; the mark
+    /// goes with it into [`SpinProperties`] and into the rows of a
+    /// trajectory computed with it.
+    ///
     /// # Errors
     ///
     /// Returns [`Error::Spin73CoefficientWithheld`] if the coefficient is
@@ -1387,7 +1393,10 @@ impl Spin73Estimate {
             .filter(|node| keep(node.mach))
             .filter_map(|node| node.value(coefficient).map(|value| (node.mach, value)))
             .collect();
-        CoefficientTable::with_interpolation(&points, interpolation)
+        Ok(
+            CoefficientTable::with_interpolation(&points, interpolation)?
+                .marked_estimated(EstimationMethod::Spin73),
+        )
     }
 
     /// Sets the named coefficient tables of `spin` from this estimate and

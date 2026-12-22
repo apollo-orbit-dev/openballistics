@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Coefficient origins (experimental): every `CoefficientTable` and
+  `YawCoefficientTable` records where its numbers come from,
+  `CoefficientOrigin::Given` (the caller's own, the default),
+  `Estimated { method }` (`EstimationMethod::Spin73` or `Moore72`) or
+  `Borrowed { reference }`, read with `origin()`. The tables built by
+  `estimation::spin73` and `estimation::moore72` are marked as estimates,
+  `CoefficientTable::marked_borrowed` marks a table taken over from
+  another projectile, and the mark survives cloning, serialization and
+  the perturbations of an uncertainty analysis.
+  `SpinProperties::coefficient_origin` and `coefficient_origins`, and
+  `Shot::coefficient_origins`, report them, and every `TrajectoryPoint`,
+  `MonteCarloResult` and `ErrorBudget` carries the new field
+  `coefficient_origins` (`CoefficientOrigins`): the coefficients whose
+  table is borrowed and those whose table is estimated.
+
+### Changed
+
+- Two `CoefficientTable`s (and two `YawCoefficientTable`s) are now equal
+  only if their origins are equal too. A table built by `estimation::spin73`
+  or `estimation::moore72` therefore no longer equals a table built by
+  hand from the same points. No computed value changes.
+- With the `serde` feature, a serialized `CoefficientTable` or
+  `YawCoefficientTable` has the new field `origin`, and a serialized
+  `TrajectoryPoint`, `MonteCarloResult` or `ErrorBudget` the new field
+  `coefficient_origins`. Input without these fields is read as before
+  (the caller's own numbers; nothing borrowed or estimated).
+
 ## [0.12.0] - 2026-12-22
 
 ### Added

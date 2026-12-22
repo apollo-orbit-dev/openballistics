@@ -251,6 +251,7 @@ use alloc::vec::Vec;
 use crate::atmosphere::{Atmosphere, Humidity, SiteConditions};
 use crate::drag::DragModel;
 use crate::error::Error;
+use crate::stability::CoefficientOrigins;
 pub use crate::statistics::RandomSource;
 use crate::statistics::{
     check_level, clopper_pearson_interval, normal_deviate, uniform_deviate, wilson_interval,
@@ -1054,6 +1055,15 @@ pub struct MonteCarloResult {
     /// Mach number; without any one of them it is never formed.
     #[cfg_attr(feature = "serde", serde(default))]
     pub dynamically_unstable_samples: Option<usize>,
+    /// Which aerodynamic coefficient tables of the shot's projectile are
+    /// borrowed from another projectile or estimated by a method of this
+    /// library ([`Shot::coefficient_origins`]). The samples perturb the
+    /// values of the tables, not their origins, so this holds for every
+    /// sample.
+    ///
+    /// **Experimental.**
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub coefficient_origins: CoefficientOrigins,
 }
 
 impl MonteCarloResult {
@@ -1270,6 +1280,13 @@ pub struct ErrorBudget {
     pub height_variance: Area,
     /// The linearised variance of the impact windage.
     pub windage_variance: Area,
+    /// Which aerodynamic coefficient tables of the shot's projectile are
+    /// borrowed from another projectile or estimated by a method of this
+    /// library ([`Shot::coefficient_origins`]).
+    ///
+    /// **Experimental.**
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub coefficient_origins: CoefficientOrigins,
 }
 
 impl ErrorBudget {
@@ -1669,6 +1686,7 @@ impl<'s, D: DragModel, A: Atmosphere, W: WindModel> UncertaintyAnalysis<'s, D, A
                     .count()
             }),
             stability_flags,
+            coefficient_origins: self.shot.coefficient_origins(),
         })
     }
 
@@ -1845,6 +1863,7 @@ impl<'s, D: DragModel, A: Atmosphere, W: WindModel> UncertaintyAnalysis<'s, D, A
             contributions,
             height_variance: Area::from_square_meters(height_variance),
             windage_variance: Area::from_square_meters(windage_variance),
+            coefficient_origins: self.shot.coefficient_origins(),
         })
     }
 }

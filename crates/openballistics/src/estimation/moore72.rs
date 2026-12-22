@@ -432,7 +432,7 @@ use super::mass_properties::{ProfilePart, gauss_legendre_rule};
 use crate::drag::{DragModel, Interpolation};
 use crate::error::Error;
 use crate::estimation::{Profile, ProjectileGeometry};
-use crate::stability::CoefficientTable;
+use crate::stability::{CoefficientTable, EstimationMethod};
 use crate::trajectory::Projectile;
 use crate::units::{Length, Velocity};
 
@@ -2177,6 +2177,11 @@ impl Moore72Estimate {
     /// nothing. One method for both would have to take the projectile as
     /// an option and fail at run time without it.
     ///
+    /// Both tables are marked as estimates of this method
+    /// ([`CoefficientOrigin::Estimated`](crate::stability::CoefficientOrigin::Estimated));
+    /// the mark goes with them into the spin properties and into the rows
+    /// of a trajectory computed with them.
+    ///
     /// # Errors
     ///
     /// None in practice; an error of [`CoefficientTable`] is passed on.
@@ -2189,7 +2194,10 @@ impl Moore72Estimate {
             .iter()
             .map(|node| (node.mach, node.overturning_moment_slope))
             .collect();
-        CoefficientTable::with_interpolation(&points, interpolation)
+        Ok(
+            CoefficientTable::with_interpolation(&points, interpolation)?
+                .marked_estimated(EstimationMethod::Moore72),
+        )
     }
 
     /// The lift force coefficient slope C_Lα = C_Nα − C_D0
@@ -2573,7 +2581,10 @@ impl Moore72Estimate {
                 }
             }
         }
-        CoefficientTable::with_interpolation(&points, interpolation)
+        Ok(
+            CoefficientTable::with_interpolation(&points, interpolation)?
+                .marked_estimated(EstimationMethod::Moore72),
+        )
     }
 
     /// Sets the named coefficient tables of the spin properties of

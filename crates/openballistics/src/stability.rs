@@ -47,12 +47,17 @@
 //! (a right-hand twist). Frequencies φ′ and damping exponents λ are per
 //! caliber of path length.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::f64::consts::PI;
 
 use crate::drag::{Interpolation, interpolate, shape_preserving_slopes};
 use crate::error::Error;
 use crate::units::{Angle, AngularVelocity, Density, Length, Mass, MomentOfInertia, Velocity};
+
+mod origin;
+
+pub use origin::{CoefficientOrigin, CoefficientOrigins, EstimationMethod};
 
 /// One of the aerodynamic coefficient tables of [`SpinProperties`], to
 /// name a table (for example in [`crate::uncertainty`]).
@@ -165,6 +170,13 @@ fn perturbation_invalid(
 /// is used exactly as given (never thinned, smoothed or fitted), is
 /// interpolated with one of the methods of [`Interpolation`] and is never
 /// extrapolated: a Mach number outside it is [`Error::MachOutOfRange`].
+///
+/// A table records where its numbers come from
+/// ([`origin`](Self::origin), [`CoefficientOrigin`]): the caller's own, an
+/// estimation method of this library, or another projectile. Two tables
+/// are equal only if their origins are too. With the `serde` feature the
+/// origin is serialized with the table, and a serialized table without one
+/// is the caller's own ([`CoefficientOrigin::Given`]).
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(
     feature = "serde",
@@ -176,6 +188,7 @@ pub struct CoefficientTable {
     value: Vec<f64>,
     slope: Vec<f64>,
     interpolation: Interpolation,
+    origin: CoefficientOrigin,
 }
 
 impl CoefficientTable {
@@ -220,7 +233,42 @@ impl CoefficientTable {
             value,
             slope,
             interpolation,
+            origin: CoefficientOrigin::Given,
         })
+    }
+
+    /// Where the numbers of the table come from. A table built from
+    /// points is [`CoefficientOrigin::Given`].
+    ///
+    /// **Experimental.**
+    #[must_use]
+    pub fn origin(&self) -> &CoefficientOrigin {
+        &self.origin
+    }
+
+    /// The table marked as [borrowed](CoefficientOrigin::Borrowed) from
+    /// the projectile named `reference`: measured on that projectile and
+    /// taken over for another. Only the mark changes; the points and the
+    /// interpolation are kept. A mark the table had before is replaced.
+    ///
+    /// There is no way to mark a table as the caller's own again, other
+    /// than to build a new table from its [points](Self::points), which
+    /// makes the numbers the caller's.
+    ///
+    /// **Experimental.**
+    #[must_use]
+    pub fn marked_borrowed(mut self, reference: &str) -> Self {
+        self.origin = CoefficientOrigin::Borrowed {
+            reference: String::from(reference),
+        };
+        self
+    }
+
+    /// The table marked as the estimate of a method of this library.
+    #[must_use]
+    pub(crate) fn marked_estimated(mut self, method: EstimationMethod) -> Self {
+        self.origin = CoefficientOrigin::Estimated { method };
+        self
     }
 
     /// The coefficient (dimensionless) at a Mach number.
@@ -264,9 +312,10 @@ impl CoefficientTable {
 
     /// The table with every node value C_i at Mach M_i replaced by
     /// C_i (1 + r_i) + a_i, where `change(M_i)` gives r_i and a_i. The Mach
-    /// numbers and the interpolation method are kept, so the Mach range is
-    /// unchanged; the slopes of the monotone cubic are formed afresh from
-    /// the new values. If no node changes, the result is the table itself.
+    /// numbers, the interpolation method and the origin are kept, so the
+    /// Mach range is unchanged; the slopes of the monotone cubic are formed
+    /// afresh from the new values. If no node changes, the result is the
+    /// table itself.
     ///
     /// # Errors
     ///
@@ -322,6 +371,7 @@ impl CoefficientTable {
             value,
             slope,
             interpolation: self.interpolation,
+            origin: self.origin.clone(),
         })
     }
 
@@ -378,13 +428,17 @@ fn validate_table(points: &[(f64, f64)]) -> Result<(), Error> {
 struct CoefficientTableData {
     points: Vec<(f64, f64)>,
     interpolation: Interpolation,
+    #[serde(default)]
+    origin: CoefficientOrigin,
 }
 
 #[cfg(feature = "serde")]
 impl TryFrom<CoefficientTableData> for CoefficientTable {
     type Error = Error;
     fn try_from(data: CoefficientTableData) -> Result<Self, Error> {
-        Self::with_interpolation(&data.points, data.interpolation)
+        let mut table = Self::with_interpolation(&data.points, data.interpolation)?;
+        table.origin = data.origin;
+        Ok(table)
     }
 }
 
@@ -394,6 +448,7 @@ impl From<CoefficientTable> for CoefficientTableData {
         Self {
             points: table.points().collect(),
             interpolation: table.interpolation,
+            origin: table.origin,
         }
     }
 }
@@ -418,6 +473,11 @@ impl From<CoefficientTable> for CoefficientTableData {
 /// [`Error::MachOutOfRange`], and an angle beyond the last point of a row
 /// used is [`Error::YawOutOfRange`].
 ///
+/// Like a [`CoefficientTable`], the table records where its numbers come
+/// from ([`origin`](Self::origin)). No function of this library builds a
+/// table of this kind, so every one is the caller's own
+/// ([`CoefficientOrigin::Given`]) today.
+///
 /// ```
 /// use openballistics::stability::YawCoefficientTable;
 /// use openballistics::units::Angle;
@@ -439,6 +499,7 @@ impl From<CoefficientTable> for CoefficientTableData {
 pub struct YawCoefficientTable {
     mach: Vec<f64>,
     rows: Vec<YawRow>,
+    origin: CoefficientOrigin,
 }
 
 /// One Mach row of a [`YawCoefficientTable`]: the angles (rad), their
@@ -509,7 +570,18 @@ impl YawCoefficientTable {
         Ok(Self {
             mach,
             rows: table_rows,
+            origin: CoefficientOrigin::Given,
         })
+    }
+
+    /// Where the numbers of the table come from
+    /// ([`CoefficientOrigin::Given`] for every table that can be built
+    /// today).
+    ///
+    /// **Experimental.**
+    #[must_use]
+    pub fn origin(&self) -> &CoefficientOrigin {
+        &self.origin
     }
 
     /// The coefficient (dimensionless) at a Mach number and a total angle
@@ -578,8 +650,9 @@ impl YawCoefficientTable {
 impl YawCoefficientTable {
     /// The table with every value of the row at Mach M_r replaced by
     /// C (1 + r) + a, where `change(M_r)` gives r and a: the change is the
-    /// same at every angle of a row. The Mach numbers and the angles are
-    /// kept. If no value changes, the result is the table itself.
+    /// same at every angle of a row. The Mach numbers, the angles and the
+    /// origin are kept. If no value changes, the result is the table
+    /// itself.
     ///
     /// # Errors
     ///
@@ -642,6 +715,7 @@ impl YawCoefficientTable {
         Ok(Self {
             mach: self.mach.clone(),
             rows,
+            origin: self.origin.clone(),
         })
     }
 
@@ -714,13 +788,17 @@ fn yaw_row(points: &[(Angle, f64)], row: usize) -> Result<YawRow, Error> {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct YawCoefficientTableData {
     rows: Vec<(f64, Vec<(Angle, f64)>)>,
+    #[serde(default)]
+    origin: CoefficientOrigin,
 }
 
 #[cfg(feature = "serde")]
 impl TryFrom<YawCoefficientTableData> for YawCoefficientTable {
     type Error = Error;
     fn try_from(data: YawCoefficientTableData) -> Result<Self, Error> {
-        Self::new(&data.rows)
+        let mut table = Self::new(&data.rows)?;
+        table.origin = data.origin;
+        Ok(table)
     }
 }
 
@@ -729,6 +807,7 @@ impl From<YawCoefficientTable> for YawCoefficientTableData {
     fn from(table: YawCoefficientTable) -> Self {
         Self {
             rows: table.rows().collect(),
+            origin: table.origin,
         }
     }
 }
@@ -1136,6 +1215,55 @@ impl SpinProperties {
             CoefficientKind::OverturningMomentYawTerm => self.overturning_moment_yaw_term.as_ref(),
             CoefficientKind::PitchDampingForce => self.pitch_damping_force.as_ref(),
         }
+    }
+
+    /// Where the numbers of the table of a coefficient come from, if the
+    /// table is given: the estimation method or the name of the reference
+    /// projectile is in it. For [`CoefficientKind::MagnusMoment`] this is
+    /// the origin of the zero-yaw table, or of the yaw-dependent table
+    /// where only that one is given.
+    ///
+    /// **Experimental.**
+    #[must_use]
+    pub fn coefficient_origin(&self, kind: CoefficientKind) -> Option<&CoefficientOrigin> {
+        match (self.coefficient_table(kind), kind) {
+            (Some(table), _) => Some(table.origin()),
+            (None, CoefficientKind::MagnusMoment) => self
+                .yaw_dependent_magnus_moment
+                .as_ref()
+                .map(YawCoefficientTable::origin),
+            (None, _) => None,
+        }
+    }
+
+    /// Which of the coefficient tables given are borrowed from another
+    /// projectile and which are estimates of a method of this library
+    /// ([`CoefficientOrigins`]). Every table given is looked at, the
+    /// yaw-dependent Magnus moment table included.
+    ///
+    /// **Experimental.**
+    #[must_use]
+    pub fn coefficient_origins(&self) -> CoefficientOrigins {
+        let mut origins = CoefficientOrigins::default();
+        for kind in [
+            CoefficientKind::SpinDamping,
+            CoefficientKind::OverturningMoment,
+            CoefficientKind::LiftForce,
+            CoefficientKind::PitchDamping,
+            CoefficientKind::MagnusMoment,
+            CoefficientKind::MagnusForce,
+            CoefficientKind::YawDrag,
+            CoefficientKind::OverturningMomentYawTerm,
+            CoefficientKind::PitchDampingForce,
+        ] {
+            if let Some(table) = self.coefficient_table(kind) {
+                origins.record(kind, table.origin());
+            }
+        }
+        if let Some(table) = &self.yaw_dependent_magnus_moment {
+            origins.record(CoefficientKind::MagnusMoment, table.origin());
+        }
+        origins
     }
 
     /// Replaces the node values of the table of `kind` (for the Magnus

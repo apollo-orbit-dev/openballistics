@@ -1171,6 +1171,20 @@ S_g = P²/(4M) and the dynamic stability factor S_d = 2T/H of the linearized
 theory of yawing motion (McCoy (10.85), (10.107)). In the point-mass model
 these are outputs: the yaw itself does not act on the path.
 
+Every coefficient table records where its numbers come from
+(`CoefficientTable::origin`, experimental): the caller's own
+(`CoefficientOrigin::Given`), an estimate of one of this library's
+estimators (`Estimated`, with the method), or measurements of another
+projectile (`Borrowed`, with its name). The record goes with the table into
+`SpinProperties`, through serialization and through the perturbations of an
+uncertainty analysis. Every trajectory point, Monte Carlo result and error
+budget lists the coefficients whose table is borrowed and those whose table
+is estimated (`coefficient_origins`), so a number computed from such tables
+can be told from one computed from the caller's own. It lists every such
+table the projectile holds, whether or not the model in use reads it. A
+table built again from the points of a marked table counts as the caller's
+own.
+
 ### Modified point-mass model
 
 `Shot::with_model(Model::ModifiedPointMass { yaw_of_repose })` selects the

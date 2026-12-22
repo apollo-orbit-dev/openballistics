@@ -233,8 +233,8 @@ use crate::effects::{EarthRotation, MuzzleConditions, aerodynamic_jump};
 use crate::error::Error;
 use crate::gravity::{GravityField, NormalGravity};
 use crate::stability::{
-    AerodynamicCoefficients, LinearStability, SpinProperties, StabilityParameters,
-    damping_and_magnus_lift_terms,
+    AerodynamicCoefficients, CoefficientOrigins, LinearStability, SpinProperties,
+    StabilityParameters, damping_and_magnus_lift_terms,
 };
 use crate::units::{
     Acceleration, Angle, AngularVelocity, ArealDensity, Energy, Length, Mass, Time, Velocity,
@@ -1024,6 +1024,17 @@ pub struct TrajectoryPoint {
     /// integration error. `None` with the other models.
     #[cfg(feature = "six-dof")]
     pub axis_length_error: Option<f64>,
+    /// Which aerodynamic coefficient tables of the projectile are borrowed
+    /// from another projectile or estimated by a method of this library
+    /// ([`Shot::coefficient_origins`]): the same in every row of a
+    /// trajectory. A row computed with such a table is a result of that
+    /// approximation, whichever of its numbers the table reaches. Empty
+    /// (all given) for a projectile whose tables are the caller's own and
+    /// for one without spin properties.
+    ///
+    /// **Experimental.**
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub coefficient_origins: CoefficientOrigins,
 }
 
 /// The gravity model of a shot.
@@ -1343,6 +1354,25 @@ impl<D: DragModel, A: Atmosphere, W: WindModel> Shot<D, A, W> {
     /// The projectile.
     pub fn projectile(&self) -> &Projectile<D> {
         &self.projectile
+    }
+
+    /// Which aerodynamic coefficient tables of the projectile are borrowed
+    /// from another projectile or estimated by a method of this library
+    /// ([`SpinProperties::coefficient_origins`]); nothing for a projectile
+    /// without spin properties. Every row of a trajectory of this shot and
+    /// every result of an uncertainty analysis of it carries this record.
+    ///
+    /// It lists every such table the projectile holds, whether or not the
+    /// trajectory model of the shot reads it.
+    ///
+    /// **Experimental.**
+    #[must_use]
+    pub fn coefficient_origins(&self) -> CoefficientOrigins {
+        self.projectile
+            .spin
+            .as_ref()
+            .map(SpinProperties::coefficient_origins)
+            .unwrap_or_default()
     }
 
     /// The muzzle velocity.
@@ -1874,6 +1904,8 @@ struct Solver<'s, D, A, W> {
     steps: u64,
     /// The linear-theory checks of the reported points, when asked for.
     checks: Option<Vec<LinearCheck>>,
+    /// The origins of the projectile's coefficient tables, for the rows.
+    coefficient_origins: CoefficientOrigins,
 }
 
 /// Which event ended a step early.
@@ -1983,6 +2015,7 @@ impl<'s, D: DragModel, A: Atmosphere, W: WindModel> Solver<'s, D, A, W> {
             },
             steps: 0,
             checks: None,
+            coefficient_origins: shot.coefficient_origins(),
         }
     }
 
@@ -2282,6 +2315,7 @@ impl<'s, D: DragModel, A: Atmosphere, W: WindModel> Solver<'s, D, A, W> {
             angular_velocity: rigid.map(|(_, w)| w),
             #[cfg(feature = "six-dof")]
             axis_length_error: rigid.map(|_| self.axis_length_error),
+            coefficient_origins: self.coefficient_origins,
         })
     }
 
