@@ -1402,7 +1402,7 @@ projectile stays gyroscopically stable: a drift smaller than the model's
 needs a larger overturning moment coefficient, which lowers the
 stability factor S_g in the same proportion, so the two carriers on the
 overturning moment cannot carry a drift below the fraction 1/S_g of the
-model's. A factor k on the lift force table does not change S_g. It can
+model's. The lift force coefficient does not enter S_g. A factor k on it can
 make the drift smaller without limit, and larger only up to a point: the
 sideways term of the yaw of repose goes as k h_L/(1 + k² h_L²) (h_L is
 of the order of 0.01 for a rifle bullet), which is proportional to k
@@ -1475,18 +1475,22 @@ flagged result, in four cases, each with its own reason in the error:
   zero: the data do not establish the sign of the effect at the stated
   level;
 - no correction of the table reproduces the observations: the factor is
-  driven to zero, or the correction grows without bound. Windages of the
-  sign opposite to the model's drift end here, with any carrier and at
-  any iteration limit, and the reason says to check the hand of the
-  twist and the sign of windage (positive to the right);
+  driven to zero, or the correction grows beyond any bound (which has a
+  reason of its own). Windages of the sign opposite to the model's drift
+  end here with any carrier, and the reason says to check the hand of
+  the twist and the sign of windage (positive to the right). Such a
+  reason is given only when the estimate has itself arrived at the end
+  of its domain or no further step can be taken; a fit that merely
+  reaches the iteration limit, as it can with a limit below the default,
+  returns `FitNotConverged`;
 - a correction of the overturning moment makes the projectile
   gyroscopically unstable (a drift below 1/S_g of the model's, for
   example). The observations may determine the factor well; it is the
   carrier that cannot hold it. The reason states what holds at the step
   that stops the fit: the projectile is unstable with the correction and
   stable with the correction at its neutral value and the other fitted
-  parameters as they are. It adds that a factor on the lift force table
-  does not change the stability factor, which is a fact about S_g and
+  parameters as they are. It adds that the lift force coefficient does
+  not enter the stability factor, which is a fact about S_g and
   not a statement that a fit with that carrier succeeds: when other
   parameters are fitted too (a muzzle velocity, say), such a fit can
   still meet the stability limit through them. A projectile that is
@@ -1502,10 +1506,12 @@ end of its confidence interval, is stopped by a value at a Mach number
 outside those of the shots at the muzzle and at the observation
 distances, the fit is refused with `CorrectionLimitedByTable`, which
 gives that Mach number and says whether the estimate or its interval
-reached it. The domain of a scale factor does not depend on the values
-of the table. A shift driven toward a zero of a value that is flown is
-refused as well, with the second reason above or as `FitNotConverged`,
-depending on where the iteration stops.
+reached it. A scale factor has no condition on values of its table that
+are not flown. A shift driven toward a zero of a value that is flown is
+refused as well: with the second reason above if the estimate arrives at
+that zero, or as `FitNotConverged` if the iteration limit comes first.
+Windages larger than a factor on the lift force table can reach give a
+result with a very large χ² or `FitNotConverged`.
 
 There is no prior on the correction.
 

@@ -947,8 +947,9 @@ export function aerodynamicJump(spin: SpinProperties, conditions: MuzzleConditio
  * the twist and the sign of windage, positive to the right), and when a
  * correction of the overturning moment makes the projectile
  * gyroscopically unstable at the step that stops the fit while it is
- * stable there without the correction (the message adds that
- * `liftForceScale` does not change the gyroscopic stability factor,
+ * stable there without the correction (the message adds that the lift
+ * force coefficient, on which `liftForceScale` acts, does not enter the
+ * gyroscopic stability factor,
  * which is not a statement that a fit with it succeeds: when other
  * parameters are fitted too it can meet the stability limit through
  * them; a projectile that is unstable without the correction as well is

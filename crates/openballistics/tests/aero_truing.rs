@@ -909,9 +909,13 @@ fn designs_that_cannot_determine_the_correction_are_refused() {
 /// refuses with a reason that names the twist and the sign convention:
 /// for each carrier, with each form of the yaw of repose that has the
 /// Magnus terms or not, with and without the zero offset, at the default
-/// iteration limit and at limits from 1 to 1000. It never reports that
-/// the model does not read the table, and never that the observations
-/// ask for a projectile that is only less stable.
+/// iteration limit (100) and at larger ones. At a smaller limit the
+/// iteration may be stopped before the estimate has reached the end of
+/// its domain, which is then all that can be said: the fit did not
+/// converge. So below the default limit the outcome is that reason or
+/// [`Error::FitNotConverged`], never a result and never another reason.
+/// It never reports that the model does not read the table, and never
+/// that the observations ask for a projectile that is only less stable.
 #[test]
 fn windages_of_the_opposite_sign_are_refused() {
     let spin = test_spin()
@@ -930,12 +934,19 @@ fn windages_of_the_opposite_sign_are_refused() {
             ] {
                 for offset in [false, true] {
                     let settings = truing(correction.clone()).with_windage_offset(offset);
-                    let mut fits = vec![settings.clone()];
+                    let mut fits = vec![(100, settings.clone())];
                     for limit in [1, 2, 3, 5, 10, 30, 50, 100, 200, 1000] {
-                        fits.push(settings.clone().with_max_iterations(limit));
+                        fits.push((limit, settings.clone().with_max_iterations(limit)));
                     }
-                    for (i, fit) in fits.iter().enumerate() {
-                        let (parameter, reason) = refused(fit.fit(&configurations));
+                    for (i, (limit, fit)) in fits.iter().enumerate() {
+                        let result = fit.fit(&configurations);
+                        if *limit < 100 {
+                            if let Err(Error::FitNotConverged { iterations, .. }) = result {
+                                assert_eq!(iterations, *limit);
+                                continue;
+                            }
+                        }
+                        let (parameter, reason) = refused(result);
                         let case = format!(
                             "{model:?}, σ {sigma}, {parameter}, offset {offset}, case {i}: {reason}"
                         );
@@ -1404,7 +1415,11 @@ fn the_reason_of_stability_promises_nothing_about_another_carrier() {
                     );
                     assert!(reason.contains("stable without it"), "{reason}");
                     assert!(
-                        reason.contains("does not change the gyroscopic stability factor"),
+                        reason.contains(
+                            "the lift force coefficient, on which \
+                             LiftMomentCorrection::LiftForceScale acts, does not enter the \
+                             gyroscopic stability factor"
+                        ),
                         "{reason}"
                     );
                     assert!(!reason.contains("carry"), "{reason}");
@@ -1583,6 +1598,114 @@ fn a_large_lift_factor_is_not_proportional_to_the_windage() {
         k > low * (1.0 - slack) && k < high * (1.0 + slack),
         "k = {k}, between {low} and {high}"
     );
+}
+
+/// The iteration limit alone never produces a reason for a refusal. Data
+/// that a correction reproduces exactly give, at every iteration limit,
+/// the result or [`Error::FitNotConverged`]: a trial step shortened at an
+/// edge of the domain on the way is ordinary and says nothing about the
+/// observations.
+///
+/// - The observations are the windages of five times the lift force: the
+///   factor 1/5 on the overturning moment, or the shift
+///   Δ = (1/5 − 1) C_Mα/C_Nα = −0.96 calibres, reproduce them, to the bound
+///   of the closed form.
+/// - Lieske–Reiter with Magnus tables and 100 times the lift force, on
+///   the overturning moment (which fits them, though not exactly: its
+///   factor divides the Magnus terms too).
+/// - Windages 1000 times the model's with the lift force table, which no
+///   factor reproduces (the sideways term has a maximum): the estimate is
+///   driven up, not to zero, so it is never said to be driven to a
+///   coefficient of zero.
+#[test]
+fn the_iteration_limit_alone_gives_no_reason_for_a_refusal() {
+    let limits = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 30, 100];
+    let bound = 2.0 * closed_form_bound(5.0 * LIFT / MOMENT, RANGES[RANGES.len() - 1]);
+    assert!(bound < 0.02);
+    let shot = test_shot(test_spin(), CLASSICAL);
+    let truth = test_shot(spin_with(constant(5.0 * LIFT), constant(MOMENT)), CLASSICAL);
+    let observations = observe(&RANGES, &windages(&truth, &RANGES), 1e-3);
+    let configurations = [Configuration::new(&shot, &observations)];
+    for (correction, expected, tolerance) in [
+        (
+            LiftMomentCorrection::OverturningMomentScale,
+            0.2,
+            0.2 * bound,
+        ),
+        (
+            shift_carrier(),
+            (0.2 - 1.0) * MOMENT / NORMAL_FORCE,
+            0.2 * bound * MOMENT / NORMAL_FORCE,
+        ),
+    ] {
+        let mut results = 0;
+        for limit in limits {
+            match truing(correction.clone())
+                .with_max_iterations(limit)
+                .fit(&configurations)
+            {
+                Ok(fit) => {
+                    let value = fit
+                        .overturning_moment_scale()
+                        .or(fit.center_of_gravity_shift())
+                        .unwrap()
+                        .value;
+                    assert!(
+                        (value - expected).abs() <= tolerance,
+                        "{correction:?}, limit {limit}: {value}"
+                    );
+                    results += 1;
+                }
+                Err(Error::FitNotConverged { iterations, .. }) => assert_eq!(iterations, limit),
+                other => panic!("{correction:?}, limit {limit}: {other:?}"),
+            }
+        }
+        assert!(results > 0);
+    }
+
+    let magnus = |spin: SpinProperties| {
+        spin.with_magnus_force(constant(-0.3))
+            .with_magnus_moment(constant(-0.5))
+    };
+    let shot = test_shot(magnus(test_spin()), LIESKE_REITER);
+    let truth = test_shot(
+        magnus(spin_with(constant(100.0 * LIFT), constant(MOMENT))),
+        LIESKE_REITER,
+    );
+    let observations = observe(&RANGES, &windages(&truth, &RANGES), 1e-3);
+    let configurations = [Configuration::new(&shot, &observations)];
+    let mut results = 0;
+    for limit in limits {
+        match truing(LiftMomentCorrection::OverturningMomentScale)
+            .with_max_iterations(limit)
+            .fit(&configurations)
+        {
+            Ok(fit) => {
+                let k = fit.overturning_moment_scale().unwrap().value;
+                assert!(k > 0.0 && k < 0.02, "limit {limit}: {k}");
+                results += 1;
+            }
+            Err(Error::FitNotConverged { iterations, .. }) => assert_eq!(iterations, limit),
+            other => panic!("limit {limit}: {other:?}"),
+        }
+    }
+    assert!(results > 0);
+
+    let shot = test_shot(test_spin(), CLASSICAL);
+    let values: Vec<f64> = windages(&shot, &RANGES)
+        .iter()
+        .map(|z| 1000.0 * z)
+        .collect();
+    let observations = observe(&RANGES, &values, 1e-3);
+    for limit in limits {
+        let result = truing(LiftMomentCorrection::LiftForceScale)
+            .with_max_iterations(limit)
+            .fit(&[Configuration::new(&shot, &observations)]);
+        assert!(
+            matches!(result, Err(Error::FitNotConverged { iterations, .. }) if iterations == limit),
+            "limit {limit}: {result:?}"
+        );
+    }
 }
 
 /// The zero offset is added to the windage angle that a shot already has:

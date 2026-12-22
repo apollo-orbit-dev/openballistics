@@ -48,20 +48,26 @@ const REASON_INTERVAL: &str = "the confidence interval of the correction reaches
      to the drift of the model, check the hand of the twist and the sign convention of windage, \
      positive to the right)";
 /// Why a correction that the iteration has driven to a coefficient of
-/// zero, or away without bound, refuses the fit.
+/// zero, or holds at one because no step inside the domain can be
+/// accepted, refuses the fit.
 const REASON_EDGE: &str = "the observations drive the correction to a coefficient of zero or \
-     beyond, or to a coefficient without bound (a drift of zero): no correction of this table \
-     reproduces them (if the observed windages have the sign opposite to the drift of the \
-     model, check the hand of the twist and the sign convention of windage, positive to the \
-     right)";
+     beyond: no correction of this table reproduces them (if the observed windages have the \
+     sign opposite to the drift of the model, check the hand of the twist and the sign \
+     convention of windage, positive to the right)";
+/// Why a correction that the iteration has driven beyond any bound
+/// refuses the fit.
+const REASON_UNBOUNDED: &str = "the observations drive the correction beyond any bound (a scale \
+     factor above 1e10, or a shift of the centre of gravity of more than 1e10 calibres): no \
+     correction of this table reproduces them";
 /// Why a correction of the overturning moment that the iteration has
 /// driven to the limit of gyroscopic stability refuses the fit.
-const REASON_STABILITY: &str = "at the step that stops the fit the projectile is \
-     gyroscopically unstable with the correction of the overturning moment and stable without \
-     it, the other fitted parameters being the same (a larger overturning moment coefficient \
-     would be needed than a gyroscopic stability factor above 1 allows), and the model has no \
-     yaw of repose for an unstable projectile; a factor on the lift force table \
-     (LiftMomentCorrection::LiftForceScale) does not change the gyroscopic stability factor";
+const REASON_STABILITY: &str = "the fit is stopped by a limit of the model before it converges: \
+     at the step that stops it the projectile is gyroscopically unstable with the correction of \
+     the overturning moment and stable without it, the other fitted parameters being the same \
+     (a larger overturning moment coefficient would be needed than a gyroscopic stability \
+     factor above 1 allows), and the model has no yaw of repose for an unstable projectile; \
+     the lift force coefficient, on which LiftMomentCorrection::LiftForceScale acts, does not \
+     enter the gyroscopic stability factor";
 /// Why observations of the sign opposite to the drift of the model, met at
 /// the limit of gyroscopic stability, refuse the fit.
 const REASON_SIGN: &str = "the observed windages have the sign opposite to the drift of the \
@@ -81,6 +87,8 @@ const CORRECTION_CEILING: f64 = 1e10;
 enum Edge {
     /// A coefficient of zero or beyond, or a table that cannot be built.
     Coefficient,
+    /// A correction beyond any bound.
+    Unbounded,
     /// A projectile that is not gyroscopically stable.
     Stability,
 }
@@ -523,17 +531,77 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
         found.then_some(neutral)
     }
 
-    /// Whether the correction at these parameters has arrived at an end of
-    /// its domain: a scale factor at zero, or a scale factor or a shift
-    /// beyond any bound.
-    fn correction_at_end(&self, theta: &[f64]) -> bool {
-        self.parameters.iter().zip(theta).any(|(p, &t)| match p {
-            Parameter::LiftForceScale | Parameter::OverturningMomentScale => {
-                t <= SCALE_FLOOR || t >= CORRECTION_CEILING
+    /// The refusal of a fit whose estimate `theta` has itself arrived at an
+    /// end of the domain of the correction, if it has:
+    ///
+    /// - a scale factor at zero (not above 10⁻¹⁰);
+    /// - a scale factor, or a shift in calibres, beyond any bound (10¹⁰);
+    /// - a shift that has taken a value of the overturning moment table
+    ///   of a shot to zero: to within 10⁻¹⁰ of the value, the same measure
+    ///   as for a scale factor. The refusal is then that of a trial just
+    ///   beyond that zero (farther from no shift by 10⁻⁶ of it), so that a
+    ///   value which no shot flies is told from one that is flown
+    ///   ([`Self::unflown_limit`]).
+    fn end_refusal(&self, theta: &[f64]) -> Option<Error> {
+        for (index, (p, &t)) in self.parameters.iter().zip(theta).enumerate() {
+            match p {
+                Parameter::LiftForceScale | Parameter::OverturningMomentScale => {
+                    if t <= SCALE_FLOOR {
+                        return self.edge_refusal(Edge::Coefficient, None);
+                    }
+                    if t >= CORRECTION_CEILING {
+                        return self.edge_refusal(Edge::Unbounded, None);
+                    }
+                }
+                Parameter::CenterOfGravityShift => {
+                    if libm::fabs(t) >= CORRECTION_CEILING {
+                        return self.edge_refusal(Edge::Unbounded, None);
+                    }
+                    if let Some(zero) = self.shift_at_zero(t) {
+                        let mut trial = theta.to_vec();
+                        *trial.get_mut(index)? = zero * (1.0 + 1e-6);
+                        return self.edge_refusal(Edge::Coefficient, Some((theta, &trial)));
+                    }
+                }
+                _ => {}
             }
-            Parameter::CenterOfGravityShift => libm::fabs(t) >= CORRECTION_CEILING,
-            _ => false,
-        })
+        }
+        None
+    }
+
+    /// The shift at which a value of the overturning moment table of a
+    /// shot is zero, if the shift `calibers` has taken that value to
+    /// within [`SCALE_FLOOR`] of zero, relative to the value itself.
+    fn shift_at_zero(&self, calibers: f64) -> Option<f64> {
+        let Some(LiftMomentCorrection::CenterOfGravityShift { normal_force }) =
+            &self.truing.correction
+        else {
+            return None;
+        };
+        for prepared in &self.prepared {
+            let Some(moment) = prepared
+                .configuration
+                .shot
+                .projectile()
+                .spin()
+                .and_then(|spin| spin.overturning_moment())
+            else {
+                continue;
+            };
+            let Ok(shifted) = shifted_overturning_moment(moment, normal_force, calibers) else {
+                continue;
+            };
+            for (mach, new) in shifted.points() {
+                let Ok(old) = moment.coefficient(mach) else {
+                    continue;
+                };
+                if old != 0.0 && libm::fabs(new) <= SCALE_FLOOR * libm::fabs(old) {
+                    // Linear in the shift: zero at calibers · C/(C − N).
+                    return Some(calibers * old / (old - new));
+                }
+            }
+        }
+        None
     }
 
     /// Residuals and χ² at trial parameters, or why there are none.
@@ -902,6 +970,7 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
         // they ask for.
         let reason = match edge {
             Edge::Coefficient => REASON_EDGE,
+            Edge::Unbounded => REASON_UNBOUNDED,
             Edge::Stability => match self.requested_drift_factor(index) {
                 Some(factor) if factor <= 0.0 => REASON_SIGN,
                 _ => REASON_STABILITY,
@@ -1079,12 +1148,6 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
         let mut damping = INITIAL_DAMPING;
         let mut iterations = 0;
         let mut converged = false;
-        // The edge at which, in the last iteration, a trial step was last
-        // shortened because the correction left its domain.
-        let mut at_edge: Option<Edge> = None;
-        // The last trial step of that iteration that left the domain of
-        // the correction itself (a coefficient of zero or beyond).
-        let mut outside: Option<Vec<f64>> = None;
         while iterations < self.truing.max_iterations {
             iterations += 1;
             // A correction that the iteration has moved to an end of its
@@ -1092,8 +1155,8 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
             // grown beyond any bound (a moment coefficient that the
             // observations want without limit, which is a drift of zero).
             // No correction of the table reproduces the observations.
-            if iterations > 1 && self.correction_at_end(&theta) {
-                if let Some(refusal) = self.edge_refusal(Edge::Coefficient, None) {
+            if iterations > 1 {
+                if let Some(refusal) = self.end_refusal(&theta) {
                     return Err(refusal);
                 }
             }
@@ -1143,8 +1206,12 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
             }
             let mut accepted = false;
             let mut last_error = None;
-            at_edge = None;
-            outside = None;
+            // The edge at which the latest trial steps of this iteration
+            // were shortened because the correction left its domain.
+            let mut at_edge: Option<Edge> = None;
+            // The last of them that left the domain of the correction
+            // itself (a coefficient of zero or beyond).
+            let mut outside: Option<Vec<f64>> = None;
             for _ in 0..DAMPING_INCREASES {
                 let delta = Self::step(&linearization, &residuals, damping);
                 let trial: Vec<f64> = theta.iter().zip(&delta).map(|(t, d)| t + d).collect();
@@ -1157,7 +1224,14 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
                         accepted = true;
                         break;
                     }
-                    Trial::Evaluated(..) => damping *= 10.0,
+                    Trial::Evaluated(..) => {
+                        // A step inside the domain that does not lower
+                        // χ²: the steps after it are shorter, and an edge
+                        // met before it is not what holds the estimate.
+                        at_edge = None;
+                        outside = None;
+                        damping *= 10.0;
+                    }
                     Trial::Shorten { edge } => {
                         at_edge = edge.or(at_edge);
                         if edge == Some(Edge::Coefficient) {
@@ -1187,9 +1261,12 @@ impl<'t, 'c, 'a, D: DragModel, A: Atmosphere, W: WindModel> Problem<'t, 'c, 'a, 
             }
         }
         if !converged {
-            let edge = at_edge.or(self.correction_at_end(&theta).then_some(Edge::Coefficient));
-            let shortened = outside.as_deref().map(|trial| (theta.as_slice(), trial));
-            if let Some(refusal) = edge.and_then(|edge| self.edge_refusal(edge, shortened)) {
+            // The iteration limit ended the fit. That a trial step of the
+            // last iteration was shortened at an edge of the domain says
+            // nothing by itself (it is ordinary on the way to a good
+            // fit): only an estimate that is itself at an end of the
+            // domain is refused for that end.
+            if let Some(refusal) = self.end_refusal(&theta) {
                 return Err(refusal);
             }
             return Err(Error::FitNotConverged {
@@ -1733,6 +1810,159 @@ mod tests {
         assert_eq!(limit(&[&slow], &[200.0, 400.0]), Some(2.8));
         assert_eq!(limit(&[&slow, &fast], &[200.0, 400.0]), None);
         assert_eq!(limit(&[&fast, &slow], &[200.0, 400.0]), None);
+    }
+
+    /// The problem of a shift of the centre of gravity (C_Nα = 2.5) for a
+    /// shot at 800 m/s with the overturning moment table `points`,
+    /// observed at 200 m and 400 m.
+    fn with_shift<R>(
+        points: &[(f64, f64)],
+        run: impl Fn(&Problem<'_, '_, '_, ConstantDrag, StandardAtmosphere, Wind>) -> R,
+    ) -> R {
+        let shot = shot(spin().with_overturning_moment(CoefficientTable::new(points).unwrap()));
+        let observations = [windage(200.0, 0.0), windage(400.0, 0.0)];
+        let configurations = [Configuration::new(&shot, &observations)];
+        let truing = Truing::new()
+            .with_lift_moment_correction(carriers()[2].clone())
+            .with_earth_rotation_required(false);
+        let parameters = truing.parameters();
+        let problem = Problem::new(&truing, &parameters, &configurations).unwrap();
+        run(&problem)
+    }
+
+    /// A confidence interval of a shift is refused for the table only if
+    /// every end that is outside the domain is stopped by a value that is
+    /// not flown; the Mach number is that of the lower end if it is
+    /// outside, else of the upper. With C_Nα = 2.5, and a flight between
+    /// Mach 2.36 and Mach 1.2:
+    ///
+    /// - 0.2 at Mach 2 (flown, zero at Δ = −0.08) and −0.1 at Mach 4 (not
+    ///   flown, zero at Δ = +0.04). An interval [−0.03, 0.05] reaches the
+    ///   value at Mach 4 only: limited there. An interval [−0.1, 0.05]
+    ///   reaches the flown value too: not a limit of the table (the
+    ///   observations do not determine the shift). An interval
+    ///   [−0.1, 0.03] reaches the flown value only: the same.
+    /// - 0.2 at Mach 5 (zero at −0.08) and −0.1 at Mach 4 (zero at +0.04),
+    ///   neither flown. [−0.1, 0.05] reaches both: the lower end's, Mach
+    ///   5. [−0.03, 0.05]: Mach 4. [−0.1, 0.03]: Mach 5. [−0.03, 0.03]
+    ///   is inside the domain: no refusal of this kind.
+    #[test]
+    fn an_interval_is_limited_by_the_table_only_at_values_that_are_not_flown() {
+        let limited = |points: &[(f64, f64)], lower: f64, upper: f64| {
+            with_shift(points, |problem| {
+                let estimate = Estimate {
+                    value: 0.0,
+                    standard_error: 0.02,
+                    lower,
+                    upper,
+                };
+                match problem.interval_limited_by_table(0, &[estimate], &estimate) {
+                    Some(Error::CorrectionLimitedByTable {
+                        parameter: "centre of gravity shift",
+                        index: 0,
+                        mach,
+                        interval: true,
+                    }) => Some(mach),
+                    None => None,
+                    other => panic!("{other:?}"),
+                }
+            })
+        };
+        let mixed = [
+            (0.0, 3.0),
+            (1.9, 3.0),
+            (2.0, 0.2),
+            (2.1, 3.0),
+            (3.5, 3.0),
+            (4.0, -0.1),
+            (4.5, 3.0),
+            (5.0, 3.0),
+        ];
+        assert_eq!(limited(&mixed, -0.03, 0.05), Some(4.0));
+        assert_eq!(limited(&mixed, -0.1, 0.05), None);
+        assert_eq!(limited(&mixed, -0.1, 0.03), None);
+        let unflown = [(0.0, 3.0), (3.5, 3.0), (4.0, -0.1), (4.5, 3.0), (5.0, 0.2)];
+        assert_eq!(limited(&unflown, -0.1, 0.05), Some(5.0));
+        assert_eq!(limited(&unflown, -0.03, 0.05), Some(4.0));
+        assert_eq!(limited(&unflown, -0.1, 0.03), Some(5.0));
+        assert_eq!(limited(&unflown, -0.03, 0.03), None);
+    }
+
+    /// An estimate is refused for an end of the domain only if it is
+    /// itself there, each end with its own reason:
+    ///
+    /// - a scale factor at 10⁻¹⁰ or below: a coefficient of zero; at 10¹⁰
+    ///   or above: beyond any bound, which the reason says, without the
+    ///   words of a coefficient of zero and without the twist; anything
+    ///   between: no refusal;
+    /// - a shift of 10¹⁰ calibres or more, either way: beyond any bound;
+    /// - a shift that has taken a value of the table to zero. With 0.2 at
+    ///   Mach 5 (not flown) and C_Nα = 2.5 that is Δ = −0.08, where the
+    ///   value computed is some 10⁻¹⁷: the limit of the table at Mach 5.
+    ///   A shift 10⁻⁹ short of it leaves 2.5 × 10⁻⁹, more than 10⁻¹⁰ of
+    ///   0.2: no refusal. With 0.2 at Mach 2 (flown): a coefficient of
+    ///   zero.
+    #[test]
+    fn an_estimate_is_refused_for_an_end_of_the_domain_only_when_it_is_there() {
+        let shot = shot(spin());
+        let observations = [windage(200.0, 0.0), windage(400.0, 0.0)];
+        let configurations = [Configuration::new(&shot, &observations)];
+        let reason = |correction: usize, value: f64| {
+            let truing = Truing::new()
+                .with_lift_moment_correction(carriers()[correction].clone())
+                .with_earth_rotation_required(false);
+            let parameters = truing.parameters();
+            let problem = Problem::new(&truing, &parameters, &configurations).unwrap();
+            match problem.end_refusal(&[value]) {
+                Some(Error::ParametersNotIdentifiable {
+                    index: 0, reason, ..
+                }) => Some(reason),
+                None => None,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert!(REASON_UNBOUNDED.contains("beyond any bound"));
+        assert!(!REASON_UNBOUNDED.contains("zero") && !REASON_UNBOUNDED.contains("twist"));
+        assert!(REASON_EDGE.contains("to a coefficient of zero") && REASON_EDGE.contains("twist"));
+        assert!(!REASON_EDGE.contains("bound"));
+        for scale in [0, 1] {
+            assert_eq!(reason(scale, 1e-10), Some(REASON_EDGE));
+            assert_eq!(reason(scale, 0.0), Some(REASON_EDGE));
+            assert_eq!(reason(scale, 1e10), Some(REASON_UNBOUNDED));
+            for inside in [1.1e-10, 1e-3, 1.0, 76.0, 0.99e10] {
+                assert_eq!(reason(scale, inside), None);
+            }
+        }
+        assert_eq!(reason(2, 1e10), Some(REASON_UNBOUNDED));
+        assert_eq!(reason(2, -1e10), Some(REASON_UNBOUNDED));
+        for inside in [-1.19, -0.5, 0.0, 3.0, 0.99e10] {
+            assert_eq!(reason(2, inside), None);
+        }
+
+        let far = [(0.0, 3.0), (4.0, 3.0), (5.0, 0.2)];
+        let at = |points: &[(f64, f64)], shift: f64| {
+            with_shift(points, |problem| problem.end_refusal(&[shift]))
+        };
+        assert!(matches!(
+            at(&far, -0.08),
+            Some(Error::CorrectionLimitedByTable {
+                index: 0,
+                mach,
+                interval: false,
+                ..
+            }) if mach == 5.0
+        ));
+        assert_eq!(at(&far, -0.08 + 1e-9), None);
+        assert_eq!(at(&far, -0.05), None);
+        let flown = [(0.0, 3.0), (1.9, 3.0), (2.0, 0.2), (2.1, 3.0), (5.0, 3.0)];
+        assert!(matches!(
+            at(&flown, -0.08),
+            Some(Error::ParametersNotIdentifiable {
+                index: 0,
+                reason: REASON_EDGE,
+                ..
+            })
+        ));
     }
 
     /// The numerical derivatives of the new parameters do not depend on

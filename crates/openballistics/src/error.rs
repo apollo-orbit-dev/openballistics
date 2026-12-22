@@ -503,7 +503,7 @@ impl fmt::Display for Error {
                 };
                 write!(
                     f,
-                    "the fitted parameter {index} ({parameter}) cannot be determined from the observations: {what} the overturning moment coefficient to zero or through it at Mach {mach}, a Mach number outside the interval spanned by those of the shots at the muzzle and at the observation distances; the shift and its confidence interval must leave every value of the overturning moment table with its sign, over the whole table and not only over the Mach numbers flown; the domain of a scale factor (LiftMomentCorrection::LiftForceScale or LiftMomentCorrection::OverturningMomentScale) does not depend on the values of the table"
+                    "the fit of parameter {index} ({parameter}) is stopped by a value of the overturning moment table: {what} the overturning moment coefficient to zero or through it at Mach {mach}, a Mach number outside the interval spanned by those of the shots at the muzzle and at the observation distances; the shift and its confidence interval must leave every value of the overturning moment table with its sign, over the whole table and not only over the Mach numbers flown"
                 )
             }
             Self::FitNotConverged {

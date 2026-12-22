@@ -42,8 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reason names the hand of the twist and the sign convention); and when
   a correction of the overturning moment makes the projectile
   gyroscopically unstable at the step that stops the fit while it is
-  stable there without the correction (the reason adds that a factor on
-  the lift force table does not change the stability factor). A
+  stable there without the correction (the reason adds that the lift
+  force coefficient does not enter the stability factor). A fit that
+  only reaches its iteration limit returns `Error::FitNotConverged`. A
   projectile that is unstable with the correction at its neutral value
   as well is reported as `Error::GyroscopicallyUnstable`.
 - `Error::CorrectionLimitedByTable` (kind `CorrectionLimitedByTable` in

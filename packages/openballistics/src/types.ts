@@ -994,7 +994,8 @@ export interface TruingSettings {
  * stable: the two kinds on the overturning moment cannot carry a drift
  * below the fraction 1/S_g of the model's (S_g the gyroscopic stability
  * factor) and are refused there with a reason that says so, while
- * `liftForceScale` does not change the stability factor. It can make the
+ * the lift force coefficient does not enter the stability factor.
+ * `liftForceScale` can make the
  * drift smaller without limit and larger by some tens of times at most,
  * and the windage is proportional to the factor only while the factor
  * times h_L (of the order of 0.01 for a rifle bullet) is small. The choice is your

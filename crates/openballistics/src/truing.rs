@@ -324,19 +324,30 @@
 //!   zero, a shift that leaves every value of the overturning moment
 //!   table its sign, and a projectile that stays gyroscopically stable
 //!   where the model needs it to be; trial steps that leave it are
-//!   shortened like those that leave the domain of any model. The reason
-//!   given in the error is one of two:
-//!   - no correction of the table reproduces the observations: a factor
-//!     on the lift force table has been shortened to zero (below 10⁻¹⁰),
-//!     or a correction has grown without bound (beyond 10¹⁰). Observed
-//!     windages of the sign opposite to the drift of the model end here
-//!     with a factor on the lift force table. With a correction of the
+//!   shortened like those that leave the domain of any model. A
+//!   shortened step is ordinary on the way to a good fit and is no reason
+//!   for a refusal: one is given only when the estimate has itself
+//!   arrived at an end of the domain, when no step from the estimate
+//!   that stays inside the domain can be accepted, or when a difference
+//!   step of the Jacobian about the estimate leaves the domain. A fit
+//!   that only reaches the iteration limit returns
+//!   [`Error::FitNotConverged`], so with a limit below the default the
+//!   cases below can end that way first. The reason given in the error
+//!   is one of these:
+//!   - no correction of the table reproduces the observations: a scale
+//!     factor has arrived at zero (10⁻¹⁰ or below), or no step inside the
+//!     domain can be accepted and the steps are stopped at a coefficient
+//!     of zero; or, with a reason of its own, a correction has grown
+//!     beyond any bound (10¹⁰). Observed
+//!     windages of the sign opposite to the drift of the model end at
+//!     zero with a factor on the lift force table. With a correction of the
 //!     overturning moment they end at the limit of stability instead (a
 //!     larger moment coefficient makes the drift smaller, never
 //!     negative), and are recognised there by one linear step for the
 //!     factor on the drift that they ask for, which is not positive. In
 //!     both cases the reason names the hand of the twist and the sign of
-//!     windage (positive to the right), the first things to check;
+//!     windage (positive to the right), the first things to check (the
+//!     reason of a correction beyond any bound does not);
 //!   - the correction makes the projectile gyroscopically unstable
 //!     ([`Error::GyroscopicallyUnstable`] in a trial step). The drift goes
 //!     as 1/C_Mα and so does the gyroscopic stability factor S_g, so a
@@ -360,8 +371,8 @@
 //!     stops a fit of several parameters depends on the path of the
 //!     iteration, so the same observations can end in either of the two.
 //!
-//!     The reason also says that a factor on the lift force table does
-//!     not change the gyroscopic stability factor. That is a property of
+//!     The reason also says that the lift force coefficient does not
+//!     enter the gyroscopic stability factor. That is a property of
 //!     S_g (McCoy (10.85) has no lift force in it), not a statement that
 //!     a fit with that carrier succeeds: when other parameters are fitted
 //!     too, such a fit can meet the limit of stability through them (a
@@ -379,9 +390,10 @@
 //! proportional to it (windages 20 times the model's ask for a factor
 //! above 20). With the Magnus terms the maximum is near k h_L = 1 in the
 //! same way. A yaw of repose of that size is far outside the linear
-//! theory in any case. Observations beyond the reach of the carrier end
-//! as [`Error::FitNotConverged`]: the best fit is at the maximum, where
-//! the derivative with respect to the factor vanishes.
+//! theory in any case. Observations beyond the reach of the carrier give
+//! either a result with a very large χ² (the best fit is at the maximum,
+//! where the derivative with respect to the factor vanishes, and misses
+//! the observations) or [`Error::FitNotConverged`].
 //!
 //! A shift of the centre of gravity has one more refusal, with an error
 //! of its own, [`Error::CorrectionLimitedByTable`]. The domain of the
@@ -396,15 +408,15 @@
 //! and at the observation distances, with the parameters of the estimate.
 //! A Mach number that a projectile has only between two of those points
 //! and outside the interval they span (past the apex of a high-angle
-//! shot) is not counted as flown. The domain of a scale factor does not
-//! depend on the values of the table.
+//! shot) is not counted as flown. A scale factor has no condition on
+//! values of its table that are not flown.
 //!
 //! A shift driven toward a zero of a value that a shot does fly is
-//! refused too, in one of two ways that depend on where the iteration
-//! stands when it stops, and so on the iteration limit: with the first
-//! reason above if a trial step of its last iteration left the domain,
-//! and otherwise, when the steps have become too short to leave it
-//! without having converged, with [`Error::FitNotConverged`].
+//! refused too, in one of two ways: with the first reason above if the
+//! estimate arrives at that zero (the shifted value within 10⁻¹⁰ of the
+//! value itself) or no step inside the domain can be accepted, and
+//! otherwise, when the iteration limit is reached first, with
+//! [`Error::FitNotConverged`].
 //!
 //! A correction and a zero offset fitted to windages at one distance are
 //! refused by the condition number, as are any parameters the data cannot
