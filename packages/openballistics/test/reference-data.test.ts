@@ -724,6 +724,7 @@ describe("borrowed coefficients", () => {
     const origins = {
       borrowed: ["overturningMoment", "liftForce"],
       estimated: ["spinDamping", "magnusMoment", "magnusForce"],
+      fitted: [],
     };
     const expected = native["borrowedTrajectory"] as { [key: string]: Json };
     const points = trajectory(shot, [0, 100, 200, 300, 400, 500]).map((p) => ({
@@ -788,6 +789,7 @@ describe("borrowed coefficients", () => {
     expect(coefficientOrigins({ ...shot, projectile: { drag: { kind: "g7" }, ballisticCoefficient: { value: 150 } } })).toEqual({
       borrowed: [],
       estimated: [],
+      fitted: [],
     });
 
     // A table whose origin is left out is the caller's own, and the
@@ -798,7 +800,7 @@ describe("borrowed coefficients", () => {
       { ...shot, projectile: { ...shot.projectile, spin: { ...spin, liftForce: ownLift, overturningMoment: ownMoment } } },
       [0, 100, 200, 300, 400, 500],
     )[5]!;
-    expect(unmarked.coefficientOrigins).toEqual({ borrowed: [], estimated: origins.estimated });
+    expect(unmarked.coefficientOrigins).toEqual({ borrowed: [], estimated: origins.estimated, fitted: [] });
     expect(unmarked.windage).toBe(points[5]!.windage);
     expect(unmarked.height).toBe(points[5]!.height);
 

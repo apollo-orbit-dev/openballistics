@@ -1668,8 +1668,8 @@ projectile, atmosphere, wind, sight geometry and integrator, and
 coefficient table may carry an `origin` (absent for your own numbers), and
 every trajectory point, Monte Carlo result and error budget lists the
 coefficients whose table is borrowed or estimated in `coefficientOrigins`
-(and, under `fitted`, present only then, those whose table a fit has
-corrected; such a table carries `fitted: true`). An analysis takes its uncertain coefficient tables as
+(and, under `fitted`, those whose table a fit has corrected; the three
+lists are always present, and a fitted table carries `fitted: true`). An analysis takes its uncertain coefficient tables as
 `coefficientUncertainties` and its treatment of failed samples as
 `failedSamples`. `monteCarlo`
 takes a numeric seed for its ChaCha20 generator. The reference projectile

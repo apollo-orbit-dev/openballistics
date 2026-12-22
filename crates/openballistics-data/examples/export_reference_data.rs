@@ -533,6 +533,7 @@ fn origins_json(origins: CoefficientOrigins) -> Value {
     json!({
         "borrowed": origins.borrowed().map(kind_name).collect::<Vec<_>>(),
         "estimated": origins.estimated().map(kind_name).collect::<Vec<_>>(),
+        "fitted": origins.fitted().map(kind_name).collect::<Vec<_>>(),
     })
 }
 

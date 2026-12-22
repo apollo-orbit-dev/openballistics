@@ -232,7 +232,7 @@ pub struct TruingInput {
     #[serde(default)]
     pub crosswind_uncertainties: Option<Vec<Option<f64>>>,
     /// Whether a fit of the correction requires earth rotation on every
-    /// shot with a windage observation.
+    /// shot of the fit.
     #[serde(default)]
     pub earth_rotation_required: Option<bool>,
 }

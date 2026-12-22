@@ -942,8 +942,12 @@ export function aerodynamicJump(spin: SpinProperties, conditions: MuzzleConditio
  * `ParametersNotIdentifiable`, when the windages cannot separate the
  * correction from the zero offset (windages at one distance), when the
  * confidence interval of the correction reaches a coefficient of zero,
- * and when the estimate stops at the edge of what the tables or the
- * gyroscopic stability of the projectile allow. The cant, the twist, the moments of inertia, the spin
+ * when no correction of the table reproduces the windages (windages of
+ * the sign opposite to the model's drift: the message names the hand of
+ * the twist and the sign of windage, positive to the right), and when a
+ * correction of the overturning moment would make the projectile
+ * gyroscopically unstable (the message names `liftForceScale`, which can
+ * carry it). The cant, the twist, the moments of inertia, the spin
  * damping and the Magnus coefficients are taken as given.
  *
  * The result is plain numbers and carries no record of where the
@@ -1017,7 +1021,7 @@ function fittedCorrection(result: TruingResult): { correction: LiftMomentCorrect
  * The corrected table is the one with which the fit computed its last
  * trajectories. For a scale factor it has the points and the
  * interpolation of the carrier's table with every value multiplied by the
- * factor; for a shift of the centre of gravity it is C_Mα + Δ C_Nα on the
+ * factor (one multiplication each); for a shift of the centre of gravity it is C_Mα + Δ C_Nα on the
  * Mach interval that the two tables have in common. It keeps its
  * `origin`: a borrowed table is still borrowed and an estimated one still
  * estimated. It is marked `fitted: true` in addition, and the results
@@ -1033,9 +1037,12 @@ function fittedCorrection(result: TruingResult): { correction: LiftMomentCorrect
  * @param result - The result of {@link fitTruing} with a
  *   `liftMomentCorrection`.
  * @returns The corrected spin properties.
- * @throws {@link InvalidInputError} if no correction was fitted or `spin`
- *   lacks the carrier's table, and any error of building the corrected
- *   table.
+ * @throws {@link InvalidInputError} if no correction was fitted, if `spin`
+ *   lacks the carrier's table, or if the estimate of `result` is outside
+ *   the domain of the correction (a scale factor that is not finite and
+ *   positive, a shift that takes the overturning moment to zero or
+ *   through it; the result of a fit never is, a result that was stored
+ *   and altered may be), and any error of building the corrected table.
  */
 export function correctedSpinProperties(spin: SpinProperties, result: TruingResult): SpinProperties {
   const { correction, estimate } = fittedCorrection(result);

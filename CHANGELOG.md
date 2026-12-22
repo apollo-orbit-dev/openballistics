@@ -79,8 +79,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `overturningMomentScale`, `centerOfGravityShift`, `windageOffset` and
   `crosswind`; `priorResiduals` and `liftMomentCorrection` on the result;
   `expectedTruingPrecision`, `correctedSpinProperties` and
-  `truedCoefficientUncertainties`; `fitted` on a coefficient table and,
-  when a table is fitted, on `coefficientOrigins`.
+  `truedCoefficientUncertainties`; `fitted: true` on a coefficient table
+  that is fitted (optional on input, left out of a table that is not
+  fitted); and the list `fitted` on every `coefficientOrigins`, always
+  present next to `borrowed` and `estimated` and empty when no table is
+  fitted, so that `origins.fitted.includes(name)` needs no guard. A
+  result of `fitTruing` always has `priorResiduals` (empty without a
+  crosswind).
 - Examples `trued_spin_drift` (`openballistics-data`) and
   `trued-spin-drift` (TypeScript): a correction fitted to synthetic
   windages of an illustrative bullet with borrowed coefficients, with the

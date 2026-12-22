@@ -98,7 +98,7 @@ function normal(): number {
 function printOrigins(origins: CoefficientOrigins): void {
   console.log(`    borrowed:  ${origins.borrowed.join(", ") || "none"}`);
   console.log(`    estimated: ${origins.estimated.join(", ") || "none"}`);
-  console.log(`    fitted:    ${(origins.fitted ?? []).join(", ") || "none"}`);
+  console.log(`    fitted:    ${origins.fitted.join(", ") || "none"}`);
 }
 
 // ILLUSTRATIVE bullet, as in the `borrowed-coefficients` example.

@@ -1585,13 +1585,13 @@ fn coefficient_origins_cross_the_binding() {
         let object = serde_json::to_value(row).unwrap();
         assert_eq!(
             object["coefficientOrigins"],
-            serde_json::json!({ "borrowed": ["overturningMoment"], "estimated": ["spinDamping"] })
+            serde_json::json!({ "borrowed": ["overturningMoment"], "estimated": ["spinDamping"], "fitted": [] })
         );
         // Without marks the lists are present and empty.
         let object = serde_json::to_value(plain_row).unwrap();
         assert_eq!(
             object["coefficientOrigins"],
-            serde_json::json!({ "borrowed": [], "estimated": [] })
+            serde_json::json!({ "borrowed": [], "estimated": [], "fitted": [] })
         );
     }
 
@@ -1754,7 +1754,7 @@ fn the_origins_of_a_shot_are_those_of_its_rows() {
     let origins = serde_json::to_value(api::coefficient_origins(&input).unwrap()).unwrap();
     assert_eq!(
         origins,
-        serde_json::json!({ "borrowed": ["liftForce"], "estimated": [] })
+        serde_json::json!({ "borrowed": ["liftForce"], "estimated": [], "fitted": [] })
     );
     let rows = api::trajectory(&input, &[100.0]).unwrap();
     let row = rows.first().unwrap();
@@ -1769,7 +1769,7 @@ fn the_origins_of_a_shot_are_those_of_its_rows() {
     let plain: ShotInput = read(SPIN_SHOT).unwrap();
     assert_eq!(
         serde_json::to_value(api::coefficient_origins(&plain).unwrap()).unwrap(),
-        serde_json::json!({ "borrowed": [], "estimated": [] })
+        serde_json::json!({ "borrowed": [], "estimated": [], "fitted": [] })
     );
 }
 
@@ -1938,11 +1938,12 @@ fn spin_drift_truing_crosses_the_binding() {
         serde_json::to_value(api::coefficient_origins(&input).unwrap()).unwrap(),
         serde_json::json!({ "borrowed": ["liftForce"], "estimated": [], "fitted": ["liftForce"] })
     );
-    // A table without the key is not fitted, and its record has no list.
+    // A table without the key is not fitted, and the list of its record is
+    // empty.
     let plain: ShotInput = read(&nominal).unwrap();
     assert_eq!(
         serde_json::to_value(api::coefficient_origins(&plain).unwrap()).unwrap(),
-        serde_json::json!({ "borrowed": ["liftForce"], "estimated": [] })
+        serde_json::json!({ "borrowed": ["liftForce"], "estimated": [], "fitted": [] })
     );
 
     // The uncertainty of the corrected table, as the core gives it.

@@ -160,19 +160,14 @@ fn points(table: &[TrajectoryPoint]) -> Value {
     )
 }
 
-/// The coefficients whose table is borrowed and those whose table is
-/// estimated.
+/// The coefficients whose table is borrowed, those whose table is
+/// estimated and those whose table is fitted.
 fn origins_json(origins: CoefficientOrigins) -> Value {
-    let mut object = json!({
+    json!({
         "borrowed": origins.borrowed().map(coefficient_name).collect::<Vec<_>>(),
         "estimated": origins.estimated().map(coefficient_name).collect::<Vec<_>>(),
-    });
-    // Present only when a table is fitted.
-    let fitted: Vec<_> = origins.fitted().map(coefficient_name).collect();
-    if let (false, Some(map)) = (fitted.is_empty(), object.as_object_mut()) {
-        map.insert("fitted".into(), json!(fitted));
-    }
-    object
+        "fitted": origins.fitted().map(coefficient_name).collect::<Vec<_>>(),
+    })
 }
 
 fn meters(step: f64, count: u32) -> Vec<Length> {

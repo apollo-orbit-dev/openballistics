@@ -1050,7 +1050,7 @@ describe("agreement with the native build", () => {
       overturningMoment: CoefficientTable;
       spinDamping: CoefficientTable;
     };
-    const origins = { borrowed: ["overturningMoment", "liftForce"], estimated: ["spinDamping", "magnusForce"] };
+    const origins = { borrowed: ["overturningMoment", "liftForce"], estimated: ["spinDamping", "magnusForce"], fitted: [] };
     for (const point of result.trajectory) expect(point.coefficientOrigins).toEqual(origins);
     expect(result.monteCarlo.coefficientOrigins).toEqual(origins);
     expect(result.errorBudget.coefficientOrigins).toEqual(origins);
@@ -1077,12 +1077,12 @@ describe("agreement with the native build", () => {
     });
     // Tables of the caller's own: both lists empty, on every result.
     for (const point of trajectory(modifiedShot("classical"), [100])) {
-      expect(point.coefficientOrigins).toEqual({ borrowed: [], estimated: [] });
+      expect(point.coefficientOrigins).toEqual({ borrowed: [], estimated: [], fitted: [] });
     }
     for (const point of trajectory(rifle, [100])) {
-      expect(point.coefficientOrigins).toEqual({ borrowed: [], estimated: [] });
+      expect(point.coefficientOrigins).toEqual({ borrowed: [], estimated: [], fitted: [] });
     }
-    expect(errorBudget(coefficientAnalysis).coefficientOrigins).toEqual({ borrowed: [], estimated: [] });
+    expect(errorBudget(coefficientAnalysis).coefficientOrigins).toEqual({ borrowed: [], estimated: [], fitted: [] });
   });
 
   it("covers every scenario of the native reference", () => {

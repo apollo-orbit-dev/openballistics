@@ -33,10 +33,10 @@ use crate::input::OriginValue;
 
 /// Which coefficient tables behind a result are not the caller's own
 /// numbers: an object with the lists `borrowed` and `estimated` of
-/// coefficient names. Both lists are always present, and empty when every
-/// table is the caller's own. A third list, `fitted`, names the
-/// coefficients whose table a fit to observations has corrected; it is
-/// left out when there is none.
+/// coefficient names, and the list `fitted` of the coefficients whose
+/// table a fit to observations has corrected. The three lists are always
+/// present, and empty when every table is the caller's own and none is
+/// fitted.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CoefficientOriginsOutput(pub CoefficientOrigins);
 
@@ -51,14 +51,10 @@ impl Serialize for CoefficientOriginsOutput {
                 })
                 .collect::<Result<Vec<_>, _>>()
         };
-        let fitted = names(&mut self.0.fitted())?;
-        let fields = if fitted.is_empty() { 2 } else { 3 };
-        let mut object = serializer.serialize_struct("CoefficientOrigins", fields)?;
+        let mut object = serializer.serialize_struct("CoefficientOrigins", 3)?;
         object.serialize_field("borrowed", &names(&mut self.0.borrowed())?)?;
         object.serialize_field("estimated", &names(&mut self.0.estimated())?)?;
-        if !fitted.is_empty() {
-            object.serialize_field("fitted", &fitted)?;
-        }
+        object.serialize_field("fitted", &names(&mut self.0.fitted())?)?;
         object.end()
     }
 }

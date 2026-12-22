@@ -196,13 +196,54 @@ describe("truing the lift-to-moment ratio", () => {
     refused(() => truedCoefficientUncertainties(plain), "InvalidInput");
   });
 
+  it("does not apply a correction outside its domain", () => {
+    // A result that was stored and altered, or built by hand: a scale
+    // factor must be finite and positive, and a shift must leave the
+    // overturning moment its sign (3 + 2.5 Δ > 0 for these tables).
+    const truth = shotWith({ ...spin, liftForce: scaled(borrowedLift, 1.2) });
+    const observations = windages(truth, 1e-3);
+    const withValue = (fit: ReturnType<typeof fitTruing>, value: number): ReturnType<typeof fitTruing> => ({
+      ...fit,
+      estimates: [{ ...fit.estimates[0]!, value }, ...fit.estimates.slice(1)],
+    });
+    const invalid = (fit: ReturnType<typeof fitTruing>, value: number): void => {
+      let thrown: unknown;
+      try {
+        correctedSpinProperties(spin, withValue(fit, value));
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown, `value ${value}`).toBeInstanceOf(InvalidInputError);
+      expect((thrown as InvalidInputError).kind).toBe("InvalidParameter");
+      expect((thrown as Error).message).toContain("expected");
+    };
+    const lift = fitTruing([{ shot, observations }], liftScale);
+    const moment = fitTruing([{ shot, observations }], {
+      liftMomentCorrection: { kind: "overturningMomentScale" },
+      earthRotationRequired: false,
+    });
+    const shift = fitTruing([{ shot, observations }], {
+      liftMomentCorrection: { kind: "centerOfGravityShift", normalForce: constant(2.5) },
+      earthRotationRequired: false,
+    });
+    for (const fit of [lift, moment]) {
+      for (const value of [0, -1, -1e-300]) invalid(fit, value);
+      expect(correctedSpinProperties(spin, withValue(fit, 0.5))).toBeDefined();
+    }
+    for (const value of [-1.2, -2, -1e6]) invalid(shift, value);
+    const shifted = correctedSpinProperties(spin, withValue(shift, -1));
+    expect(shifted.overturningMoment!.points.map(([, value]) => value)).toEqual([0.5, 0.5]);
+    expect(shifted.overturningMoment!.fitted).toBe(true);
+  });
+
   it("keeps the origin of a corrected table and marks it fitted", () => {
     const truth = shotWith({ ...spin, liftForce: scaled(borrowedLift, 1.2) });
     const fit = fitTruing([{ shot, observations: windages(truth, 1e-3) }], liftScale);
     const factor = fit.estimates[0]!.value;
     const corrected = correctedSpinProperties(spin, fit);
     expect(corrected.liftForce).toEqual({
-      points: borrowedLift.points.map(([mach, value]) => [mach, value * (1 + (factor - 1))]),
+      // One multiplication per value: the correctly rounded product.
+      points: borrowedLift.points.map(([mach, value]) => [mach, value * factor]),
       interpolation: "linear",
       origin: { kind: "borrowed", reference: "Reference A" },
       fitted: true,
@@ -253,9 +294,9 @@ describe("truing the lift-to-moment ratio", () => {
 
   it("reads a table without the mark as not fitted", () => {
     // Input written before the mark existed has no `fitted` key.
-    expect(coefficientOrigins(shot)).toEqual({ borrowed: ["liftForce"], estimated: [] });
+    expect(coefficientOrigins(shot)).toEqual({ borrowed: ["liftForce"], estimated: [], fitted: [] });
     const unmarked = shotWith({ ...spin, liftForce: { ...borrowedLift, fitted: false } });
-    expect(coefficientOrigins(unmarked)).toEqual({ borrowed: ["liftForce"], estimated: [] });
+    expect(coefficientOrigins(unmarked)).toEqual({ borrowed: ["liftForce"], estimated: [], fitted: [] });
     // The mark passes through the functions that form a table from two.
     const marked = { ...borrowedLift, fitted: true };
     expect(normalForceTable(marked, constant(0.3), "linear").fitted).toBe(true);

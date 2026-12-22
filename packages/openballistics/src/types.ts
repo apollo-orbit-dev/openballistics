@@ -169,9 +169,10 @@ export type CoefficientOrigin =
  * it. Experimental.
  *
  * `fitted` lists the coefficients whose table a fit to observations has
- * corrected ({@link correctedSpinProperties}). It is present only when
- * there is such a table, and a coefficient listed there is also listed as
- * borrowed or estimated if its table was.
+ * corrected ({@link correctedSpinProperties}). It is always present too,
+ * and empty when no table is fitted, so `origins.fitted.includes(name)`
+ * needs no guard. A coefficient listed there is also listed as borrowed
+ * or estimated if its table was.
  *
  * Three results carry it: {@link TrajectoryPoint},
  * {@link MonteCarloResult} and {@link ErrorBudget}. Results that are plain
@@ -185,9 +186,9 @@ export interface CoefficientOrigins {
   readonly estimated: readonly CoefficientName[];
   /**
    * The coefficients whose table a fit to observations has corrected;
-   * absent when there is none.
+   * empty when there is none.
    */
-  readonly fitted?: readonly CoefficientName[];
+  readonly fitted: readonly CoefficientName[];
 }
 
 /**
@@ -989,23 +990,31 @@ export interface TruingSettings {
  * C_Mα, of the position of the centre of gravity, of the axial moment of
  * inertia, of the twist rate or of the spin damping. The three kinds are
  * three ways to carry that one factor and fit the same observations
- * equally well. The choice is your statement of which table is believed
+ * equally well as long as the corrected projectile stays gyroscopically
+ * stable: the two kinds on the overturning moment cannot carry a drift
+ * below the fraction 1/S_g of the model's (S_g the gyroscopic stability
+ * factor) and are refused there with a reason that says so, while
+ * `liftForceScale` carries a correction of any size. The choice is your
+ * statement of which table is believed
  * to be in error, not something the fit finds, and it decides what the
  * corrected projectile predicts wherever one of the two tables is read
  * alone (the gyroscopic stability factor, for example). Only one can be
  * selected, because no observation of this kind separates two of them.
  *
  * - `liftForceScale`: the lift force table is multiplied by a fitted
- *   factor (start 1).
+ *   positive factor (start 1).
  * - `overturningMomentScale`: the overturning moment table is multiplied
  *   by a fitted factor (start 1). The windage changes nearly as 1 over the
  *   factor, so its linearised interval is only indicative when wide.
+ *   The yaw term of the overturning moment, a table of its own, is not
+ *   scaled.
  * - `centerOfGravityShift`: the overturning moment becomes
  *   C_Mα + Δ C_Nα with a fitted shift Δ of the centre of gravity, in
  *   calibres toward the tail (start 0), as
  *   {@link transferMomentCoefficient} does it, with `normalForce` the
  *   normal force coefficient table ({@link normalForceTable}). Only the
- *   overturning moment is changed.
+ *   zero-yaw overturning moment is changed, and the shift must leave
+ *   every value of the table its sign.
  *
  * The reported standard error is conditional on that choice and on the
  * twist, the moments of inertia, the spin damping, the Magnus
