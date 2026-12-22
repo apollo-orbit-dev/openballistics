@@ -1809,13 +1809,13 @@ fn binomial_band(n: u64, p: f64) -> (u64, u64) {
 const COVERAGE_SIGMA: f64 = 2e-3;
 const COVERAGE_WIND_SIGMA: f64 = 0.03;
 
-/// 200 independent data sets: windages at eight ranges with normal errors
+/// 400 independent data sets: windages at eight ranges with normal errors
 /// of 2 mm, from a truth with the factor 1.15, a zero offset of 0.08 mrad
 /// and, with known uncertainties, a crosswind drawn anew for each data set
 /// from N(0, (0.03 m/s)²). The fit knows the crosswind only as
 /// 0 ± 0.03 m/s.
 /// The number of 95 % intervals that cover the truth must lie in the exact
-/// binomial 99.9 % band for p = 0.95, n = 200, for the factor and for the
+/// binomial 99.9 % band for p = 0.95, n = 400, for the factor and for the
 /// zero offset. The windage is linear in the three parameters (in the
 /// factor to the order h_L²), where the intervals are exact.
 ///
