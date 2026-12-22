@@ -1137,8 +1137,8 @@ fn containment_next_to_a_point_perpendicular_to_the_axis() {
     // fits if its radius is just under the nose's radius there,
     // √(x (2R − x)) = 2.2e-5, and is refused if just over. The margins
     // (1e-6 of that radius) are far above the nesting tolerance (1e-12 of
-    // the largest radius) and far below what the cancelling formula for
-    // the radius used to get wrong there (1e-8).
+    // the largest radius), so the verdict rests on the radius next to the
+    // tip being right to well within 1e-6.
     let radius = 0.5;
     let body = || {
         Body::new(

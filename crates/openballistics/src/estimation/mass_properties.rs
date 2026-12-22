@@ -69,9 +69,9 @@
 //! # Limits
 //!
 //! The results are those of the shape and densities given, to the accuracy
-//! stated above, and no better than those inputs: a homogeneous body is only an approximation of a jacketed
-//! bullet, and a drawing rarely shows the jacket thickness or the core's
-//! exact shape. Bodies that are not axisymmetric are not represented.
+//! stated above, and no better than those inputs: a homogeneous body is
+//! only an approximation of a jacketed bullet, and a drawing rarely shows
+//! the jacket thickness or the core's exact shape. Bodies that are not axisymmetric are not represented.
 //!
 //! Results are approximate simulations. Verify them independently before
 //! any real-world use.
@@ -110,11 +110,11 @@ const QUADRATURE_POINTS: usize = 10;
 /// products of f = y_c + s R cos θ and x − c = (x_c − c) + R sin θ, so
 /// Σ|c_k| can exceed the integral by powers of R/r (r the radius of the
 /// body on the panel) when the centre is far from the axis. That ratio is
-/// bounded on a full panel by geometry alone: across a panel of width h
-/// the radius f changes by R |cos θ₁ − cos θ₂|, which is at least
-/// R (1 − cos(h/2)) (the least change is for a panel centred on θ = 0), so
-/// the larger of the panel's end radii is at least R (1 − cos(π/16)) =
-/// R/52 for h = π/8. With R/r ≤ 52 the factor Σ|c_k|/∫ is at most of the
+/// bounded on a full panel by geometry alone: on a panel of width h the
+/// radius f varies by at least R (1 − cos(h/2)) between its extremes (the
+/// least variation is for a panel centred on θ = 0, between either end
+/// and the middle), and f is never negative, so the largest radius on the
+/// panel is at least R (1 − cos(π/16)) = R/52 for h = π/8. With R/r ≤ 52 the factor Σ|c_k|/∫ is at most of the
 /// order 52⁵ ≈ 4e8 for the fifth-degree integrands, and the relative
 /// truncation error at most of the order 1.63e-25 · 4e8 < 1e-16. That
 /// bound is not approached: it needs a full panel whose radius is R/52
@@ -353,13 +353,16 @@ impl Piece {
     /// exactly as given.
     ///
     /// On an arc the radius is found from the nearer end point by a form
-    /// without cancellation, so it is accurate to rounding everywhere,
-    /// including next to a point where the arc is perpendicular to the
-    /// axis (where f = √(t (2R − t)) in the distance t from that point is
-    /// well conditioned in t). What remains is the conditioning of the
-    /// description itself: there the radius varies as the square root of
-    /// the distance, so a relative error ε in t (not in x) changes it by
-    /// ε/2.
+    /// without cancellation, so its absolute error is a few rounding
+    /// errors of the arc radius R everywhere. Next to an end where the arc
+    /// is exactly perpendicular to the axis that is also a rounding-level
+    /// relative error (f = √(t (2R − t)) in the distance t from that point
+    /// is well conditioned in t). An end within 8 ε π/2 of perpendicular
+    /// is taken as exactly perpendicular, which moves the radius by at
+    /// most 2.8e-15 R; for an end that is nearly but not exactly
+    /// perpendicular, the radius very close to it is therefore known only
+    /// to that absolute accuracy. That is the conditioning of the
+    /// description itself (two points and a radius), not of the formula.
     #[allow(clippy::float_cmp)]
     fn radius_at(&self, x: f64) -> f64 {
         if x == self.xa {
@@ -1168,9 +1171,10 @@ impl Profile {
     /// [`radius_ahead_of`](Self::radius_ahead_of) returns the nose side.
     /// Away from a step the two are the same.
     ///
-    /// On an arc the value is accurate to rounding, including next to a
-    /// point where the arc is perpendicular to the axis (the tip of a
-    /// hemispherical nose).
+    /// On an arc the absolute error is a few rounding errors of the arc
+    /// radius. Next to a point where the arc is exactly perpendicular to
+    /// the axis (the tip of a hemispherical nose) the relative error is at
+    /// rounding level too.
     #[must_use]
     pub fn radius_at(&self, x: Length) -> Option<Length> {
         let x = x.meters();
