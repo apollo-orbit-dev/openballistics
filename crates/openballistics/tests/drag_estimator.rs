@@ -555,3 +555,36 @@ fn zero_length_boattail_with_cylinder_base_means_none() {
         Err(Error::InvalidParameter { .. })
     ));
 }
+
+/// The boattail angle is the angle of the frustum: a radius falling by a
+/// quarter of a calibre over a quarter of a calibre is 45 degrees, by half
+/// that over the same length atan(1/2); a flare has the opposite sign and
+/// a body without a boattail has no angle.
+#[test]
+fn boattail_angle_is_that_of_the_frustum() {
+    let body = || {
+        ProjectileGeometry::new(
+            Length::from_millimeters(7.82),
+            4.0,
+            2.0,
+            1.0,
+            BoundaryLayer::LaminarTurbulent,
+        )
+        .unwrap()
+    };
+    assert_eq!(body().boattail_angle(), None);
+    let degrees = |length: f64, base: f64| {
+        body()
+            .with_boattail(length, base)
+            .unwrap()
+            .boattail_angle()
+            .unwrap()
+            .degrees()
+    };
+    assert!((degrees(0.25, 0.5) - 45.0).abs() <= 1e-13);
+    assert!((degrees(0.25, 1.5) + 45.0).abs() <= 1e-13);
+    assert!((degrees(0.25, 0.75).to_radians() - 0.5_f64.atan()).abs() <= 1e-15);
+    // A base diameter of 1 − 2 L tan 9° on a boattail of L calibres.
+    let base = 1.0 - 2.0 * 0.78 * 9.0_f64.to_radians().tan();
+    assert!((degrees(0.78, base) - 9.0).abs() <= 1e-13);
+}

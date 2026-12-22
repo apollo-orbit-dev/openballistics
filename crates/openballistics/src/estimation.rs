@@ -122,7 +122,7 @@ pub use self::mass_properties::{
 };
 use crate::drag::{DragTable, Interpolation};
 use crate::error::Error;
-use crate::units::Length;
+use crate::units::{Angle, Length};
 
 /// The 24 Mach numbers at which the report's program evaluates the drag
 /// coefficient (the `DATA` statement of the listing, ARBRL-TR-02293,
@@ -434,6 +434,20 @@ impl ProjectileGeometry {
     #[must_use]
     pub fn base_diameter(&self) -> f64 {
         self.base_diameter
+    }
+
+    /// The angle between the cylinder and the surface of the conical
+    /// boattail, atan((1 − d_B)/(2 L_BT)): the radius falls by (1 − d_B)/2
+    /// calibre over the length L_BT. Positive for a boattail, negative for
+    /// a flare, and `None` for a body without either (L_BT = 0).
+    #[must_use]
+    pub fn boattail_angle(&self) -> Option<Angle> {
+        (self.boattail_length > 0.0).then(|| {
+            Angle::from_radians(libm::atan2(
+                0.5 * (1.0 - self.base_diameter),
+                self.boattail_length,
+            ))
+        })
     }
 
     /// The meplat diameter d_M, calibres.

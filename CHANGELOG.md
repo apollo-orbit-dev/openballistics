@@ -45,6 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   absent), and
   `PhysicalCharacteristics::center_of_gravity_from_nose_calibers` the
   centre of gravity measured from the nose tip.
+- `estimation::ProjectileGeometry::boattail_angle`: the angle between
+  the cylinder and the surface of the conical boattail (negative for a
+  flare, absent without either).
 
 ### Changed
 
