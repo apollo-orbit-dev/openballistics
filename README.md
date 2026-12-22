@@ -655,8 +655,12 @@ millionth of a Mach number is missed by 0.009. A linear lift table
 reproduces the same drag to rounding.
 
 Where the projectile's drag steps inside the table, at a velocity band
-bound or at a zone limit of the Ingalls or small-sphere law, the lift
-steps with it. The table then holds both sides of the step and is given
+bound between different ballistic coefficients or at a zone limit of the
+Ingalls or small-sphere law, the lift steps with it. (Two rules decide the
+details: drag coefficients at two neighbouring `f64` Mach numbers that
+differ by more than rounding are a step, and a table that is not linear
+leaves out a Mach number closer than 1.5e-11 to the one before it; the API
+documentation of `lift_force_table` gives the figures.) The table then holds both sides of the step and is given
 with linear interpolation only; the monotone cubic rule, which would bend
 the table beside the step, is refused with `Error::Moore72LiftForceStep`.
 The library sees only the steps a drag model reports: a custom `DragModel`

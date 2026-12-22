@@ -79,7 +79,9 @@ pub trait DragModel {
     /// as
     /// [`Moore72Estimate::lift_force_table`](crate::estimation::moore72::Moore72Estimate::lift_force_table),
     /// which takes the model's value at these Mach numbers and
-    /// interpolates between them.
+    /// interpolates between them (a table that is not interpolated
+    /// linearly leaves out one that is less than 2⁻³⁶ above the one
+    /// before it).
     ///
     /// # What a custom model must report
     ///

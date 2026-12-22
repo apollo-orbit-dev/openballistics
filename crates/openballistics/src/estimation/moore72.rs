@@ -529,9 +529,11 @@ pub const MACH_NUMBERS: [f64; 1162] = mach_numbers();
 /// d ln C_D / d ln M in units of `f64::EPSILON` (14 for a drag
 /// coefficient that doubles over 5 % of Mach number). 64 allows for
 /// both.
-/// A real step is larger by many orders of magnitude (the smallest in
-/// this library, of the small-sphere law, is 3.5e-7); one below this
-/// limit would be 1.5e-14 of the drag coefficient.
+/// A real step is larger by many orders of magnitude: the smallest in
+/// this library, of the small-sphere law at Mach 0.66, is 3.5e-7 in the
+/// drag coefficient, which is 6.6e-7 of its value. One below this limit
+/// would be at most 1.5e-14 of the drag coefficient; it is treated as
+/// continuous.
 const STEP_ROUNDING: f64 = 64.0;
 
 /// The least distance in Mach number, 2⁻³⁶ (about 1.5e-11), between
@@ -2241,8 +2243,23 @@ impl Moore72Estimate {
     /// projectile's drag by that times its form factor) and of
     /// [`SmallSphereDrag`](crate::drag::SmallSphereDrag), and two
     /// neighbouring points of a drag table with different values. Mach
-    /// numbers that are merely close, and a band bound between equal
-    /// ballistic coefficients, are not steps.
+    /// numbers that are merely close are not steps.
+    ///
+    /// The exact condition: the two drag coefficients differ by more
+    /// than 64 × `f64::EPSILON` (1.4e-14) times the larger of them. A
+    /// step smaller than that is treated as continuous. A continuous
+    /// drag changes across two neighbouring Mach numbers by its
+    /// logarithmic slope |d ln C_D / d ln M| times at most one
+    /// `f64::EPSILON` of its value, plus rounding, so a band bound
+    /// between equal ballistic coefficients is not a step as long as
+    /// that slope is below roughly 60 there. A continuous drag steeper
+    /// than that at a band bound, or at two neighbouring Mach numbers it
+    /// states itself, is taken for a step and refused for a rule other
+    /// than `Linear`; `Linear` still gives the table. No drag function
+    /// of this library comes near: the largest logarithmic slope is
+    /// 16.3, of G7 at Mach 0.96 (G2 13.2, G8 11.3, G5 7.1, G6 5.6, G1
+    /// 3.9, Ingalls 3.0 and the small-sphere law 1.2 between their
+    /// steps).
     ///
     /// A table with a step is given with [`Interpolation::Linear`] only,
     /// which treats each side of a step as its own piece. Any other rule
@@ -2281,12 +2298,32 @@ impl Moore72Estimate {
     /// ([`DragModel::mach_nodes`]: the points of a drag table, the zone
     /// limits of a law given by zones); and both sides of every band
     /// bound. Equal Mach numbers are held once; close ones are all held.
-    /// (With a rule other than `Linear`, a Mach number less than 2⁻³⁶,
-    /// 1.5e-11, above the one before it is left out, because the slopes
-    /// such a rule forms from so short an interval would be rounding
-    /// noise. That moves a change of piece of the drag by less than
-    /// 1.5e-11, and changes the drag there by less than 1.5e-11 times
-    /// the change of its slope.)
+    /// With a rule other than `Linear`, a Mach number less than 2⁻³⁶,
+    /// 1.5e-11, above the one before it is left out (the two ends of the
+    /// table never are), because the slopes such a rule forms from so
+    /// short an interval would be rounding noise. That moves a change of
+    /// piece of the drag by less than 1.5e-11, and changes the drag there
+    /// by less than 1.5e-11 times the change of its slope.
+    ///
+    /// A close Mach number that is kept changes a `MonotoneCubic` table
+    /// beside it, by a property of that rule on unequal intervals and
+    /// not by rounding. The rule's slope at a point is the harmonic mean
+    /// of the two secants beside it with the weights 2h₂ + h₁ and
+    /// h₂ + 2h₁ of the interval lengths h₁ and h₂. With h₁ = h₂ = h the
+    /// secants f′ ∓ f″h/2 give f′ to second order in h. With one
+    /// interval much shorter than the other (length h), its secant is
+    /// f′ and the weights tend to 2 and 1 in its favour, which gives
+    /// f′ ± f″h/6: an error of the first order. A slope error δ at one
+    /// end moves a cubic Hermite piece of length h by at most 4hδ/27,
+    /// so the interval of length h beside a close pair moves by about
+    /// 2f″h²/81, f″h²/40. Measured for this body's normal-force slope
+    /// with a point 5e-10 beside a Mach number of the grid
+    /// (h = 0.00125): 2e-9 at Mach 0.3, 2.2e-7 at 0.5, 1.5e-6 at 0.85
+    /// and 7.6e-7 at 0.95, each within a few percent to a third of
+    /// 2f″h²/81; a drag curve with more curvature there moves by more
+    /// in proportion. The figures below include it wherever a drag
+    /// model's Mach number falls close to another. A `Linear` table has
+    /// no such effect.
     ///
     /// **The guarantee:** at each Mach number of the table, its value is
     /// exactly [`coefficients_at`]'s normal-force slope less
@@ -2513,13 +2550,23 @@ impl Moore72Estimate {
             // a change of piece of the drag by less than 2⁻³⁶, which
             // changes the drag there by less than the change of its
             // slope times 1.5e-11.
+            //
+            // The 3e-8 is rounding noise only. A close point that is kept
+            // also changes the slope the rule gives at it by about
+            // f″h/6 (the harmonic mean on two very unequal intervals
+            // is first-order), which moves the neighbouring interval by
+            // about f″h²/40; see the documentation of this function.
             for (index, &(mach, _, lift)) in values.iter().enumerate() {
                 let close = points
                     .last()
                     .is_some_and(|&(kept, _)| mach - kept < CUBIC_NODE_SEPARATION);
                 if close && index + 1 == values.len() {
-                    // The upper end of the table is always a point.
-                    points.pop();
+                    // The two ends of the table are always points: the
+                    // upper end takes the place of the close point
+                    // before it, unless that is the lower end.
+                    if points.len() > 1 {
+                        points.pop();
+                    }
                     points.push((mach, lift));
                 } else if !close {
                     points.push((mach, lift));

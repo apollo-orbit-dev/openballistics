@@ -728,7 +728,12 @@ export function moore72CoefficientsAt(geometry: Moore72Geometry, mach: number): 
  * table holds both sides, and only `interpolation: "linear"` is accepted:
  * the default `"monotoneCubic"` would bend the table beside the step and
  * is refused with an {@link InvalidInputError} of kind
- * `Moore72LiftForceStep`.
+ * `Moore72LiftForceStep`. Two rules decide the details: drag
+ * coefficients at two neighbouring floating-point Mach numbers that
+ * differ by more than rounding (64 units in the last place) are a step,
+ * and a table that is not `"linear"` leaves out a Mach number closer than
+ * 1.5e-11 to the one before it. The Rust API documentation of
+ * `Moore72Estimate::lift_force_table` gives the figures.
  *
  * @param geometry - The body.
  * @param coefficient - The coefficient to tabulate.

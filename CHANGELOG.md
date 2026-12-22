@@ -23,9 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the projectile's own drag coefficient, taken from the `Projectile` as
   its trajectory takes it) and `apply_to` give tables for the spin
   properties of a `Projectile`. A lift table in which the projectile's
-  drag steps (at a velocity band bound of the ballistic coefficient, or at
-  a zone limit of the Ingalls or small-sphere law) accepts only linear
-  interpolation; any other rule is refused with the new
+  drag steps (at a velocity band bound between different ballistic
+  coefficients, or at a zone limit of the Ingalls or small-sphere law)
+  accepts only linear interpolation. A step is a difference of more than
+  rounding between the drag at two neighbouring `f64` Mach numbers, and a
+  table that is not linear leaves out a Mach number closer than 1.5e-11
+  to the one before it (figures in the documentation of
+  `lift_force_table`); any other rule is refused with the new
   `Error::Moore72LiftForceStep`, and velocity bands without a speed of
   sound with the new `Error::Moore72SpeedOfSoundMissing`. Bodies outside
   the offered class are refused with the

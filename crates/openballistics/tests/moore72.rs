@@ -2088,6 +2088,37 @@ fn a_step_of_the_drag_is_two_neighbouring_mach_numbers_with_different_drag() {
 }
 
 #[test]
+fn a_lift_table_always_has_the_two_ends_of_its_range() {
+    // A drag model defined over a sliver of Mach number, narrower than,
+    // equal to and wider than the least spacing of a cubic table
+    // (2⁻³⁶): both rules give the table of its two ends.
+    let g = bullet();
+    let estimate = estimate_coefficients(&g);
+    for width in [1e-12, 1.0 / 68_719_476_736.0, 1e-10] {
+        let (low, high) = (0.7, 0.7 + width);
+        let projectile = own_curve_projectile(
+            DragTable::with_interpolation(&[(low, 0.2), (high, 0.2)], Interpolation::Linear)
+                .unwrap(),
+            bullet_spin(),
+        );
+        for interpolation in [Interpolation::Linear, Interpolation::MonotoneCubic] {
+            let table = estimate
+                .lift_force_table(&projectile, None, interpolation)
+                .unwrap();
+            let points: Vec<(f64, f64)> = table.points().collect();
+            assert_eq!(points.len(), 2, "{width:e} {interpolation:?}");
+            for (&(mach, value), end) in points.iter().zip([low, high]) {
+                assert_eq!(mach, end);
+                assert_eq!(
+                    value,
+                    coefficients_at(&g, end).unwrap().normal_force_slope - 0.2
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_corrected_drag_model_changes_piece_at_its_base_points_and_knots() {
     let g = bullet();
     let estimate = estimate_coefficients(&g);
