@@ -186,13 +186,43 @@ console.log(
   `  one degree of cant, sights set for 800 m, moves it ${(1000 * Math.abs(cantEffect)).toFixed(1).padStart(5)} mm`,
 );
 
+// What the windage cannot see: a factor common to both tables. With the
+// classical yaw of repose the two enter through their ratio alone. With
+// the other two forms the Magnus terms, which are divided by the
+// overturning moment, make a difference of second order.
+const common = 1.1;
+const scaled = (points: readonly (readonly [number, number])[]) =>
+  // The borrowed tables are straight lines between measured nodes.
+  ({ points: points.map(([mach, value]) => [mach, common * value] as const), interpolation: "linear" }) as const;
+const both: SpinProperties = {
+  ...spin,
+  liftForce: scaled(borrowed.liftForce.points),
+  overturningMoment: scaled(borrowed.overturningMoment.points),
+};
+console.log(`\nA factor of ${common.toFixed(2)} on both C_La and C_Ma changes the spin drift, in parts in 10^4,`);
+console.log("at 100 m and at 800 m (the windage determines their ratio, not this):");
+for (const [name, yawOfRepose] of [
+  ["Lieske-Reiter yaw of repose", "lieskeReiter"],
+  ["Bradley                    ", "bradley"],
+  ["classical                  ", "classical"],
+] as const) {
+  const model = { kind: "modifiedPointMass", yawOfRepose } as const;
+  const before: Shot = { ...withoutRotation(spin), model };
+  const after: Shot = { ...withoutRotation(both), model };
+  const parts = [100, 800].map((distance) => {
+    const change = 1e4 * (windageAt(after, distance) / windageAt(before, distance) - 1);
+    return Math.abs(change) < 0.005 ? " 0.00" : `${change < 0 ? "-" : "+"}${Math.abs(change).toFixed(2)}`;
+  });
+  console.log(`  ${name}  ${parts[0]}  ${parts[1]}`);
+}
+
 // What eight windages could say about the factor, before any data.
 const correction: TruingSettings = { liftMomentCorrection: { kind: "liftForceScale" } };
 const design = (sigma: number): Observation[] =>
   DISTANCES.map((distance) => ({ distance, kind: "windage", value: 0, uncertainty: sigma }));
 const oneString: TruingConfiguration[] = [{ shot, observations: design(0.02) }];
-const percent = (settings: TruingSettings): string => {
-  const precision = expectedTruingPrecision(oneString, settings);
+const percent = (settings: TruingSettings, configurations: TruingConfiguration[] = oneString): string => {
+  const precision = expectedTruingPrecision(configurations, settings);
   const index = precision.parameters.findIndex((p) => p.kind === "liftForceScale");
   return (100 * precision.standardErrors[index]!).toFixed(1).padStart(5);
 };
@@ -205,6 +235,14 @@ console.log(
 );
 console.log(
   `  crosswind known to 0.2 m/s, zero offset fitted    ${percent({ ...correction, windageOffset: true, crosswindUncertainties: [0.2] })} %`,
+);
+// The wind's share hardly depends on the number of ranges: one windage at
+// 800 m alone, with the same wind.
+const last: TruingConfiguration[] = [
+  { shot, observations: [{ distance: 800, kind: "windage", value: 0, uncertainty: 0.02 }] },
+];
+console.log(
+  `  the windage at 800 m alone, crosswind to 0.2 m/s  ${percent({ ...correction, crosswindUncertainties: [0.2] }, last)} %`,
 );
 
 // The synthetic truth: C_La 15 % above the borrowed table, the sights off

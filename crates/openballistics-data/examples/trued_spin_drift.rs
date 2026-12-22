@@ -308,6 +308,65 @@ fn main() -> Result<(), Error> {
         1000.0 * cant_effect.abs()
     );
 
+    // What the windage cannot see: a factor common to both tables. With
+    // the classical yaw of repose the two enter through their ratio alone.
+    // With the other two forms the Magnus terms, which are divided by the
+    // overturning moment, make a difference of second order.
+    let common = 1.10;
+    let scaled = |table: &CoefficientTable| -> Result<CoefficientTable, Error> {
+        let points: Vec<(f64, f64)> = table.points().map(|(m, c)| (m, common * c)).collect();
+        Ok(CoefficientTable::with_interpolation(
+            &points,
+            table.interpolation(),
+        )?)
+    };
+    let both = spin
+        .clone()
+        .with_lift_force(scaled(borrowed.lift_force_table())?)
+        .with_overturning_moment(scaled(borrowed.overturning_moment_table())?);
+    let still = |properties: &SpinProperties, yaw_of_repose| -> Result<_, Error> {
+        Ok(Shot::new(
+            Projectile::from_mass_and_diameter(
+                G7Drag::new(),
+                Mass::from_grains(175.0),
+                Length::from_inches(0.308),
+                1.0,
+            )?
+            .with_spin(properties.clone()),
+            StandardAtmosphere::new(),
+            Velocity::from_feet_per_second(2300.0),
+        )
+        .with_elevation(Angle::from_milliradians(8.0))
+        .with_model(Model::ModifiedPointMass { yaw_of_repose }))
+    };
+    println!(
+        "
+A factor of {common:.2} on both C_La and C_Ma changes the spin drift, in parts in 10^4,"
+    );
+    println!("at 100 m and at 800 m (the windage determines their ratio, not this):");
+    for (name, yaw_of_repose) in [
+        ("Lieske-Reiter yaw of repose", YawOfRepose::LieskeReiter),
+        ("Bradley                    ", YawOfRepose::Bradley),
+        ("classical                  ", YawOfRepose::Classical),
+    ] {
+        let (before, after) = (still(&spin, yaw_of_repose)?, still(&both, yaw_of_repose)?);
+        let mut parts = Vec::new();
+        for distance in [100.0, 800.0] {
+            let change =
+                1e4 * (windage_at(&after, distance)? / windage_at(&before, distance)? - 1.0);
+            parts.push(if change.abs() < 0.005 {
+                " 0.00".to_string()
+            } else {
+                format!(
+                    "{}{:.2}",
+                    if change < 0.0 { "-" } else { "+" },
+                    change.abs()
+                )
+            });
+        }
+        println!("  {name}  {}", parts.join("  "));
+    }
+
     // What eight windages could say about the factor, before any data.
     let correction =
         || Truing::new().with_lift_moment_correction(LiftMomentCorrection::LiftForceScale);
@@ -356,6 +415,20 @@ fn main() -> Result<(), Error> {
     println!(
         "  crosswind known to 0.2 m/s, zero offset fitted    {:>5.1} %",
         percent(&with_both)
+    );
+    // The wind's share hardly depends on the number of ranges: one
+    // windage at 800 m alone, with the same wind.
+    let last = [Observation::windage(
+        Length::from_meters(800.0),
+        Length::from_meters(0.0),
+        Length::from_meters(0.020),
+    )];
+    let single = correction()
+        .with_crosswind_uncertainty(0, mps(0.2))
+        .expected_precision(&[Configuration::new(&shot, &last)])?;
+    println!(
+        "  the windage at 800 m alone, crosswind to 0.2 m/s  {:>5.1} %",
+        percent(&single)
     );
 
     // The synthetic truth: C_La 15 % above the borrowed table, the sights

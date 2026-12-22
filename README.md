@@ -1691,7 +1691,7 @@ uncertainty, and says where each figure comes from.
 `trued_spin_drift` (in Rust and, as `trued-spin-drift`, in TypeScript)
 fits a correction of the lift-to-moment ratio of that illustrative bullet
 to synthetic windages: it prints what the windage at 800 m is made of,
-the precision that a set of observations can give, a fit that is refused
+what a factor common to both tables does to the drift, the precision that a set of observations can give, a fit that is refused
 and why, a fit with its intervals, and the band of the windage before and
 after. The last command bundles `browser.ts` for the browser with esbuild,
 emitting the WebAssembly file as an asset, and checks that the bundle runs;
