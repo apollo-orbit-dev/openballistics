@@ -25,7 +25,7 @@
 use super::{
     AeroRow, MotionRow, PhysicalRow,
     Raw::{I, N, P},
-    RawNote, TracerRow,
+    RawNote, SketchRow, TracerRow,
 };
 
 /// Table 1, "Average Physical Characteristics of Caliber .50 Projectiles",
@@ -1645,3 +1645,20 @@ pub(crate) static NOTES: [RawNote; 11] = [
         text: "Table 8 marks four rounds with a star in place of the total yaw: a very small yaw, below .5 degree.",
     },
 ];
+
+/// The dimensions of the report's dimensioned sketches, in calibres, each with
+/// the number of its figure and its printed page: total length, nose length,
+/// ogive radius, meplat diameter, boattail length and boattail angle (degrees
+/// and minutes of arc). `None` is a dimension the sketch does not give. An
+/// empty name is a sketch that the report gives for all of its projectiles.
+pub(crate) static SKETCHES: [SketchRow; 1] = [SketchRow {
+    name: "",
+    figure: 4,
+    page: 11,
+    total_length: (446, 2),
+    nose_length: (256, 2),
+    ogive_radius: (877, 2),
+    meplat_diameter: Some((18, 2)),
+    boattail_length: (78, 2),
+    boattail_angle: Some((9, 0)),
+}];

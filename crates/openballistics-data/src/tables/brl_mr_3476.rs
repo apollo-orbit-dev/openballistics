@@ -24,7 +24,7 @@
 use super::{
     AeroRow, MotionRow, PhysicalRow,
     Raw::{I, N, P},
-    RawNote,
+    RawNote, SketchRow,
 };
 
 /// Table 1, "Average Physical Characteristics of 5.56mm NATO Projectiles",
@@ -874,5 +874,57 @@ pub(crate) static NOTES: [RawNote; 14] = [
         table: 3,
         round: "",
         text: "The three rounds marked with a star (14414, 14416 and 14415) were fired earlier, from another barrel of the same 7 inch twist, as the footnote of Tables 3 and 5 states.",
+    },
+];
+
+/// The dimensions of the report's dimensioned sketches, in calibres, each with
+/// the number of its figure and its printed page: total length, nose length,
+/// ogive radius, meplat diameter, boattail length and boattail angle (degrees
+/// and minutes of arc). `None` is a dimension the sketch does not give. An
+/// empty name is a sketch that the report gives for all of its projectiles.
+pub(crate) static SKETCHES: [SketchRow; 4] = [
+    SketchRow {
+        name: "Ball, SS-109",
+        figure: 2,
+        page: 20,
+        total_length: (407, 2),
+        nose_length: (276, 2),
+        ogive_radius: (84, 1),
+        meplat_diameter: None,
+        boattail_length: (45, 2),
+        boattail_angle: Some((9, 45)),
+    },
+    SketchRow {
+        name: "Ball, M855",
+        figure: 2,
+        page: 20,
+        total_length: (405, 2),
+        nose_length: (271, 2),
+        ogive_radius: (79, 1),
+        meplat_diameter: None,
+        boattail_length: (40, 2),
+        boattail_angle: Some((8, 30)),
+    },
+    SketchRow {
+        name: "Tracer, L110",
+        figure: 3,
+        page: 21,
+        total_length: (513, 2),
+        nose_length: (274, 2),
+        ogive_radius: (84, 1),
+        meplat_diameter: None,
+        boattail_length: (26, 2),
+        boattail_angle: None,
+    },
+    SketchRow {
+        name: "Tracer, M856",
+        figure: 3,
+        page: 21,
+        total_length: (518, 2),
+        nose_length: (302, 2),
+        ogive_radius: (97, 1),
+        meplat_diameter: None,
+        boattail_length: (37, 2),
+        boattail_angle: None,
     },
 ];

@@ -4503,3 +4503,515 @@ pub const LIFT_BIAS_BOUNDS_LARGEST_SQUARED_YAW: &[(&str, f64, f64, f64, f64)] = 
 /// effective squared yaw, a 2 K_F² + K_S² or a K_F² + 2 K_S² larger than
 /// (K_F + K_S)²: `(rounds used, effective, 2 K_F² + K_S², K_F² + 2 K_S²)`.
 pub const ROUNDS_EXCEEDING_SQUARED_AMPLITUDE_SUM: (usize, usize, usize, usize) = (44, 2, 2, 12);
+
+/// The dimensions of the dimensioned sketch of a projectile, in calibres,
+/// with the figure and the printed page of its report, and the distance
+/// of the centre of gravity from the nose tip: the total length of the
+/// sketch minus the printed distance from the base. A dimension the
+/// sketch does not give is `None`.
+pub struct Sketch {
+    pub projectile: &'static str,
+    pub figure: u8,
+    pub page: u8,
+    pub total_length: f64,
+    pub nose_length: f64,
+    pub ogive_radius: f64,
+    pub meplat_diameter: Option<f64>,
+    pub boattail_length: f64,
+    pub boattail_angle_degrees: Option<f64>,
+    pub center_of_gravity_from_nose: f64,
+}
+
+pub const SKETCHES: &[Sketch] = &[
+    Sketch {
+        projectile: "M118 Match",
+        figure: 3,
+        page: 11,
+        total_length: 4.19,
+        nose_length: 2.16,
+        ogive_radius: 7.0,
+        meplat_diameter: Some(0.18),
+        boattail_length: 0.74,
+        boattail_angle_degrees: Some(9.5),
+        center_of_gravity_from_nose: 2.39,
+    },
+    Sketch {
+        projectile: "190 Grain Sierra Matchking",
+        figure: 4,
+        page: 12,
+        total_length: 4.31,
+        nose_length: 2.09,
+        ogive_radius: 8.8,
+        meplat_diameter: Some(0.21),
+        boattail_length: 0.69,
+        boattail_angle_degrees: Some(11.0),
+        center_of_gravity_from_nose: 2.5,
+    },
+    Sketch {
+        projectile: "168 Grain Sierra International",
+        figure: 5,
+        page: 13,
+        total_length: 3.98,
+        nose_length: 2.26,
+        ogive_radius: 7.0,
+        meplat_diameter: Some(0.25),
+        boattail_length: 0.51,
+        boattail_angle_degrees: Some(13.0),
+        center_of_gravity_from_nose: 2.44,
+    },
+    Sketch {
+        projectile: "Ball, M33",
+        figure: 4,
+        page: 11,
+        total_length: 4.46,
+        nose_length: 2.56,
+        ogive_radius: 8.77,
+        meplat_diameter: Some(0.18),
+        boattail_length: 0.78,
+        boattail_angle_degrees: Some(9.0),
+        center_of_gravity_from_nose: 2.68,
+    },
+    Sketch {
+        projectile: "API, M8",
+        figure: 4,
+        page: 11,
+        total_length: 4.46,
+        nose_length: 2.56,
+        ogive_radius: 8.77,
+        meplat_diameter: Some(0.18),
+        boattail_length: 0.78,
+        boattail_angle_degrees: Some(9.0),
+        center_of_gravity_from_nose: 2.67,
+    },
+    Sketch {
+        projectile: "APIT, M20 (Live Tracer)",
+        figure: 4,
+        page: 11,
+        total_length: 4.46,
+        nose_length: 2.56,
+        ogive_radius: 8.77,
+        meplat_diameter: Some(0.18),
+        boattail_length: 0.78,
+        boattail_angle_degrees: Some(9.0),
+        center_of_gravity_from_nose: 2.62,
+    },
+    Sketch {
+        projectile: "APIT, M20 (Burnt Tracer)",
+        figure: 4,
+        page: 11,
+        total_length: 4.46,
+        nose_length: 2.56,
+        ogive_radius: 8.77,
+        meplat_diameter: Some(0.18),
+        boattail_length: 0.78,
+        boattail_angle_degrees: Some(9.0),
+        center_of_gravity_from_nose: 2.58,
+    },
+    Sketch {
+        projectile: "Ball, SS-109",
+        figure: 2,
+        page: 20,
+        total_length: 4.07,
+        nose_length: 2.76,
+        ogive_radius: 8.4,
+        meplat_diameter: None,
+        boattail_length: 0.45,
+        boattail_angle_degrees: Some(9.75),
+        center_of_gravity_from_nose: 2.55,
+    },
+    Sketch {
+        projectile: "Ball, M855",
+        figure: 2,
+        page: 20,
+        total_length: 4.05,
+        nose_length: 2.71,
+        ogive_radius: 7.9,
+        meplat_diameter: None,
+        boattail_length: 0.4,
+        boattail_angle_degrees: Some(8.5),
+        center_of_gravity_from_nose: 2.51,
+    },
+    Sketch {
+        projectile: "Tracer, L110",
+        figure: 3,
+        page: 21,
+        total_length: 5.13,
+        nose_length: 2.74,
+        ogive_radius: 8.4,
+        meplat_diameter: None,
+        boattail_length: 0.26,
+        boattail_angle_degrees: None,
+        center_of_gravity_from_nose: 2.61,
+    },
+    Sketch {
+        projectile: "Tracer, M856",
+        figure: 3,
+        page: 21,
+        total_length: 5.18,
+        nose_length: 3.02,
+        ogive_radius: 9.7,
+        meplat_diameter: None,
+        boattail_length: 0.37,
+        boattail_angle_degrees: None,
+        center_of_gravity_from_nose: 2.61,
+    },
+];
+
+/// The normal force coefficient at each lift force node: the node's
+/// value plus the mean of the printed drag coefficients of the same
+/// rounds.
+pub struct NormalForceNode {
+    pub mach: f64,
+    pub value: f64,
+    pub rounds: usize,
+}
+
+/// `(projectile, nodes in increasing order of Mach number)`.
+pub const NORMAL_FORCE_NODES: &[(&str, &[NormalForceNode])] = &[
+    (
+        "M118 Match",
+        &[
+            NormalForceNode {
+                mach: 0.8005,
+                value: 1.6342,
+                rounds: 2,
+            },
+            NormalForceNode {
+                mach: 1.092,
+                value: 2.1447,
+                rounds: 2,
+            },
+            NormalForceNode {
+                mach: 1.401,
+                value: 2.6718,
+                rounds: 2,
+            },
+            NormalForceNode {
+                mach: 2.1853333333333333,
+                value: 2.9257333333333335,
+                rounds: 3,
+            },
+        ],
+    ),
+    (
+        "190 Grain Sierra Matchking",
+        &[
+            NormalForceNode {
+                mach: 0.656,
+                value: 2.1096,
+                rounds: 2,
+            },
+            NormalForceNode {
+                mach: 0.732,
+                value: 1.7852,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.14,
+                value: 2.3888,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.347,
+                value: 2.549,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.44,
+                value: 2.6271,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.8,
+                value: 2.766,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 2.138,
+                value: 3.3611,
+                rounds: 1,
+            },
+        ],
+    ),
+    (
+        "168 Grain Sierra International",
+        &[
+            NormalForceNode {
+                mach: 0.753,
+                value: 1.5492,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 0.817,
+                value: 1.6713,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.15,
+                value: 2.4251,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.412,
+                value: 2.4382,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.7883333333333333,
+                value: 2.8625666666666665,
+                rounds: 3,
+            },
+            NormalForceNode {
+                mach: 2.2105,
+                value: 3.0947,
+                rounds: 2,
+            },
+        ],
+    ),
+    (
+        "Ball, M33",
+        &[
+            NormalForceNode {
+                mach: 0.551,
+                value: 1.8024,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 0.888,
+                value: 1.5772,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.011,
+                value: 1.8615,
+                rounds: 3,
+            },
+            NormalForceNode {
+                mach: 1.158,
+                value: 2.1657,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.222,
+                value: 2.2625,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.475,
+                value: 2.4237,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.9625,
+                value: 2.68905,
+                rounds: 2,
+            },
+            NormalForceNode {
+                mach: 2.5795,
+                value: 2.5997,
+                rounds: 2,
+            },
+            NormalForceNode {
+                mach: 2.653,
+                value: 2.4913,
+                rounds: 1,
+            },
+        ],
+    ),
+    (
+        "API, M8",
+        &[
+            NormalForceNode {
+                mach: 0.799,
+                value: 1.5407,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 0.8945,
+                value: 1.5991,
+                rounds: 2,
+            },
+            NormalForceNode {
+                mach: 0.976,
+                value: 1.7888,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.1483333333333334,
+                value: 2.0849,
+                rounds: 3,
+            },
+            NormalForceNode {
+                mach: 1.498,
+                value: 2.5766,
+                rounds: 2,
+            },
+            NormalForceNode {
+                mach: 1.926,
+                value: 2.656,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 2.6398,
+                value: 2.7867,
+                rounds: 5,
+            },
+        ],
+    ),
+    (
+        "APIT, M20 (Burnt Tracer)",
+        &[
+            NormalForceNode {
+                mach: 0.819,
+                value: 1.576,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.075,
+                value: 1.929,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.134,
+                value: 1.9143,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.362,
+                value: 2.4729,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.42,
+                value: 2.0289,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.855,
+                value: 2.9982,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.9615,
+                value: 2.71055,
+                rounds: 2,
+            },
+            NormalForceNode {
+                mach: 2.309,
+                value: 2.5313,
+                rounds: 1,
+            },
+        ],
+    ),
+    (
+        "Ball, SS-109",
+        &[
+            NormalForceNode {
+                mach: 0.741,
+                value: 1.9118,
+                rounds: 2,
+            },
+            NormalForceNode {
+                mach: 1.179,
+                value: 2.6114,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.86,
+                value: 3.043,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 2.622,
+                value: 3.1057,
+                rounds: 1,
+            },
+        ],
+    ),
+    (
+        "Ball, M855",
+        &[
+            NormalForceNode {
+                mach: 0.674,
+                value: 2.1418,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.072,
+                value: 2.6226,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.137,
+                value: 2.6474,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.869,
+                value: 2.9751,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 2.73,
+                value: 2.9139,
+                rounds: 1,
+            },
+        ],
+    ),
+    (
+        "Tracer, L110",
+        &[
+            NormalForceNode {
+                mach: 1.89,
+                value: 3.3167,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 2.533,
+                value: 3.2683,
+                rounds: 1,
+            },
+        ],
+    ),
+    (
+        "Tracer, M856",
+        &[
+            NormalForceNode {
+                mach: 0.758,
+                value: 2.2374,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 1.147,
+                value: 2.5938333333333334,
+                rounds: 3,
+            },
+            NormalForceNode {
+                mach: 1.995,
+                value: 3.2008,
+                rounds: 1,
+            },
+            NormalForceNode {
+                mach: 2.5705,
+                value: 3.0792,
+                rounds: 2,
+            },
+        ],
+    ),
+];
+
+/// The interval of Mach number common to the overturning moment nodes
+/// and the lift force nodes of a projectile: `(projectile, lowest,
+/// highest)`.
+pub const COMMON_MACH_RANGES: &[(&str, f64, f64)] = &[
+    ("M118 Match", 0.8005, 2.1853333333333333),
+    ("190 Grain Sierra Matchking", 0.656, 2.138),
+    ("168 Grain Sierra International", 0.753, 2.2105),
+    ("Ball, M33", 0.551, 2.653),
+    ("API, M8", 0.799, 2.6398),
+    ("APIT, M20 (Burnt Tracer)", 0.819, 2.309),
+    ("Ball, SS-109", 0.741, 2.622),
+    ("Ball, M855", 0.674, 2.722),
+    ("Tracer, L110", 1.89, 2.533),
+    ("Tracer, M856", 0.758, 2.5705),
+];

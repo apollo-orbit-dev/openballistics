@@ -886,7 +886,11 @@ There are three levels:
   printed oddities.
 - `ReferenceProjectile::physical_characteristics`: the measured mass,
   reference diameter, centre of gravity and moments of inertia, converted
-  exactly to SI units.
+  exactly to SI units. `ReferenceProjectile::external_shape` (experimental)
+  gives the dimensions of the report's dimensioned sketch in calibres:
+  total length, nose length, ogive radius, meplat diameter, boattail length
+  and boattail angle. These are six numbers of a drawing, not a profile,
+  and a dimension a sketch does not give is absent.
 - `ReferenceProjectile::nodes`, `coefficient_table` and `spin_properties`:
   the overturning moment coefficient C_Mα and the lift force coefficient
   C_Lα against Mach number, as "measured nodes". A node is a single round

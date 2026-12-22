@@ -143,3 +143,24 @@ fn nodes_and_tracer_rounds_serialize() {
         Value::Null
     );
 }
+
+#[test]
+fn external_shapes_serialize_in_calibers_and_radians() {
+    // BRL-MR-3733, Figure 5, p. 13: 3.98, 2.26, 7.00 R, 0.25, 0.51, 13°.
+    let shape =
+        serde_json::to_value(ReferenceProjectile::Sierra168International.external_shape()).unwrap();
+    assert_eq!(shape["figure"], 5);
+    assert_eq!(shape["page"], 13);
+    assert_eq!(shape["total_length_calibers"], 3.98);
+    assert_eq!(shape["nose_length_calibers"], 2.26);
+    assert_eq!(shape["ogive_radius_calibers"], 7.0);
+    assert_eq!(shape["meplat_diameter_calibers"], 0.25);
+    assert_eq!(shape["boattail_length_calibers"], 0.51);
+    assert!((shape["boattail_angle"].as_f64().unwrap().to_degrees() - 13.0).abs() < 1e-13);
+    // BRL-MR-3476, Figure 3, p. 21: no meplat diameter and no boattail
+    // angle on the sketch.
+    let shape = serde_json::to_value(ReferenceProjectile::TracerL110.external_shape()).unwrap();
+    assert_eq!(shape["meplat_diameter_calibers"], Value::Null);
+    assert_eq!(shape["boattail_angle"], Value::Null);
+    assert_eq!(shape["ogive_radius_calibers"], 8.4);
+}

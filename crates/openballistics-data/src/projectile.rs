@@ -14,8 +14,9 @@ use openballistics::units::{Angle, Length, Mass, MomentOfInertia};
 use crate::error::Error;
 use crate::node::{self, Coefficient, CoefficientNode, RepeatShotScatter, YawReduction};
 use crate::round::{Note, Printed, Round, TracerDragRound, power_of_ten};
+use crate::shape::ExternalShape;
 use crate::source::{self, Source};
-use crate::tables::{PhysicalRow, RawNote, brl_mr_3476, brl_mr_3733, brl_mr_3810};
+use crate::tables::{PhysicalRow, RawNote, SketchRow, brl_mr_3476, brl_mr_3733, brl_mr_3810};
 
 /// A projectile whose spark-range measurements are in this crate.
 ///
@@ -329,6 +330,37 @@ impl ReferenceProjectile {
             axial,
             transverse,
         }
+    }
+
+    /// The row of the report's sketches that shows this projectile.
+    fn sketch(self) -> &'static SketchRow {
+        let [m118, sierra_190, sierra_168] = &brl_mr_3733::SKETCHES;
+        let [caliber_50] = &brl_mr_3810::SKETCHES;
+        let [ss109, m855, l110, m856] = &brl_mr_3476::SKETCHES;
+        match self {
+            Self::M118Match => m118,
+            Self::Sierra190Matchking => sierra_190,
+            Self::Sierra168International => sierra_168,
+            Self::BallM33 | Self::ApiM8 | Self::ApitM20BurntTracer | Self::ApitM20LiveTracer => {
+                caliber_50
+            }
+            Self::BallSs109 => ss109,
+            Self::BallM855 => m855,
+            Self::TracerL110 => l110,
+            Self::TracerM856 => m856,
+        }
+    }
+
+    /// The dimensions of the exterior that the report's dimensioned sketch
+    /// gives, in calibres: BRL-MR-3733 Figures 3 to 5 (pp. 11–13),
+    /// BRL-MR-3810 Figure 4 (p. 11, one sketch for all of its projectiles)
+    /// and BRL-MR-3476 Figures 2 and 3 (pp. 20–21). See [`ExternalShape`]
+    /// for what the numbers are and what they leave out.
+    ///
+    /// **Experimental.**
+    #[must_use]
+    pub fn external_shape(&self) -> ExternalShape {
+        ExternalShape::from_row(self.sketch())
     }
 
     /// The rounds of the spark-range firings, in the printed order of the
@@ -665,6 +697,30 @@ impl PhysicalCharacteristics {
         Length::from_meters(numerator / power)
     }
 
+    /// The distance of the centre of gravity from the nose tip, in
+    /// calibres: the total length of the sketch (`shape`, of the same
+    /// projectile: [`ReferenceProjectile::external_shape`]) minus the
+    /// printed distance from the base. Both are printed to 0.01 calibre,
+    /// and the difference is formed exactly from the printed digits.
+    ///
+    /// The two numbers come from different places of a report: the centre
+    /// of gravity is an average of measured projectiles (Table 1), the
+    /// length a dimension of a drawing.
+    ///
+    /// **Experimental.**
+    #[must_use]
+    pub fn center_of_gravity_from_nose_calibers(&self, shape: &ExternalShape) -> f64 {
+        let (length, length_decimals) = shape.total_length_number();
+        let (base, base_decimals) = self.center_of_gravity.number();
+        let decimals = length_decimals.max(base_decimals);
+        // Integers far below 2⁵³: the products and their difference are
+        // exact, and the one division is correctly rounded.
+        let digits = f64::from(length)
+            * power_of_ten(u32::from(decimals.saturating_sub(length_decimals)))
+            - f64::from(base) * power_of_ten(u32::from(decimals.saturating_sub(base_decimals)));
+        digits / power_of_ten(u32::from(decimals))
+    }
+
     /// The axial moment of inertia I_x, about the axis of symmetry
     /// (printed in g·cm²).
     #[must_use]
@@ -770,5 +826,19 @@ mod tests {
         assert_eq!(M855_ROUNDS.len(), 7);
         assert_eq!(L110_ROUNDS.len(), 7);
         assert_eq!(M856_ROUNDS.len(), 9);
+    }
+
+    /// Each projectile is given the sketch of its own name, or the one
+    /// sketch of its report.
+    #[test]
+    fn sketches_belong_to_their_projectiles() {
+        for projectile in ReferenceProjectile::all() {
+            let name = projectile.sketch().name;
+            assert!(
+                name == projectile.entry().physical.name
+                    || (name.is_empty() && projectile.source().report_number() == "BRL-MR-3810"),
+                "{projectile:?}: {name}"
+            );
+        }
     }
 }

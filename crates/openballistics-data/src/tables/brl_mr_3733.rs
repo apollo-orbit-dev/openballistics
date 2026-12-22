@@ -24,7 +24,7 @@
 use super::{
     AeroRow, MotionRow, PhysicalRow,
     Raw::{I, N, P},
-    RawNote,
+    RawNote, SketchRow,
 };
 
 /// Table 1, "Average Physical Characteristics of 7.62mm Match Bullets",
@@ -1124,5 +1124,46 @@ pub(crate) static NOTES: [RawNote; 3] = [
         table: 7,
         round: "12135",
         text: "K_F: the third digit is damaged in the scanned report. .0622 gives the same ratio of the printed total yaw to the yaw amplitude as the companion round 12136 (1.05); .0322 gives 1.22.",
+    },
+];
+
+/// The dimensions of the report's dimensioned sketches, in calibres, each with
+/// the number of its figure and its printed page: total length, nose length,
+/// ogive radius, meplat diameter, boattail length and boattail angle (degrees
+/// and minutes of arc). `None` is a dimension the sketch does not give. An
+/// empty name is a sketch that the report gives for all of its projectiles.
+pub(crate) static SKETCHES: [SketchRow; 3] = [
+    SketchRow {
+        name: "M118",
+        figure: 3,
+        page: 11,
+        total_length: (419, 2),
+        nose_length: (216, 2),
+        ogive_radius: (700, 2),
+        meplat_diameter: Some((18, 2)),
+        boattail_length: (74, 2),
+        boattail_angle: Some((9, 30)),
+    },
+    SketchRow {
+        name: "190 Sierra",
+        figure: 4,
+        page: 12,
+        total_length: (431, 2),
+        nose_length: (209, 2),
+        ogive_radius: (880, 2),
+        meplat_diameter: Some((21, 2)),
+        boattail_length: (69, 2),
+        boattail_angle: Some((11, 0)),
+    },
+    SketchRow {
+        name: "168 Sierra",
+        figure: 5,
+        page: 13,
+        total_length: (398, 2),
+        nose_length: (226, 2),
+        ogive_radius: (700, 2),
+        meplat_diameter: Some((25, 2)),
+        boattail_length: (51, 2),
+        boattail_angle: Some((13, 0)),
     },
 ];

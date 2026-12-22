@@ -82,6 +82,33 @@ pub(crate) struct TracerRow {
     pub(crate) zero_yaw_drag: Number,
 }
 
+/// The dimensions of a dimensioned sketch of a report, in calibres.
+pub(crate) struct SketchRow {
+    /// The projectile, as the table of physical characteristics names it,
+    /// or the empty string for a sketch that the report gives for all of
+    /// its projectiles. Read by the tests of the crate, which check that
+    /// each projectile is given its own sketch.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) name: &'static str,
+    /// The number of the figure.
+    pub(crate) figure: u8,
+    /// The printed page of the figure.
+    pub(crate) page: u8,
+    /// The total length, base to tip.
+    pub(crate) total_length: Number,
+    /// The length of the nose, from the tip.
+    pub(crate) nose_length: Number,
+    /// The radius of the ogive.
+    pub(crate) ogive_radius: Number,
+    /// The diameter of the meplat, where the sketch gives one.
+    pub(crate) meplat_diameter: Option<Number>,
+    /// The length of the boattail.
+    pub(crate) boattail_length: Number,
+    /// The angle of the boattail in degrees and minutes of arc, where the
+    /// sketch gives one.
+    pub(crate) boattail_angle: Option<(u8, u8)>,
+}
+
 /// A remark on a table, a round or one cell.
 pub(crate) struct RawNote {
     /// The projectile as its table of physical characteristics names it,

@@ -36,6 +36,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nothing beyond them; tables without a common interval give the new
   `Error::CoefficientTablesDoNotOverlap`. The transfer is exact for one
   external shape only, which the library cannot check.
+- `openballistics-data`: the dimensions of the reports' dimensioned
+  sketches (experimental): `ReferenceProjectile::external_shape` returns
+  an `ExternalShape` with the total length, nose length, ogive radius,
+  meplat diameter, boattail length and boattail angle in calibres, as
+  BRL-MR-3733 Figures 3 to 5, BRL-MR-3810 Figure 4 and BRL-MR-3476
+  Figures 2 and 3 give them (a dimension a sketch does not give is
+  absent), and
+  `PhysicalCharacteristics::center_of_gravity_from_nose_calibers` the
+  centre of gravity measured from the nose tip.
 
 ### Changed
 

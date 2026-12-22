@@ -29,6 +29,8 @@
 //!    [`ReferenceProjectile::physical_characteristics`] returns the
 //!    measured mass, reference diameter, centre of gravity and moments of
 //!    inertia, ready for [`openballistics::stability::SpinProperties`].
+//!    [`ReferenceProjectile::external_shape`] returns the dimensions of
+//!    the report's dimensioned sketch of the projectile.
 //! 3. **Measured nodes.** [`ReferenceProjectile::nodes`] gathers the
 //!    rounds into points of the overturning moment coefficient C_Mα and of
 //!    the lift force coefficient C_Lα against Mach number: single rounds
@@ -100,6 +102,7 @@ mod error;
 mod node;
 mod projectile;
 mod round;
+mod shape;
 mod source;
 mod tables;
 
@@ -110,6 +113,7 @@ pub use node::{
 };
 pub use projectile::{BySpeedRegime, PhysicalCharacteristics, ReferenceProjectile};
 pub use round::{Cell, Note, Printed, Round, TracerDragRound};
+pub use shape::ExternalShape;
 pub use source::Source;
 
 /// The version of this crate, identical to that of the `openballistics`
