@@ -28,8 +28,8 @@ use openballistics::drag::{
 };
 use openballistics::effects::{EarthRotation, MuzzleConditions, aerodynamic_jump};
 use openballistics::estimation::{
-    BoundaryLayer, DragEstimate, DragEstimateWarning, ProjectileGeometry, REPORT_MACH_NUMBERS,
-    estimate_drag,
+    Body, BoundaryLayer, Curvature, DragEstimate, DragEstimateWarning, MassProperties, Profile,
+    ProfileSegment, ProjectileGeometry, REPORT_MACH_NUMBERS, estimate_drag,
 };
 use openballistics::gravity::{NormalGravity, normal_gravity};
 use openballistics::stability::{
@@ -697,6 +697,43 @@ fn main() -> Result<(), Error> {
         }),
     );
 
+    // Mass properties from geometry: a jacketed, polymer-tipped bullet with
+    // a hollow base, and the profile of the flared body above (a meplat
+    // and a secant nose, so the nose radius is solved for).
+    let mm = Length::from_millimeters;
+    let density = Density::from_kilograms_per_cubic_meter;
+    let jacket = Profile::builder(mm(0.0), mm(0.0))
+        .arc_to(mm(21.0), mm(3.91), mm(110.0), Curvature::Convex)
+        .line_to(mm(29.0), mm(3.91))
+        .line_to(mm(33.5), mm(3.2))
+        .build()?;
+    let core = Profile::builder(mm(6.5), mm(1.0))
+        .tangent_ogive_to(mm(21.0), mm(3.2))
+        .line_to(mm(29.0), mm(3.2))
+        .line_to(mm(33.5), mm(2.5))
+        .build()?;
+    let tip = Profile::builder(mm(0.0), mm(0.0))
+        .arc_to(mm(5.0), mm(1.2), mm(110.0), Curvature::Convex)
+        .line_to(mm(5.0), mm(0.6))
+        .line_to(mm(8.0), mm(0.6))
+        .build()?;
+    let hollow = Profile::builder(mm(31.5), mm(0.5))
+        .arc_to(mm(33.5), mm(1.8), mm(9.0), Curvature::Concave)
+        .build()?;
+    let tipped = Body::new(jacket, density(8900.0))?
+        .with_insert(core, density(11_340.0))?
+        .with_insert(tip, density(1100.0))?
+        .with_cavity(hollow)?;
+    let flared_profile = Profile::from_geometry(&flared)?;
+    out.insert(
+        "massProperties".into(),
+        json!({
+            "tipped": mass_properties_json(&tipped.mass_properties()),
+            "flaredProfile": profile_json(&flared_profile),
+            "flared": mass_properties_json(&Body::new(flared_profile, density(7850.0))?.mass_properties()),
+        }),
+    );
+
     let rifle = rifle()?;
     let z = rifle.zero(
         Length::from_yards(100.0),
@@ -1161,6 +1198,37 @@ fn analysis_scenarios(out: &mut Map<String, Value>) -> Result<(), Error> {
         impact_json(&analysis.nominal_impact()?),
     );
     Ok(())
+}
+
+fn mass_properties_json(p: &MassProperties) -> Value {
+    json!({
+        "mass": p.mass().kilograms(),
+        "volume": p.volume().cubic_meters(),
+        "centerOfGravity": p.center_of_gravity().meters(),
+        "centerOfGravityFromBase": p.center_of_gravity_from_base().meters(),
+        "axialMomentOfInertia": p.axial_moment_of_inertia().kilogram_square_meters(),
+        "transverseMomentOfInertia": p.transverse_moment_of_inertia().kilogram_square_meters(),
+    })
+}
+
+fn profile_json(profile: &Profile) -> Value {
+    json!({
+        "start": { "x": profile.start_x().meters(), "radius": profile.start_radius().meters() },
+        "segments": profile.segments().iter().map(|segment| match *segment {
+            ProfileSegment::Line { x, radius } => json!({
+                "kind": "line", "x": x.meters(), "radius": radius.meters(),
+            }),
+            ProfileSegment::Arc { x, radius, arc_radius, curvature } => json!({
+                "kind": "arc", "x": x.meters(), "radius": radius.meters(),
+                "arcRadius": arc_radius.meters(),
+                "curvature": match curvature {
+                    Curvature::Convex => "convex",
+                    Curvature::Concave => "concave",
+                },
+            }),
+            _ => json!({ "kind": "other" }),
+        }).collect::<Vec<_>>(),
+    })
 }
 
 fn estimate_json(estimate: &DragEstimate) -> Value {

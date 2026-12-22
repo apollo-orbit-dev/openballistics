@@ -740,3 +740,183 @@ fn estimated_drag_table_guards_the_unverified_band() {
     .unwrap();
     assert!(api::estimate_drag(&none, &[2.0]).is_ok());
 }
+
+const JACKETED_BODY: &str = r#"{
+    "profile": { "start": { "x": 0, "radius": 0 }, "segments": [
+        { "kind": "arc", "x": 0.021, "radius": 0.00391, "arcRadius": 0.11, "curvature": "convex" },
+        { "kind": "line", "x": 0.029, "radius": 0.00391 },
+        { "kind": "line", "x": 0.0335, "radius": 0.0032 } ] },
+    "density": 8900,
+    "inserts": [ { "profile": { "start": { "x": 0.0065, "radius": 0.001 }, "segments": [
+        { "kind": "tangentOgive", "x": 0.021, "radius": 0.0032 },
+        { "kind": "line", "x": 0.0335, "radius": 0.0025 } ] }, "density": 11340 } ],
+    "cavities": [ { "start": { "x": 0.031, "radius": 0.001 }, "segments": [
+        { "kind": "arc", "x": 0.0335, "radius": 0.002, "arcRadius": 0.01, "curvature": "concave" } ] } ]
+}"#;
+
+#[test]
+fn mass_properties_equal_the_core_result() {
+    use openballistics::estimation::{Body, Curvature, Profile};
+    use openballistics::units::Density;
+    use openballistics_wasm::input::BodyInput;
+
+    let input: BodyInput = read(JACKETED_BODY).unwrap();
+    let output = api::mass_properties(&input).unwrap();
+
+    let m = Length::from_meters;
+    let jacket = Profile::builder(m(0.0), m(0.0))
+        .arc_to(m(0.021), m(0.00391), m(0.11), Curvature::Convex)
+        .line_to(m(0.029), m(0.00391))
+        .line_to(m(0.0335), m(0.0032))
+        .build()
+        .unwrap();
+    let core = Profile::builder(m(0.0065), m(0.001))
+        .tangent_ogive_to(m(0.021), m(0.0032))
+        .line_to(m(0.0335), m(0.0025))
+        .build()
+        .unwrap();
+    let cavity = Profile::builder(m(0.031), m(0.001))
+        .arc_to(m(0.0335), m(0.002), m(0.01), Curvature::Concave)
+        .build()
+        .unwrap();
+    let expected = Body::new(jacket, Density::from_kilograms_per_cubic_meter(8900.0))
+        .unwrap()
+        .with_insert(core, Density::from_kilograms_per_cubic_meter(11_340.0))
+        .unwrap()
+        .with_cavity(cavity)
+        .unwrap()
+        .mass_properties();
+    assert_eq!(output.mass.to_bits(), expected.mass().kilograms().to_bits());
+    assert_eq!(
+        output.volume.to_bits(),
+        expected.volume().cubic_meters().to_bits()
+    );
+    assert_eq!(
+        output.center_of_gravity.to_bits(),
+        expected.center_of_gravity().meters().to_bits()
+    );
+    assert_eq!(
+        output.center_of_gravity_from_base.to_bits(),
+        expected.center_of_gravity_from_base().meters().to_bits()
+    );
+    assert_eq!(
+        output.axial_moment_of_inertia.to_bits(),
+        expected
+            .axial_moment_of_inertia()
+            .kilogram_square_meters()
+            .to_bits()
+    );
+    assert_eq!(
+        output.transverse_moment_of_inertia.to_bits(),
+        expected
+            .transverse_moment_of_inertia()
+            .kilogram_square_meters()
+            .to_bits()
+    );
+}
+
+#[test]
+fn mass_property_errors_keep_their_kind_and_fields() {
+    use openballistics_wasm::input::BodyInput;
+
+    // An unknown segment kind and an unknown field are invalid input.
+    assert!(read::<BodyInput>(&JACKETED_BODY.replace("tangentOgive", "spline")).is_err());
+    assert!(
+        read::<BodyInput>(
+            &JACKETED_BODY.replace("\"density\": 8900", "\"density\": 8900, \"mass\": 1")
+        )
+        .is_err()
+    );
+    // A core that pokes through the jacket.
+    let poking: BodyInput = read(&JACKETED_BODY.replace(
+        "\"x\": 0.0335, \"radius\": 0.0025",
+        "\"x\": 0.0335, \"radius\": 0.0035",
+    ))
+    .unwrap();
+    let object = ErrorObject::from(&api::mass_properties(&poking).unwrap_err());
+    assert_eq!(object.kind, "RegionNotNested");
+    assert!(object.reason.is_some());
+    let x = object.axial_position.unwrap();
+    assert!(x > 0.021 && x <= 0.0335);
+    // A profile whose radius is negative.
+    let negative: BodyInput = read(&JACKETED_BODY.replace(
+        "\"x\": 0.029, \"radius\": 0.00391",
+        "\"x\": 0.029, \"radius\": -0.00391",
+    ))
+    .unwrap();
+    let object = ErrorObject::from(&api::mass_properties(&negative).unwrap_err());
+    assert_eq!(object.kind, "InvalidParameter");
+    assert_eq!(object.parameter, Some("profile radius"));
+}
+
+#[test]
+fn profile_from_geometry_equals_the_core_result() {
+    use openballistics::estimation::{BoundaryLayer, Profile, ProfileSegment, ProjectileGeometry};
+    use openballistics_wasm::input::{BodyInput, ProjectileGeometryInput};
+
+    let geometry: ProjectileGeometryInput = read(
+        r#"{ "referenceDiameter": 0.00569, "totalLength": 5.48, "noseLength": 3.0,
+             "headshape": 0.5, "boundaryLayer": "laminarTurbulent",
+             "boattailLength": 1.0, "baseDiameter": 0.754, "meplatDiameter": 0.06 }"#,
+    )
+    .unwrap();
+    let output = api::profile_from_geometry(&geometry).unwrap();
+    let core = Profile::from_geometry(
+        &ProjectileGeometry::new(
+            Length::from_meters(0.00569),
+            5.48,
+            3.0,
+            0.5,
+            BoundaryLayer::LaminarTurbulent,
+        )
+        .unwrap()
+        .with_boattail(1.0, 0.754)
+        .unwrap()
+        .with_meplat_diameter(0.06)
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        output.start.radius.to_bits(),
+        core.start_radius().meters().to_bits()
+    );
+    assert_eq!(output.segments.len(), 3);
+    let ProfileSegment::Arc { arc_radius, .. } = core.segments()[0] else {
+        panic!("expected an arc");
+    };
+    assert_eq!(output.segments[0].kind, "arc");
+    assert_eq!(output.segments[0].curvature, Some("convex"));
+    assert_eq!(
+        output.segments[0].arc_radius.unwrap().to_bits(),
+        arc_radius.meters().to_bits()
+    );
+    assert_eq!(output.segments[2].kind, "line");
+    assert_eq!(
+        output.segments[2].x.to_bits(),
+        core.end_x().meters().to_bits()
+    );
+
+    // The output has the shape of the profile input: it reads back and
+    // gives the same body.
+    let json = serde_json::to_string(&output).unwrap();
+    let body: BodyInput = read(&format!(r#"{{ "profile": {json}, "density": 8900 }}"#)).unwrap();
+    let properties = api::mass_properties(&body).unwrap();
+    let expected = openballistics::estimation::Body::new(
+        core,
+        openballistics::units::Density::from_kilograms_per_cubic_meter(8900.0),
+    )
+    .unwrap()
+    .mass_properties();
+    let relative = (properties.mass - expected.mass().kilograms()) / expected.mass().kilograms();
+    assert!(relative.abs() < 1e-15);
+
+    // A rotating band is refused, with the core's error.
+    let banded: ProjectileGeometryInput = read(
+        r#"{ "referenceDiameter": 0.155, "totalLength": 5.65, "noseLength": 3.01,
+             "headshape": 0.5, "boundaryLayer": "turbulentTurbulent", "bandDiameter": 1.02 }"#,
+    )
+    .unwrap();
+    let object = ErrorObject::from(&api::profile_from_geometry(&banded).unwrap_err());
+    assert_eq!(object.kind, "InvalidParameter");
+    assert_eq!(object.parameter, Some("band diameter"));
+}

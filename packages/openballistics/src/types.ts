@@ -1187,3 +1187,96 @@ export interface EstimatedDragTableOptions {
    */
   readonly interpolateUnverifiedBand?: boolean;
 }
+
+/**
+ * One segment of a {@link Profile}. It starts where the previous segment
+ * ended (or at the profile's start point) and ends at (`x`, `radius`), m.
+ *
+ * - `"line"`: a straight line (a cylinder or cone frustum); with `x`
+ *   unchanged it is a step, a flat annular face.
+ * - `"arc"`: a circular arc of radius `arcRadius` (m), bulging away from
+ *   the axis (`"convex"`, like an ogive) or toward it (`"concave"`). `x`
+ *   must increase, the chord must not exceed twice `arcRadius`, and the
+ *   arc must be single-valued in x.
+ * - `"tangentOgive"`: the convex arc whose tangent at the end point is
+ *   parallel to the axis (a tangent ogive ending at a cylinder). The
+ *   radius must rise, by no more than the segment's length.
+ */
+export type ProfileSegment =
+  | { readonly kind: "line"; readonly x: number; readonly radius: number }
+  | {
+      readonly kind: "arc";
+      readonly x: number;
+      readonly radius: number;
+      /** Radius of the arc itself, m. */
+      readonly arcRadius: number;
+      /** The side to which the arc bulges. */
+      readonly curvature: "convex" | "concave";
+    }
+  | { readonly kind: "tangentOgive"; readonly x: number; readonly radius: number };
+
+/**
+ * The meridian profile r = f(x) of a solid of revolution about the x axis:
+ * a start point and one or more segments. x (m) increases from the nose to
+ * the base and never decreases; radii (m) are at least 0. Flat end faces
+ * are implied at both ends. The origin of x is the caller's choice.
+ */
+export interface Profile {
+  /** The start point (the nose end): axial coordinate and radius, m. */
+  readonly start: { readonly x: number; readonly radius: number };
+  /** The segments, in order. At least one must have a positive length. */
+  readonly segments: readonly ProfileSegment[];
+}
+
+/** A region of another material inside a {@link Body}. */
+export interface BodyInsert {
+  /** The region's profile. */
+  readonly profile: Profile;
+  /** Its density, kg/m³: positive. */
+  readonly density: number;
+}
+
+/**
+ * A body of revolution made of uniform-density regions, for
+ * {@link massProperties}: an outer body, inserts of other materials (a
+ * core in a jacket, a penetrator, a polymer tip) and cavities (a hollow
+ * point, a hollow base).
+ *
+ * The inserts are added in the order given, then the cavities; each
+ * replaces whatever earlier material it occupies. Every region must lie
+ * inside the outer profile, and wherever it shares a stretch of the axis
+ * with an earlier insert or cavity it must lie inside that one too
+ * (surfaces may touch but not cross). A region may span several earlier
+ * ones along the axis, as a tip does whose stem enters the front of the
+ * core; on each stretch it displaces the innermost earlier region there.
+ * So list the parts from the outside in.
+ */
+export interface Body {
+  /** The outer profile. */
+  readonly profile: Profile;
+  /** Density of the outer body, kg/m³: positive. */
+  readonly density: number;
+  /** Regions of other materials, added in order. */
+  readonly inserts?: readonly BodyInsert[];
+  /** Cavities (zero density), added in order after the inserts. */
+  readonly cavities?: readonly Profile[];
+}
+
+/** The result of {@link massProperties}, in SI units. */
+export interface MassProperties {
+  /** Mass, kg. */
+  readonly mass: number;
+  /** Volume of material (the outer body less its cavities), m³. */
+  readonly volume: number;
+  /** Axial coordinate of the centre of gravity, m, in the profiles' x. */
+  readonly centerOfGravity: number;
+  /** Distance of the centre of gravity ahead of the base, m. */
+  readonly centerOfGravityFromBase: number;
+  /** Moment of inertia about the axis of symmetry, kg·m². */
+  readonly axialMomentOfInertia: number;
+  /**
+   * Moment of inertia about an axis through the centre of gravity
+   * perpendicular to the axis of symmetry, kg·m².
+   */
+  readonly transverseMomentOfInertia: number;
+}

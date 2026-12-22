@@ -59,7 +59,8 @@ pub struct ErrorObject {
     /// Description of the valid range.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected: Option<&'static str>,
-    /// What is wrong with a drag or coefficient table.
+    /// What is wrong with a drag or coefficient table, or with a region
+    /// of a body.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<&'static str>,
     /// Index of the offending table row.
@@ -126,6 +127,9 @@ pub struct ErrorObject {
     /// χ² reached by a fit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chi_squared: Option<f64>,
+    /// Axial coordinate where a region leaves the body, m.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub axial_position: Option<f64>,
 }
 
 impl From<&BindingError> for ErrorObject {
@@ -340,6 +344,15 @@ impl From<&BindingError> for ErrorObject {
                 kind: "FitNotConverged",
                 iterations: Some(iterations),
                 chi_squared: Some(chi_squared),
+                ..base
+            },
+            Error::RegionNotNested {
+                reason,
+                axial_position_m,
+            } => Self {
+                kind: "RegionNotNested",
+                reason: Some(reason),
+                axial_position: Some(axial_position_m),
                 ..base
             },
             // A variant added to the core after this binding was written:

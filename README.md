@@ -510,6 +510,7 @@ you pass). Inputs and results are plain objects: a shot describes the
 projectile, atmosphere, wind, sight geometry and integrator, and
 `trajectory`, `zero`, `zeroRanges`, `lead`, `airAt`, `dragCoefficient`, `estimateDrag`,
 `estimatedDragTable`, `unverifiedMachBand`,
+`massProperties`, `profileFromGeometry`,
 `convertBallisticCoefficient`, `muzzleVelocityAt`, `linearStability`,
 `linearStabilityFromParameters`, `aerodynamicJump`, `fitTruing`,
 `ballisticCoefficientFromVelocities`, `monteCarlo`, `sensitivities`,

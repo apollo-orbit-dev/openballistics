@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use openballistics::atmosphere::Atmosphere;
 use openballistics::drag::{DragModel, Interpolation};
 use openballistics::effects::aerodynamic_jump as core_jump;
-use openballistics::estimation::estimate_drag as core_estimate_drag;
+use openballistics::estimation::{Profile, estimate_drag as core_estimate_drag};
 use openballistics::gravity::normal_gravity as core_normal_gravity;
 use openballistics::stability::{LinearStability, linear_stability as core_linear_stability};
 use openballistics::trajectory::convert_ballistic_coefficient as core_convert;
@@ -21,13 +21,14 @@ use openballistics::units::{
 
 use crate::error::BindingError;
 use crate::input::{
-    AtmosphereInput, CoefficientsInput, DragInput, EstimatedDragTableOptions, InterpolationInput,
-    MuzzleConditionsInput, MuzzleVelocityInput, ProjectileGeometryInput, ShotInput, SpinInput,
-    StabilityParametersInput, ZeroOffsetInput,
+    AtmosphereInput, BodyInput, CoefficientsInput, DragInput, EstimatedDragTableOptions,
+    InterpolationInput, MuzzleConditionsInput, MuzzleVelocityInput, ProjectileGeometryInput,
+    ShotInput, SpinInput, StabilityParametersInput, ZeroOffsetInput,
 };
 use crate::output::{
     AerodynamicJumpOutput, AirOutput, DragEstimateOutput, DragTableOutput, LeadOutput,
-    LinearStabilityOutput, TrajectoryPointOutput, ZeroSolutionOutput,
+    LinearStabilityOutput, MassPropertiesOutput, ProfileOutput, TrajectoryPointOutput,
+    ZeroSolutionOutput,
 };
 
 /// The trajectory at distances `ranges` (m) along the line of sight.
@@ -264,4 +265,25 @@ pub fn estimated_drag_table(
         points: table.points().collect(),
         interpolation: name,
     })
+}
+
+/// The mass, centre of gravity and moments of inertia of a body of
+/// revolution.
+///
+/// # Errors
+///
+/// Any error building the profiles or the body.
+pub fn mass_properties(body: &BodyInput) -> Result<MassPropertiesOutput, BindingError> {
+    Ok((&body.build()?.mass_properties()).into())
+}
+
+/// The profile of the body a drag-estimator geometry describes.
+///
+/// # Errors
+///
+/// Any error building the geometry or the profile.
+pub fn profile_from_geometry(
+    geometry: &ProjectileGeometryInput,
+) -> Result<ProfileOutput, BindingError> {
+    Ok((&Profile::from_geometry(&geometry.build()?)?).into())
 }

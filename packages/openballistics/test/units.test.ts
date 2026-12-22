@@ -67,6 +67,13 @@ describe("units", () => {
     expect(rel(units.toFeetPerSecondSquared(units.STANDARD_GRAVITY), 9.80665 / 0.3048)).toBeLessThan(1e-15);
   });
 
+  it("volume definitions", () => {
+    // 1 in³ = 2.54³ cm³ = 16.387 064 cm³ exactly; 1 m³ = 10⁶ cm³.
+    expect(rel(units.toCubicCentimeters(units.fromCubicInches(1)), 16.387064)).toBeLessThan(1e-15);
+    expect(rel(units.toCubicCentimeters(1), 1e6)).toBeLessThan(1e-15);
+    expect(rel(units.toCubicInches(units.fromCubicCentimeters(16.387064)), 1)).toBeLessThan(1e-15);
+  });
+
   it("moment of inertia and angular velocity definitions", () => {
     // 1 lb·in² = 0.453 592 37 kg × (0.0254 m)²; 1 lb·ft² = 144 lb·in²;
     // 1 rev/min = 2π/60 rad/s.

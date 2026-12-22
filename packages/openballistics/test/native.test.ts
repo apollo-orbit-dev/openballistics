@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   type AerodynamicCoefficients,
+  type Body,
   type DragModel,
   type Interpolation,
   type Observation,
@@ -38,10 +39,12 @@ import {
   lead,
   linearStability,
   linearStabilityFromParameters,
+  massProperties,
   monteCarlo,
   muzzleVelocityAt,
   nominalImpact,
   normalGravity,
+  profileFromGeometry,
   sensitivities,
   trajectory,
   units,
@@ -259,6 +262,51 @@ const DRAG_FLARED: ProjectileGeometry = {
   meplatDiameter: 0.2,
 };
 
+// A jacketed, polymer-tipped bullet with a hollow base: the tip spans the
+// jacket's nose and the front of the core.
+const mm = (value: number): number => value / 1000;
+const TIPPED_BODY: Body = {
+  profile: {
+    start: { x: 0, radius: 0 },
+    segments: [
+      { kind: "arc", x: mm(21), radius: mm(3.91), arcRadius: mm(110), curvature: "convex" },
+      { kind: "line", x: mm(29), radius: mm(3.91) },
+      { kind: "line", x: mm(33.5), radius: mm(3.2) },
+    ],
+  },
+  density: 8900,
+  inserts: [
+    {
+      profile: {
+        start: { x: mm(6.5), radius: mm(1) },
+        segments: [
+          { kind: "tangentOgive", x: mm(21), radius: mm(3.2) },
+          { kind: "line", x: mm(29), radius: mm(3.2) },
+          { kind: "line", x: mm(33.5), radius: mm(2.5) },
+        ],
+      },
+      density: 11340,
+    },
+    {
+      profile: {
+        start: { x: 0, radius: 0 },
+        segments: [
+          { kind: "arc", x: mm(5), radius: mm(1.2), arcRadius: mm(110), curvature: "convex" },
+          { kind: "line", x: mm(5), radius: mm(0.6) },
+          { kind: "line", x: mm(8), radius: mm(0.6) },
+        ],
+      },
+      density: 1100,
+    },
+  ],
+  cavities: [
+    {
+      start: { x: mm(31.5), radius: mm(0.5) },
+      segments: [{ kind: "arc", x: mm(33.5), radius: mm(1.8), arcRadius: mm(9), curvature: "concave" }],
+    },
+  ],
+};
+
 /** Each scenario computes the value the Rust example prints under its name. */
 const scenarios: Record<string, () => unknown> = {
   version: () => VERSION,
@@ -472,6 +520,15 @@ const scenarios: Record<string, () => unknown> = {
     ).points,
     flaredSupersonicTable: (estimatedDragTable(DRAG_FLARED, [1.3, 2.7, 4.6]) as { points: unknown }).points,
   }),
+
+  massProperties: () => {
+    const flaredProfile = profileFromGeometry(DRAG_FLARED);
+    return {
+      tipped: massProperties(TIPPED_BODY),
+      flaredProfile,
+      flared: massProperties({ profile: flaredProfile, density: 7850 }),
+    };
+  },
 
   linearStability: () => ({
     state: linearStability(spin, coefficients, 1.2, 780, 17000),

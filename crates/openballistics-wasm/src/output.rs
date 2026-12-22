@@ -8,7 +8,10 @@ use alloc::vec::Vec;
 use openballistics::atmosphere::Air;
 
 use openballistics::effects::AerodynamicJump;
-use openballistics::estimation::{DragComponents, DragEstimate, DragEstimateWarning};
+use openballistics::estimation::{
+    Curvature, DragComponents, DragEstimate, DragEstimateWarning, MassProperties, Profile,
+    ProfileSegment,
+};
 use openballistics::stability::{EpicyclicMode, LinearStability};
 use openballistics::trajectory::{Lead, TrajectoryPoint, ZeroSolution};
 use serde::Serialize;
@@ -352,4 +355,120 @@ pub struct DragTableOutput {
     pub points: Vec<(f64, f64)>,
     /// `monotoneCubic` or `linear`.
     pub interpolation: &'static str,
+}
+
+/// The mass properties of a body, in SI units.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MassPropertiesOutput {
+    /// Mass, kg.
+    pub mass: f64,
+    /// Volume of material, m³.
+    pub volume: f64,
+    /// Axial coordinate of the centre of gravity, m.
+    pub center_of_gravity: f64,
+    /// Distance of the centre of gravity ahead of the base, m.
+    pub center_of_gravity_from_base: f64,
+    /// Axial moment of inertia, kg·m².
+    pub axial_moment_of_inertia: f64,
+    /// Transverse moment of inertia about the centre of gravity, kg·m².
+    pub transverse_moment_of_inertia: f64,
+}
+
+impl From<&MassProperties> for MassPropertiesOutput {
+    fn from(p: &MassProperties) -> Self {
+        Self {
+            mass: p.mass().kilograms(),
+            volume: p.volume().cubic_meters(),
+            center_of_gravity: p.center_of_gravity().meters(),
+            center_of_gravity_from_base: p.center_of_gravity_from_base().meters(),
+            axial_moment_of_inertia: p.axial_moment_of_inertia().kilogram_square_meters(),
+            transverse_moment_of_inertia: p.transverse_moment_of_inertia().kilogram_square_meters(),
+        }
+    }
+}
+
+/// A point of a profile, m.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfilePointOutput {
+    /// Axial coordinate, m.
+    pub x: f64,
+    /// Radius, m.
+    pub radius: f64,
+}
+
+/// A segment of a profile, in the shape of the profile input.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileSegmentOutput {
+    /// `line` or `arc`, or `other` for a kind added to the core after
+    /// this binding.
+    pub kind: &'static str,
+    /// Axial coordinate of the end point, m.
+    pub x: f64,
+    /// Radius at the end point, m.
+    pub radius: f64,
+    /// Radius of an arc, m.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arc_radius: Option<f64>,
+    /// `convex` or `concave`, for an arc.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub curvature: Option<&'static str>,
+}
+
+/// A profile, in the shape of the profile input.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileOutput {
+    /// The start point.
+    pub start: ProfilePointOutput,
+    /// The segments.
+    pub segments: Vec<ProfileSegmentOutput>,
+}
+
+impl From<&Profile> for ProfileOutput {
+    fn from(profile: &Profile) -> Self {
+        Self {
+            start: ProfilePointOutput {
+                x: profile.start_x().meters(),
+                radius: profile.start_radius().meters(),
+            },
+            segments: profile
+                .segments()
+                .iter()
+                .map(|segment| match *segment {
+                    ProfileSegment::Line { x, radius } => ProfileSegmentOutput {
+                        kind: "line",
+                        x: x.meters(),
+                        radius: radius.meters(),
+                        arc_radius: None,
+                        curvature: None,
+                    },
+                    ProfileSegment::Arc {
+                        x,
+                        radius,
+                        arc_radius,
+                        curvature,
+                    } => ProfileSegmentOutput {
+                        kind: "arc",
+                        x: x.meters(),
+                        radius: radius.meters(),
+                        arc_radius: Some(arc_radius.meters()),
+                        curvature: Some(match curvature {
+                            Curvature::Convex => "convex",
+                            Curvature::Concave => "concave",
+                        }),
+                    },
+                    _ => ProfileSegmentOutput {
+                        kind: "other",
+                        x: f64::NAN,
+                        radius: f64::NAN,
+                        arc_radius: None,
+                        curvature: None,
+                    },
+                })
+                .collect(),
+        }
+    }
 }

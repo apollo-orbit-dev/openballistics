@@ -39,7 +39,7 @@ use wasm_bindgen::prelude::wasm_bindgen;
 use crate::analysis::{AnalysisInput, ConfigurationInput, TruingInput, VelocityAtInput};
 use crate::error::{BindingError, ErrorObject};
 use crate::input::{
-    AtmosphereInput, CoefficientsInput, DragInput, EstimatedDragTableOptions,
+    AtmosphereInput, BodyInput, CoefficientsInput, DragInput, EstimatedDragTableOptions,
     MuzzleConditionsInput, MuzzleVelocityInput, ProjectileGeometryInput, ShotInput, SpinInput,
     StabilityParametersInput, ZeroOffsetInput, describe,
 };
@@ -219,6 +219,30 @@ pub fn estimated_drag_table_js(
         from_js("options", options)?
     };
     to_js(api::estimated_drag_table(&geometry, &mach_numbers, options))
+}
+
+/// The mass, centre of gravity and moments of inertia of a body of
+/// revolution. See `openballistics::estimation::Body::mass_properties`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = massProperties)]
+pub fn mass_properties_js(body: JsValue) -> Result<JsValue, JsValue> {
+    let body: BodyInput = from_js("body", body)?;
+    to_js(api::mass_properties(&body))
+}
+
+/// The profile of the body a drag-estimator geometry describes. See
+/// `openballistics::estimation::Profile::from_geometry`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = profileFromGeometry)]
+pub fn profile_from_geometry_js(geometry: JsValue) -> Result<JsValue, JsValue> {
+    let geometry: ProjectileGeometryInput = from_js("geometry", geometry)?;
+    to_js(api::profile_from_geometry(&geometry))
 }
 
 /// The muzzle velocity (m/s) at a propellant temperature (K).

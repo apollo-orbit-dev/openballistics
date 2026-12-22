@@ -23,12 +23,14 @@ import type {
   AerodynamicJump,
   Air,
   Atmosphere,
+  Body,
   DragEstimate,
   DragModel,
   EstimatedDragTableOptions,
   ErrorBudget,
   Impact,
   Lead,
+  MassProperties,
   MonteCarloResult,
   Sensitivity,
   TruingConfiguration,
@@ -39,6 +41,7 @@ import type {
   LinearStability,
   MuzzleConditions,
   MuzzleVelocityRelation,
+  Profile,
   ProjectileGeometry,
   Shot,
   SpinProperties,
@@ -374,6 +377,51 @@ export function estimatedDragTable(
   options?: EstimatedDragTableOptions,
 ): DragModel {
   return call(() => wasm.estimatedDragTable(geometry, machNumbers, options));
+}
+
+/**
+ * The mass, centre of gravity and axial and transverse moments of inertia
+ * of an axisymmetric body made of uniform-density regions, computed from
+ * its shape: the values a spin description needs (`mass`,
+ * `axialMomentOfInertia`, `transverseMomentOfInertia`).
+ *
+ * The integrals are exact for the profiles given (straight segments by
+ * closed formulas, circular arcs by Gauss–Legendre quadrature converged to
+ * the rounding of a double), so the result is as good as the shape and the
+ * densities: a homogeneous body is only an approximation of a jacketed
+ * bullet. To use a weighed mass, multiply `mass` and both moments of
+ * inertia by weighed mass / `mass`; that is exact when the ratios between
+ * the densities of the parts are right.
+ *
+ * @param body - The outer profile and density, with any inserts and
+ *   cavities (lengths in m, densities in kg/m³).
+ * @returns The mass properties, in SI units.
+ * @throws {@link InvalidInputError}: kind `InvalidParameter` for an
+ *   invalid profile or density or a body whose cavities leave no material;
+ *   kind `RegionNotNested` (with `axialPosition`, m, and `reason`) for an
+ *   insert or cavity that is not inside the body.
+ */
+export function massProperties(body: Body): MassProperties {
+  return call(() => wasm.massProperties(body));
+}
+
+/**
+ * The profile of the body a drag-estimator geometry describes, with x = 0
+ * at the nose tip: the nose (a cone for headshape 0, otherwise the single
+ * convex arc with that headshape through the meplat edge and the nose's
+ * junction with the cylinder), the cylinder, and the boattail or flare.
+ * The rotating band is not part of the profile.
+ *
+ * @param geometry - The projectile geometry.
+ * @returns The profile, with lengths in metres; arcs are returned as
+ *   `"arc"` segments.
+ * @throws {@link InvalidInputError} (kind `InvalidParameter`) for invalid
+ *   geometry, a geometry with a rotating band (`bandDiameter` other than
+ *   1), or a headshape that no single-valued arc of that nose length and
+ *   meplat can have.
+ */
+export function profileFromGeometry(geometry: ProjectileGeometry): Profile {
+  return call(() => wasm.profileFromGeometry(geometry));
 }
 
 /**

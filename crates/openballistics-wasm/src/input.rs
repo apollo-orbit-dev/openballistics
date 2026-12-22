@@ -23,7 +23,7 @@ use openballistics::drag::{
     Interpolation, SmallSphereDrag,
 };
 use openballistics::effects::{EarthRotation, MuzzleConditions};
-use openballistics::estimation::{BoundaryLayer, ProjectileGeometry};
+use openballistics::estimation::{Body, BoundaryLayer, Curvature, Profile, ProjectileGeometry};
 use openballistics::gravity::NormalGravity;
 use openballistics::stability::{
     AerodynamicCoefficients, CoefficientTable, SpinProperties, StabilityParameters, Twist,
@@ -1406,4 +1406,153 @@ pub struct EstimatedDragTableOptions {
     /// table with points on both sides of it.
     #[serde(default)]
     pub interpolate_unverified_band: bool,
+}
+
+/// A point of a profile: axial coordinate and radius, m.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProfilePointInput {
+    /// Axial coordinate, m.
+    pub x: f64,
+    /// Radius, m.
+    pub radius: f64,
+}
+
+/// The side to which an arc of a profile bulges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CurvatureInput {
+    /// Away from the axis (an ogive).
+    Convex,
+    /// Toward the axis (a flare or fillet).
+    Concave,
+}
+
+/// A segment of a profile, ending at the point (`x`, `radius`), m.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ProfileSegmentInput {
+    /// A straight line (or, with `x` unchanged, a step).
+    Line {
+        /// Axial coordinate of the end point, m.
+        x: f64,
+        /// Radius at the end point, m.
+        radius: f64,
+    },
+    /// A circular arc.
+    Arc {
+        /// Axial coordinate of the end point, m.
+        x: f64,
+        /// Radius at the end point, m.
+        radius: f64,
+        /// Radius of the arc, m.
+        arc_radius: f64,
+        /// The side to which the arc bulges.
+        curvature: CurvatureInput,
+    },
+    /// The convex arc tangent to the axis direction at its end point.
+    TangentOgive {
+        /// Axial coordinate of the end point, m.
+        x: f64,
+        /// Radius at the end point, m.
+        radius: f64,
+    },
+}
+
+/// The meridian profile of a solid of revolution.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProfileInput {
+    /// The start point (the nose end).
+    pub start: ProfilePointInput,
+    /// The segments, in order from the start point.
+    pub segments: Vec<ProfileSegmentInput>,
+}
+
+impl ProfileInput {
+    /// Builds the core value.
+    ///
+    /// # Errors
+    ///
+    /// Any error of the core builder.
+    pub fn build(&self) -> Result<Profile, BindingError> {
+        let length = Length::from_meters;
+        let mut builder = Profile::builder(length(self.start.x), length(self.start.radius));
+        for segment in &self.segments {
+            builder = match *segment {
+                ProfileSegmentInput::Line { x, radius } => {
+                    builder.line_to(length(x), length(radius))
+                }
+                ProfileSegmentInput::Arc {
+                    x,
+                    radius,
+                    arc_radius,
+                    curvature,
+                } => builder.arc_to(
+                    length(x),
+                    length(radius),
+                    length(arc_radius),
+                    match curvature {
+                        CurvatureInput::Convex => Curvature::Convex,
+                        CurvatureInput::Concave => Curvature::Concave,
+                    },
+                ),
+                ProfileSegmentInput::TangentOgive { x, radius } => {
+                    builder.tangent_ogive_to(length(x), length(radius))
+                }
+            };
+        }
+        Ok(builder.build()?)
+    }
+}
+
+/// A region of another material inside a body.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InsertInput {
+    /// The region's profile.
+    pub profile: ProfileInput,
+    /// Its density, kg/m³.
+    pub density: f64,
+}
+
+/// A body of revolution made of uniform-density regions.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BodyInput {
+    /// The outer profile.
+    pub profile: ProfileInput,
+    /// Density of the outer body, kg/m³.
+    pub density: f64,
+    /// Regions of other materials, added in order.
+    #[serde(default)]
+    pub inserts: Vec<InsertInput>,
+    /// Cavities, added in order after the inserts.
+    #[serde(default)]
+    pub cavities: Vec<ProfileInput>,
+}
+
+impl BodyInput {
+    /// Builds the core value: the outer body, then the inserts in order,
+    /// then the cavities in order.
+    ///
+    /// # Errors
+    ///
+    /// Any error of the core constructors.
+    pub fn build(&self) -> Result<Body, BindingError> {
+        let density = Density::from_kilograms_per_cubic_meter;
+        let mut body = Body::new(self.profile.build()?, density(self.density))?;
+        for insert in &self.inserts {
+            body = body.with_insert(insert.profile.build()?, density(insert.density))?;
+        }
+        for cavity in &self.cavities {
+            body = body.with_cavity(cavity.build()?)?;
+        }
+        Ok(body)
+    }
 }

@@ -25,7 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `estimation::MassProperties::scaled_to_mass`: the properties rescaled to
   a weighed mass.
 - `units::Volume`, with cubic metres, cubic centimetres and cubic inches.
-- `Error::RegionNotNested`: an insert or cavity is not inside the body.
+- `Error::RegionNotNested` (JavaScript kind `RegionNotNested`, an
+  `InvalidInputError`): an insert or cavity is not inside the body.
+- JavaScript: `massProperties`, `profileFromGeometry`, and the
+  `units.fromCubicCentimeters`, `toCubicCentimeters`, `fromCubicInches`
+  and `toCubicInches` conversions.
 
 ## [0.7.0] - 2026-11-29
 

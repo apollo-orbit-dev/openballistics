@@ -50,6 +50,9 @@
  * - `FitNotConverged`: a fit did not converge (`iterations`, `chiSquared`).
  * - `SpecialFunctionNotConverged`: a statistical function or matrix
  *   decomposition did not converge (`function`).
+ * - `RegionNotNested`: an insert or cavity of a body is not inside it: it
+ *   extends beyond the outer profile, or crosses the surface of an earlier
+ *   insert or cavity that it enters (`axialPosition`, m; see `reason`).
  * - `Other`: an error kind added to the library after this package's
  *   mapping; see the message.
  */
@@ -101,6 +104,7 @@ export type ErrorDetails =
       readonly min: number;
       readonly max: number;
     }
+  | { readonly kind: "RegionNotNested"; readonly reason: string; readonly axialPosition: number }
   | { readonly kind: "NotMovingDownrange"; readonly range: number }
   | { readonly kind: "BandBoundaryReversal"; readonly bound: number; readonly time: number }
   | { readonly kind: "WindBoundarySliding"; readonly horizontalRange: number; readonly time: number }
@@ -151,7 +155,7 @@ export class OpenBallisticsError extends Error {
 /**
  * An input object or value is invalid (kinds `InvalidInput`,
  * `InvalidParameter`, `InvalidDragTable`, `InvalidCoefficientTable`,
- * `MissingProjectileData`), or a fit's observations cannot determine its
+ * `MissingProjectileData`, `RegionNotNested`), or a fit's observations cannot determine its
  * parameters (`ParametersNotIdentifiable`).
  */
 export class InvalidInputError extends OpenBallisticsError {}
@@ -211,6 +215,7 @@ const CATEGORY: { readonly [K in ErrorKind]: typeof OpenBallisticsError } = {
   SpecialFunctionNotConverged: ConvergenceError,
   ParametersNotIdentifiable: InvalidInputError,
   FitNotConverged: ConvergenceError,
+  RegionNotNested: InvalidInputError,
   Other: OpenBallisticsError,
 };
 
