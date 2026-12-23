@@ -468,21 +468,34 @@ fn invalid_inputs_are_refused() {
     )
     .unwrap();
     is_invalid(extreme.stability_factor(), "stability factor");
-    is_invalid(extreme.twist_for(1.5), "twist length");
+    // For the twist the error names the estimate, not the twist given,
+    // which is valid.
+    is_invalid(extreme.twist_for(1.5), "estimated twist");
+    // An estimated twist that underflows to zero.
+    let tiny = MillerStability::new(
+        Mass::from_kilograms(1e-300),
+        inches(1e-10),
+        inches(1e10),
+        twist,
+    )
+    .unwrap();
+    is_invalid(tiny.twist_for(1e300), "estimated twist");
 }
 
 /// The flags follow the cases of \[M09\], Table I: lengths of 3.14 to
-/// 5.48 calibres and velocities of 1120 to 3696 ft/s, inclusive.
+/// 5.48 calibres and velocities of 1120 to 3696 ft/s, ends included.
 ///
-/// A length in calibres is a quotient of two lengths, so the ends of the
-/// length range are probed one part in 10⁹ to each side instead of at
-/// the exact value, which rounding could put on either side. The
-/// velocities are compared as given and are probed exactly.
+/// The ends of the length range are the table's own bullets: 3.14
+/// calibres of 0.172 in (Powerlokt) and 5.48 calibres of 0.224 in
+/// (BRL-1). Entered as the product of the two printed numbers, or as
+/// that product written out (0.54008 in and 1.22752 in), they must not
+/// be flagged, although the quotient of the converted lengths can round
+/// to either side of the end. A length one part in 10⁹ beyond an end is
+/// outside, and must be flagged.
 #[test]
 fn flags_mark_estimates_outside_the_tested_cases() {
-    let d = 0.308;
-    let length_flag = |calibers: f64| {
-        let rule = rule(168.0, d, calibers * d, 12.0);
+    let length_flag = |length: f64, d: f64| {
+        let rule = rule(66.0, d, length, 6.0);
         let estimate = rule.stability_factor().unwrap();
         let twist = rule.twist_for(1.5).unwrap();
         assert_eq!(
@@ -493,13 +506,55 @@ fn flags_mark_estimates_outside_the_tested_cases() {
         assert!(!twist.velocity_outside_tested_range());
         estimate.length_outside_tested_range()
     };
-    let nudge = 1e-9;
-    assert!(length_flag(3.14 * (1.0 - nudge)));
-    assert!(!length_flag(3.14 * (1.0 + nudge)));
-    assert!(!length_flag(4.0));
-    assert!(!length_flag(5.48 * (1.0 - nudge)));
-    assert!(length_flag(5.48 * (1.0 + nudge)));
+    // The ends, as products and as literals.
+    assert!(!length_flag(3.14 * 0.172, 0.172));
+    assert!(!length_flag(0.540_08, 0.172));
+    assert!(!length_flag(5.48 * 0.224, 0.224));
+    assert!(!length_flag(1.227_52, 0.224));
+    // The ends at every diameter of [M09] Table I.
+    for d in [0.172, 0.224, 0.308, 0.510, 0.787] {
+        assert!(!length_flag(3.14 * d, d), "{d}");
+        assert!(!length_flag(5.48 * d, d), "{d}");
+        // Clearly outside, and inside.
+        let nudge = 1e-9;
+        assert!(length_flag(3.14 * d * (1.0 - nudge), d), "{d}");
+        assert!(length_flag(5.48 * d * (1.0 + nudge), d), "{d}");
+        assert!(!length_flag(4.0 * d, d), "{d}");
+        assert!(length_flag(3.0 * d, d), "{d}");
+        assert!(length_flag(6.0 * d, d), "{d}");
+    }
 
+    // It is the total length that is compared with the tested lengths,
+    // not the metal length: a bullet of 3.5 calibres whose metal part is
+    // 3.0 calibres long is inside.
+    let d = 0.224;
+    let tipped_inside = rule(53.0, d, 3.5 * d, 12.0)
+        .with_metal_length(inches(3.0 * d))
+        .unwrap();
+    assert!(
+        !tipped_inside
+            .stability_factor()
+            .unwrap()
+            .length_outside_tested_range()
+    );
+    assert!(
+        !tipped_inside
+            .twist_for(1.5)
+            .unwrap()
+            .length_outside_tested_range()
+    );
+    // And a bullet of 5.6 calibres is outside whatever its metal length.
+    let tipped_outside = rule(53.0, d, 5.6 * d, 12.0)
+        .with_metal_length(inches(5.0 * d))
+        .unwrap();
+    assert!(
+        tipped_outside
+            .stability_factor()
+            .unwrap()
+            .length_outside_tested_range()
+    );
+
+    let d = 0.308;
     let velocity_flag = |feet_per_second: f64| {
         let rule = at(rule(168.0, d, 3.98 * d, 12.0), feet_per_second);
         let estimate = rule.stability_factor().unwrap();
@@ -512,10 +567,26 @@ fn flags_mark_estimates_outside_the_tested_cases() {
         estimate.velocity_outside_tested_range()
     };
     assert!(velocity_flag(1119.999));
+    assert!(velocity_flag(1120.0 * (1.0 - 1e-9)));
     assert!(!velocity_flag(1120.0));
     assert!(!velocity_flag(2800.0));
     assert!(!velocity_flag(3696.0));
+    assert!(velocity_flag(3696.0 * (1.0 + 1e-9)));
     assert!(velocity_flag(3696.001));
+    // The ends given in metres per second (1120 and 3696 ft/s are
+    // exactly 341.376 and 1126.5408 m/s) are inside too.
+    for meters_per_second in [341.376, 1126.5408] {
+        let rule = rule(168.0, d, 3.98 * d, 12.0)
+            .with_muzzle_velocity(Velocity::from_meters_per_second(meters_per_second))
+            .unwrap();
+        assert!(
+            !rule
+                .stability_factor()
+                .unwrap()
+                .velocity_outside_tested_range()
+        );
+        assert!(!rule.twist_for(1.5).unwrap().velocity_outside_tested_range());
+    }
 
     // The form used is reported on both results.
     let tipped = rule(53.0, 0.224, 0.829, 12.0)

@@ -968,13 +968,16 @@ export const MILLER_REFERENCE_AIR_DENSITY: number = fromPoundsPerCubicFoot(0.075
  * about double. The cases span lengths of 3.14 to 5.48 calibres and
  * velocities of 1120 to 3696 ft/s; outside them the estimate is still
  * returned, with a flag. The rule is for solid and solid-core bullets and
- * gives the value at the muzzle only. The original form underestimates
- * the stability of plastic-tipped and open-tip match bullets, and both
- * forms that of bullets with a core much less dense than the jacket; the
- * plastic-tip form was tested on three bullets in one barrel. The
+ * gives the value at the muzzle only. Its author reports anecdotal
+ * evidence that plastic-tipped and hollow-base bullets may have larger
+ * errors. The original form underestimates the stability of
+ * plastic-tipped and open-tip match bullets, and both forms that of
+ * bullets with a core much less dense than the jacket; the plastic-tip
+ * form was tested on three bullets, two of them by tumbling alone. The
  * velocity correction is, in its author's words, very crude; below
- * 1120 ft/s the value for 1120 ft/s is used, and above 3600 ft/s it may
- * ask for a faster twist than needed. Courtney and Miller print the air
+ * 1120 ft/s the value for 1120 ft/s is used, and above 3600 ft/s it may,
+ * by the same anecdotal evidence, call for a faster twist than needed.
+ * Courtney and Miller print the air
  * correction with a reference pressure of 29.92 in Hg where Miller's is
  * 750 mm Hg, a difference of 1.33 %; Miller's reference is used for both
  * forms.

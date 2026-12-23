@@ -118,10 +118,11 @@
 //!   speed of sound. Below 1120 ft/s the value for 1120 ft/s is used, as
 //!   Miller prescribes: the rule has no subsonic model. Above 3600 ft/s
 //!   it may ask for a faster twist than needed (2009, p. 52).
-//! - The plastic-tip form was tested on three bullets of one calibre
-//!   (40, 53 and 60 gr, 0.224 in) in one barrel with a 12 in twist, by
-//!   loss of ballistic coefficient and by tumbling (Courtney and Miller,
-//!   Parts 1 and 2), and has no stated numerical accuracy.
+//! - The plastic-tip form was tested on three bullets, of 40, 53 and
+//!   60 gr (Courtney and Miller, Part 2, whose figures are for a 12 in
+//!   twist): the 60 gr bullet by the loss of ballistic coefficient as the
+//!   velocity was lowered and by tumbling, the other two by tumbling
+//!   alone. The paper states no numerical accuracy for it.
 //!
 //! # Example
 //!
@@ -186,6 +187,21 @@ const TESTED_LENGTH_CALIBERS: (f64, f64) = (3.14, 5.48);
 /// The lowest and highest velocities of Miller's test, ft/s. Miller 2009,
 /// Table I (p. 49), column `v exp`.
 const TESTED_VELOCITY_FT_PER_S: (f64, f64) = (1120.0, 3696.0);
+
+/// Relative slack on the ends of the tested ranges. It covers the
+/// rounding of a quotient of two converted lengths, or of a converted
+/// velocity, which is of the order of 1e-16 relative, and nothing else:
+/// without it a bullet entered as 5.48 × 0.224 in over 0.224 in comes out
+/// at 5.480000000000001 calibres and would be reported outside a range
+/// it is the end of. It is not a widening of the ranges: a value 1e-9
+/// beyond an end is outside.
+const RANGE_END_ROUNDING: f64 = 1e-12;
+
+/// Whether `value` is within `[low, high]`, to the rounding allowed by
+/// [`RANGE_END_ROUNDING`].
+fn within(value: f64, low: f64, high: f64) -> bool {
+    value >= low * (1.0 - RANGE_END_ROUNDING) && value <= high * (1.0 + RANGE_END_ROUNDING)
+}
 
 fn invalid(parameter: &'static str, value: f64, expected: &'static str) -> Error {
     Error::InvalidParameter {
@@ -454,8 +470,8 @@ impl MillerStability {
     /// # Errors
     ///
     /// Returns [`Error::InvalidParameter`] unless the stability factor is
-    /// finite and positive, or if the inputs are so extreme that the twist
-    /// is not a finite, positive length.
+    /// finite and positive, or, naming the estimated twist, if the inputs
+    /// are so extreme that it is not a finite, positive length.
     pub fn twist_for(&self, stability_factor: f64) -> Result<MillerTwistEstimate, Error> {
         check_positive(
             "stability factor",
@@ -465,6 +481,13 @@ impl MillerStability {
         // t² = 30 m f_v f_a / (s d³ l (1 + l_m²)), and T = t d.
         let calibers_per_turn = libm::sqrt(self.twist_squared_times_stability() / stability_factor);
         let length = Length::from_inches(calibers_per_turn * self.diameter.inches());
+        // Checked here so that the error names the result, not the
+        // configured twist, which is a valid input.
+        check_positive(
+            "estimated twist",
+            length.meters(),
+            "inputs for which the estimated twist is a finite, positive length (m)",
+        )?;
         let twist = if self.twist.is_right_hand() {
             Twist::right_hand(length)?
         } else {
@@ -526,20 +549,24 @@ impl MillerStability {
     }
 
     fn limits(&self) -> Limits {
+        // The total length: it is the lengths of whole bullets that
+        // Miller's Table I lists.
         let length = self.length.meters() / self.diameter.meters();
         let (shortest, longest) = TESTED_LENGTH_CALIBERS;
         let velocity_outside = match self.muzzle_velocity {
             Some(velocity) => {
                 let (lowest, highest) = TESTED_VELOCITY_FT_PER_S;
-                let v = velocity.meters_per_second();
-                v < Velocity::from_feet_per_second(lowest).meters_per_second()
-                    || v > Velocity::from_feet_per_second(highest).meters_per_second()
+                !within(
+                    velocity.meters_per_second(),
+                    Velocity::from_feet_per_second(lowest).meters_per_second(),
+                    Velocity::from_feet_per_second(highest).meters_per_second(),
+                )
             }
             // The reference velocity is inside the tested range.
             None => false,
         };
         Limits {
-            length_outside_tested_range: !(shortest..=longest).contains(&length),
+            length_outside_tested_range: !within(length, shortest, longest),
             velocity_outside_tested_range: velocity_outside,
             plastic_tip_form: self.metal_length.is_some(),
         }
@@ -630,17 +657,18 @@ impl MillerEstimate {
     }
 
     /// Whether the bullet's total length is outside the lengths of the
-    /// cases the rule was tested on, 3.14 to 5.48 calibres inclusive
-    /// (Miller 2009, Table I).
+    /// cases the rule was tested on, 3.14 to 5.48 calibres (Miller 2009,
+    /// Table I). The ends are inside, to within the rounding of the
+    /// quotient of length and diameter (1e-12 relative).
     #[must_use]
     pub fn length_outside_tested_range(&self) -> bool {
         self.limits.length_outside_tested_range
     }
 
     /// Whether the muzzle velocity is outside the velocities of the cases
-    /// the rule was tested on, 1120 to 3696 ft/s inclusive (Miller 2009,
-    /// Table I). Below 1120 ft/s the velocity correction is that of
-    /// 1120 ft/s.
+    /// the rule was tested on, 1120 to 3696 ft/s (Miller 2009, Table I).
+    /// The ends are inside, to within rounding (1e-12 relative). Below
+    /// 1120 ft/s the velocity correction is that of 1120 ft/s.
     #[must_use]
     pub fn velocity_outside_tested_range(&self) -> bool {
         self.limits.velocity_outside_tested_range
@@ -678,17 +706,18 @@ impl MillerTwistEstimate {
     }
 
     /// Whether the bullet's total length is outside the lengths of the
-    /// cases the rule was tested on, 3.14 to 5.48 calibres inclusive
-    /// (Miller 2009, Table I).
+    /// cases the rule was tested on, 3.14 to 5.48 calibres (Miller 2009,
+    /// Table I). The ends are inside, to within the rounding of the
+    /// quotient of length and diameter (1e-12 relative).
     #[must_use]
     pub fn length_outside_tested_range(&self) -> bool {
         self.limits.length_outside_tested_range
     }
 
     /// Whether the muzzle velocity is outside the velocities of the cases
-    /// the rule was tested on, 1120 to 3696 ft/s inclusive (Miller 2009,
-    /// Table I). Below 1120 ft/s the velocity correction is that of
-    /// 1120 ft/s.
+    /// the rule was tested on, 1120 to 3696 ft/s (Miller 2009, Table I).
+    /// The ends are inside, to within rounding (1e-12 relative). Below
+    /// 1120 ft/s the velocity correction is that of 1120 ft/s.
     #[must_use]
     pub fn velocity_outside_tested_range(&self) -> bool {
         self.limits.velocity_outside_tested_range

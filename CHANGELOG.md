@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   plastic-tipped bullets (arXiv:1410.5340). The results, `MillerEstimate`
   and `MillerTwistEstimate`, flag a bullet length or a velocity outside
   the cases the rule was tested on (3.14 to 5.48 calibres, 1120 to
-  3696 ft/s). It is a fit, not a physical model, and nothing else in the
+  3696 ft/s, ends included). It is a fit, not a physical model, and nothing else in the
   library calls it.
 - JavaScript and TypeScript package: `millerStabilityFactor` and
   `millerTwistFor` (experimental), with the types `MillerStability`,

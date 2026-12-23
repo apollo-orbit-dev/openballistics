@@ -1671,18 +1671,20 @@ reported along its trajectory is the physical result and the one to use.
   given.
 
 Stated accuracy: over 40 measured cases of 14 bullets, the estimated twist
-differs from the actual one with a standard deviation of 2.8 %, and 95 %
-of the cases are within 5.2 % (Miller 2009, Table IV); the percentage error
-of a stability factor computed from a twist is about double. Those cases
-span lengths of 3.14 to 5.48 calibres and velocities of 1120 to
-3696 ft/s; outside them the estimate is still given, with a flag
-(`length_outside_tested_range`, `velocity_outside_tested_range`). The rule
-is for solid and solid-core bullets: its author expects larger errors for
-plastic-tipped and hollow-base bullets and above 3600 ft/s, the original
-form underestimates the stability of plastic-tipped and open-tip match
-bullets, and both forms underestimate it for a core much less dense than
-the jacket. The plastic-tip form was tested on three bullets in one
-barrel. Courtney and Miller print the air correction with a reference
+differs from the actual one with a standard deviation of 2.8 % (Miller
+2009, Table IV), and 95 % of the cases are within 5.2 % (p. 51); the
+percentage error of a stability factor computed from a twist is about
+double. Those cases span lengths of 3.14 to 5.48 calibres and velocities
+of 1120 to 3696 ft/s, ends included; outside them the estimate is still
+given, with a flag (`length_outside_tested_range`,
+`velocity_outside_tested_range`). The rule is for solid and solid-core
+bullets. Its author reports anecdotal evidence that plastic-tipped and
+hollow-base bullets may have larger errors, and that above 3600 ft/s the
+velocity correction may call for a faster twist than needed (Miller 2009,
+p. 52). The original form underestimates the stability of plastic-tipped
+and open-tip match bullets, and both forms underestimate it for a core
+much less dense than the jacket. The plastic-tip form was tested on three
+bullets, two of them by tumbling alone. Courtney and Miller print the air correction with a reference
 pressure of 29.92 in Hg where Miller's is 750 mm Hg, a difference of
 1.33 % in the stability factor; Miller's reference is used for both forms.
 

@@ -124,6 +124,37 @@ describe("Miller's stability rule", () => {
     expect(millerTwistFor(rule(180, 0.264, 6.0, 7), 1.5).lengthOutsideTestedRange).toBe(true);
   });
 
+  it("does not flag the ends of the tested ranges", () => {
+    // The shortest and longest bullets of Miller 2009, Table I: 3.14
+    // calibres of 0.172 in and 5.48 calibres of 0.224 in; and its lowest
+    // and highest velocities, 1120 and 3696 ft/s (exactly 341.376 and
+    // 1126.5408 m/s).
+    for (const [calibers, d] of [
+      [3.14, 0.172],
+      [5.48, 0.224],
+      [3.14, 0.308],
+      [5.48, 0.308],
+    ] as const) {
+      const bullet = rule(66, d, calibers, 6);
+      expect(millerStabilityFactor(bullet).lengthOutsideTestedRange).toBe(false);
+      expect(millerTwistFor(bullet, 1.5).lengthOutsideTestedRange).toBe(false);
+    }
+    expect(millerStabilityFactor(rule(66, 0.224, 5.48 * (1 + 1e-9), 6)).lengthOutsideTestedRange).toBe(true);
+    expect(millerStabilityFactor(rule(26, 0.172, 3.14 * (1 - 1e-9), 6)).lengthOutsideTestedRange).toBe(true);
+    const bullet = rule(168, 0.308, 3.98);
+    for (const muzzleVelocity of [units.fromFeetPerSecond(1120), units.fromFeetPerSecond(3696), 341.376, 1126.5408]) {
+      expect(millerStabilityFactor({ ...bullet, muzzleVelocity }).velocityOutsideTestedRange).toBe(false);
+      expect(millerTwistFor({ ...bullet, muzzleVelocity }, 1.5).velocityOutsideTestedRange).toBe(false);
+    }
+    expect(
+      millerStabilityFactor({ ...bullet, muzzleVelocity: units.fromFeetPerSecond(3696) * (1 + 1e-9) })
+        .velocityOutsideTestedRange,
+    ).toBe(true);
+    // The total length is the one compared, not the metal length.
+    const tipped = { ...rule(53, 0.224, 3.5), metalLength: units.fromInches(3.0 * 0.224) };
+    expect(millerStabilityFactor(tipped).lengthOutsideTestedRange).toBe(false);
+  });
+
   it("keeps the direction of the twist", () => {
     const left = { ...rule(168, 0.308, 3.98), twist: { length: 0.3, direction: "left" as const } };
     expect(millerTwistFor(left, 1.5).twist.direction).toBe("left");

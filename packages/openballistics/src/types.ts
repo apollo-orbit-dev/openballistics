@@ -945,12 +945,15 @@ export interface MillerEstimate {
   readonly value: number;
   /**
    * Whether the bullet's length is outside the lengths of the cases the
-   * rule was tested on, 3.14 to 5.48 calibres inclusive.
+   * rule was tested on, 3.14 to 5.48 calibres. The ends are inside, to
+   * within the rounding of the quotient of length and diameter (1e-12
+   * relative).
    */
   readonly lengthOutsideTestedRange: boolean;
   /**
    * Whether the muzzle velocity is outside the velocities of the cases
-   * the rule was tested on, 1120 to 3696 ft/s inclusive.
+   * the rule was tested on, 1120 to 3696 ft/s. The ends are inside, to
+   * within rounding (1e-12 relative).
    */
   readonly velocityOutsideTestedRange: boolean;
   /** Whether the form for plastic-tipped bullets was used. */
@@ -966,12 +969,15 @@ export interface MillerTwistEstimate {
   readonly twist: Twist;
   /**
    * Whether the bullet's length is outside the lengths of the cases the
-   * rule was tested on, 3.14 to 5.48 calibres inclusive.
+   * rule was tested on, 3.14 to 5.48 calibres. The ends are inside, to
+   * within the rounding of the quotient of length and diameter (1e-12
+   * relative).
    */
   readonly lengthOutsideTestedRange: boolean;
   /**
    * Whether the muzzle velocity is outside the velocities of the cases
-   * the rule was tested on, 1120 to 3696 ft/s inclusive.
+   * the rule was tested on, 1120 to 3696 ft/s. The ends are inside, to
+   * within rounding (1e-12 relative).
    */
   readonly velocityOutsideTestedRange: boolean;
   /** Whether the form for plastic-tipped bullets was used. */
