@@ -155,6 +155,12 @@ source and every numerical step under error control.
   (1972), for bodies with a meplat, a cylinder and a conical boattail, as
   a separately named option that nothing uses by default. A rough estimate
   for small arms.
+- **Miller stability rule** (`openballistics::empirical`, experimental):
+  Don Miller's empirical estimate of the gyroscopic stability factor at the
+  muzzle from the bullet's mass, diameter, length and twist, and of the
+  twist for a chosen stability factor, with the Courtney–Miller form for
+  plastic-tipped bullets. A fit to measured bullets, not a physical model,
+  as a separately named option that nothing uses by default.
 - **Reference projectile data** (the separate crate `openballistics-data`):
   the spark-range measurements of ten 7.62 mm, caliber .50 and 5.56 mm
   projectiles (one of them, the APIT M20, in two tracer states) from
@@ -1631,6 +1637,78 @@ table the projectile holds, whether or not the model in use reads it. A
 table built again from the points of a marked table counts as the caller's
 own.
 
+### Miller's stability rule (empirical)
+
+`empirical::MillerStability` (experimental) estimates the gyroscopic
+stability factor at the muzzle from four numbers a shooter can measure:
+the bullet's mass, diameter and length, and the rifling twist. It is Don
+Miller's twist rule (D. Miller, "A New Rule for Estimating Rifling Twist",
+*Precision Shooting*, March 2005, pp. 43–48, and "How Good Are Simple
+Rules For Estimating Rifling Twist", *Precision Shooting*, June 2009,
+pp. 48–52). With the mass m in grains, the diameter d in inches, and the
+length l and the twist t in calibres,
+
+s = 30 m / (t² d³ l (1 + l²)) · (v / 2800 ft/s)^(1/3) · ρ_std / ρ.
+
+**This is an empirical fit, not a physical model.** The constant 30 comes
+from correlations of the moments of inertia and of the overturning moment
+coefficient over measured bullets, at 2800 ft/s and at the air density of
+the Army Standard Metro atmosphere, 0.075126 lb/ft³; those are the
+defaults. Nothing else in the library calls it. Where a projectile has
+`SpinProperties` with an overturning moment table, the stability factor
+reported along its trajectory is the physical result and the one to use.
+
+- `with_muzzle_velocity` applies the velocity correction, which its author
+  calls very crude; below 1120 ft/s the value for 1120 ft/s is used.
+- `with_air_density` applies the air correction with the density you give
+  (for example from one of this library's atmospheres).
+- `with_metal_length` uses the form for plastic-tipped bullets
+  (M. W. Courtney and D. G. Miller, "A Stability Formula for Plastic-Tipped
+  Bullets", arXiv:1410.5340 and arXiv:1410.5737): (1 + l²) becomes
+  (1 + l_m²), with l_m the length of the metal part.
+- `stability_factor` returns the estimate; `twist_for` returns the twist
+  that gives a chosen stability factor, in the direction of the twist
+  given.
+
+Stated accuracy: over 40 measured cases of 14 bullets, the estimated twist
+differs from the actual one with a standard deviation of 2.8 %, and 95 %
+of the cases are within 5.2 % (Miller 2009, Table IV); the percentage error
+of a stability factor computed from a twist is about double. Those cases
+span lengths of 3.14 to 5.48 calibres and velocities of 1120 to
+3696 ft/s; outside them the estimate is still given, with a flag
+(`length_outside_tested_range`, `velocity_outside_tested_range`). The rule
+is for solid and solid-core bullets: its author expects larger errors for
+plastic-tipped and hollow-base bullets and above 3600 ft/s, the original
+form underestimates the stability of plastic-tipped and open-tip match
+bullets, and both forms underestimate it for a core much less dense than
+the jacket. The plastic-tip form was tested on three bullets in one
+barrel. Courtney and Miller print the air correction with a reference
+pressure of 29.92 in Hg where Miller's is 750 mm Hg, a difference of
+1.33 % in the stability factor; Miller's reference is used for both forms.
+
+```rust
+use openballistics::empirical::MillerStability;
+use openballistics::stability::Twist;
+use openballistics::units::{Length, Mass, Velocity};
+
+fn main() -> Result<(), openballistics::Error> {
+    // A 168 gr, .308 bullet 1.226 in long in a 12 in twist at 2600 ft/s.
+    let rule = MillerStability::new(
+        Mass::from_grains(168.0),
+        Length::from_inches(0.308),
+        Length::from_inches(1.226),
+        Twist::right_hand(Length::from_inches(12.0))?,
+    )?
+    .with_muzzle_velocity(Velocity::from_feet_per_second(2600.0))?;
+    let estimate = rule.stability_factor()?;
+    println!("stability factor {:.2}", estimate.value());
+    // The twist for a stability factor of 2 in the same conditions.
+    let twist = rule.twist_for(2.0)?.twist();
+    println!("twist for 2.0: {:.1} in", twist.length().inches());
+    Ok(())
+}
+```
+
 ### Modified point-mass model
 
 `Shot::with_model(Model::ModifiedPointMass { yaw_of_repose })` selects the
@@ -1875,6 +1953,19 @@ serve `examples/typescript` and open `browser.html` to run it in a browser.
   numbers. The comparison with measured small-arms coefficients given
   above is kept as a test in `openballistics-data`; its bounds record the
   disagreement found and are not a statement of accuracy.
+- Miller's stability rule is checked against the worked examples of the
+  2005 article (two twists and a chain of stability factors in three
+  twists and two air temperatures, to the rounding of the article's own
+  intermediate figures) and against six of the 40 twists of Table II of
+  the 2009 article, chosen at the ends of its ranges of diameter, length
+  and velocity, to the two printed decimals. The constant is checked
+  against its derivation from the article's correlations and reference air
+  density (they give 29.997, which the article rounds to 30). The
+  plastic-tip form is checked against the ratio of the two forms printed
+  in Tables 1 and 2 of Courtney and Miller, Part 2; the atmosphere of
+  those tables is not stated, so their values themselves are not
+  reproduced. These checks show that the published formula is implemented
+  as printed, not that it is right for a given bullet.
 - The SPIN-73 estimates are checked against the sample outputs printed in
   Picatinny Arsenal TR 4588 (its Tables 4 to 14), to the three printed
   decimals. Many digits of the inputs echoed on those printouts are
@@ -2050,6 +2141,16 @@ serve `examples/typescript` and open `browser.html` to run it in a browser.
   Magnus moment have been checked against the report only conditionally
   on doubtful input digits. Values between the method's
   17 Mach numbers are interpolated by this library.
+- Miller's stability rule (`empirical::MillerStability`) is an empirical
+  fit for solid and solid-core bullets, giving the stability factor at the
+  muzzle only. Its author's test gives the twist with a standard deviation
+  of 2.8 % (about double on the stability factor) over bullets 3.14 to
+  5.48 calibres long at 1120 to 3696 ft/s; it has no model below the
+  speed of sound, and its velocity correction is crude. It underestimates
+  the stability of plastic-tipped bullets (use the plastic-tip form, which
+  was tested on three bullets only), of open-tip match bullets and of
+  bullets with a core much less dense than the jacket. It does not replace
+  the stability factor computed from a projectile's own coefficients.
 - Lead assumes a target moving across the line of sight at constant speed;
   motion toward or away from the shooter is not modelled. The
   powder-temperature relation is whatever the user supplies; interior

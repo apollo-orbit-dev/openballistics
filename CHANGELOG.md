@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `openballistics::empirical` (experimental): `MillerStability`, Don
+  Miller's empirical rule for the gyroscopic stability factor at the
+  muzzle from a bullet's mass, diameter, length and rifling twist
+  (`stability_factor`), and for the twist that gives a chosen stability
+  factor (`twist_for`), from *Precision Shooting*, March 2005 and June
+  2009. `with_muzzle_velocity` and `with_air_density` apply the rule's
+  velocity and air density corrections (defaults: 2800 ft/s and
+  0.075126 lb/ft³); `with_metal_length` uses the Courtney–Miller form for
+  plastic-tipped bullets (arXiv:1410.5340). The results, `MillerEstimate`
+  and `MillerTwistEstimate`, flag a bullet length or a velocity outside
+  the cases the rule was tested on (3.14 to 5.48 calibres, 1120 to
+  3696 ft/s). It is a fit, not a physical model, and nothing else in the
+  library calls it.
+
 ## [0.14.0] - 2026-12-22
 
 ### Added

@@ -449,3 +449,64 @@ fn moore72_geometry_round_trips_and_is_validated() {
     let json = serde_json::to_string(&node).unwrap();
     assert!(json.contains("\"within_sample_mach_span\":true"), "{json}");
 }
+
+#[test]
+fn miller_stability_round_trips_and_is_validated() {
+    use openballistics::empirical::MillerStability;
+    use openballistics::stability::Twist;
+    use openballistics::units::{Density, Length, Mass, Velocity};
+
+    let plain = MillerStability::new(
+        Mass::from_kilograms(0.011),
+        Length::from_meters(0.008),
+        Length::from_meters(0.032),
+        Twist::right_hand(Length::from_meters(0.3)).unwrap(),
+    )
+    .unwrap();
+    let detailed = plain
+        .with_metal_length(Length::from_meters(0.028))
+        .unwrap()
+        .with_muzzle_velocity(Velocity::from_meters_per_second(800.0))
+        .unwrap()
+        .with_air_density(Density::from_kilograms_per_cubic_meter(1.3))
+        .unwrap();
+    for rule in [plain, detailed] {
+        let json = serde_json::to_string(&rule).unwrap();
+        let back: MillerStability = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, rule);
+    }
+    let json = serde_json::to_string(&detailed).unwrap();
+    for (from, to) in [
+        ("\"mass\":0.011", "\"mass\":0.0"),
+        ("\"diameter\":0.008", "\"diameter\":-0.008"),
+        ("\"length\":0.032,\"twist\"", "\"length\":0.0,\"twist\""),
+        ("\"length\":0.3", "\"length\":0.0"),
+        ("\"metal_length\":0.028", "\"metal_length\":0.033"),
+        ("\"metal_length\":0.028", "\"metal_length\":0.0"),
+        ("\"muzzle_velocity\":800.0", "\"muzzle_velocity\":0.0"),
+        ("\"air_density\":1.3", "\"air_density\":-1.3"),
+    ] {
+        assert!(json.contains(from), "{json}");
+        let bad = json.replace(from, to);
+        assert!(
+            serde_json::from_str::<MillerStability>(&bad).is_err(),
+            "{bad}"
+        );
+    }
+    // The optional inputs may be left out.
+    let bare = r#"{"mass":0.011,"diameter":0.008,"length":0.032,"twist":{"length":0.3,"right_hand":true}}"#;
+    assert_eq!(
+        serde_json::from_str::<MillerStability>(bare).unwrap(),
+        plain
+    );
+    // The results serialize with their flags.
+    let estimate = detailed.stability_factor().unwrap();
+    let json = serde_json::to_string(&estimate).unwrap();
+    assert!(json.contains("\"plastic_tip_form\":true"), "{json}");
+    let back: openballistics::empirical::MillerEstimate = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, estimate);
+    let twist = detailed.twist_for(1.5).unwrap();
+    let json = serde_json::to_string(&twist).unwrap();
+    let back: openballistics::empirical::MillerTwistEstimate = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, twist);
+}
