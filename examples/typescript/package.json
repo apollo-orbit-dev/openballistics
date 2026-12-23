@@ -12,6 +12,7 @@
     "moore72-coefficients": "node moore72-coefficients.ts",
     "borrowed-coefficients": "node borrowed-coefficients.ts",
     "trued-spin-drift": "node trued-spin-drift.ts",
+    "miller-stability": "node miller-stability.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "bundle": "esbuild browser.ts --bundle --format=esm --platform=browser --loader:.wasm=file --outdir=dist",
     "check-bundle": "npm run bundle && node check-bundle.mjs"

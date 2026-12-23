@@ -1837,6 +1837,7 @@ cargo run --example drag_estimate
 cargo run --example mass_properties
 cargo run --example spin73_coefficients
 cargo run --example moore72_coefficients
+cargo run --example miller_stability
 cargo run -p openballistics-data --example reference_data
 cargo run -p openballistics-data --example spin_drift_band
 cargo run -p openballistics-data --example borrowed_coefficients
@@ -1852,6 +1853,7 @@ node examples/typescript/spin-drift-band.ts
 node examples/typescript/moore72-coefficients.ts
 node examples/typescript/borrowed-coefficients.ts
 node examples/typescript/trued-spin-drift.ts
+node examples/typescript/miller-stability.ts
 npm run check-bundle --workspace openballistics-examples
 ```
 
@@ -1866,7 +1868,10 @@ fits a correction of the lift-to-moment ratio of that illustrative bullet
 to synthetic windages: it prints what the windage at 800 m is made of,
 what a factor common to both tables does to the drift, the precision that a set of observations can give, a fit that is refused
 and why, a fit with its intervals, and the band of the windage before and
-after. The last command bundles `browser.ts` for the browser with esbuild,
+after. `miller_stability` (in Rust and, as `miller-stability`, in
+TypeScript) prints the stability factors and twists that Miller's
+empirical rule estimates for three bullets, with the flags on estimates
+outside the cases the rule was tested on. The last command bundles `browser.ts` for the browser with esbuild,
 emitting the WebAssembly file as an asset, and checks that the bundle runs;
 serve `examples/typescript` and open `browser.html` to run it in a browser.
 

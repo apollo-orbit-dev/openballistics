@@ -41,6 +41,7 @@ jobs:
       - run: cargo run --example mass_properties
       - run: cargo run --example spin73_coefficients
       - run: cargo run --example moore72_coefficients
+      - run: cargo run --example miller_stability
       - run: cargo run -p openballistics-data --example reference_data
       - run: cargo run -p openballistics-data --example spin_drift_band
       - run: cargo run -p openballistics-data --example borrowed_coefficients
@@ -93,6 +94,7 @@ jobs:
       - run: node examples/typescript/moore72-coefficients.ts
       - run: node examples/typescript/borrowed-coefficients.ts
       - run: node examples/typescript/trued-spin-drift.ts
+      - run: node examples/typescript/miller-stability.ts
       - run: npm run check-bundle --workspace openballistics-examples
 
   deny:
