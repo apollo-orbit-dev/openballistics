@@ -18,6 +18,7 @@
 
 import wasmInit, * as wasm from "../wasm/openballistics_wasm.js";
 import { InvalidInputError, OpenBallisticsError, fromThrown } from "./errors.js";
+import { fromFeetPerSecond, fromPoundsPerCubicFoot } from "./units.js";
 import type {
   AerodynamicCoefficients,
   AerodynamicJump,
@@ -40,6 +41,9 @@ import type {
   Lead,
   LiftMomentCorrection,
   MassProperties,
+  MillerEstimate,
+  MillerStability,
+  MillerTwistEstimate,
   MonteCarloResult,
   Sensitivity,
   TruingConfiguration,
@@ -922,6 +926,87 @@ export function linearStabilityFromParameters(parameters: StabilityParameters): 
  */
 export function aerodynamicJump(spin: SpinProperties, conditions: MuzzleConditions): AerodynamicJump {
   return call(() => wasm.aerodynamicJump(spin, conditions));
+}
+
+/**
+ * The muzzle velocity at which the constant of Miller's stability rule
+ * holds, m/s: 2800 ft/s (D. Miller, *Precision Shooting*, March 2005).
+ */
+export const MILLER_REFERENCE_MUZZLE_VELOCITY: number = fromFeetPerSecond(2800);
+
+/**
+ * The air density at which the constant of Miller's stability rule holds,
+ * kg/m³: 0.075126 lb/ft³, the Army Standard Metro atmosphere at sea level
+ * (D. Miller, *Precision Shooting*, March 2005).
+ */
+export const MILLER_REFERENCE_AIR_DENSITY: number = fromPoundsPerCubicFoot(0.075126);
+
+/**
+ * Estimates the gyroscopic stability factor at the muzzle by Don Miller's
+ * empirical twist rule, from the bullet's mass, diameter and length and
+ * the rifling twist. **Experimental**: it may change in a minor release.
+ *
+ * With the mass m in grains, the diameter d in inches, and the length l
+ * and the twist t in calibres,
+ * s = 30 m / (t² d³ l (1 + l²)) · (v / 2800 ft/s)^(1/3) · ρ_std / ρ
+ * (D. Miller, "A New Rule for Estimating Rifling Twist", *Precision
+ * Shooting*, March 2005, pp. 43–48; "How Good Are Simple Rules For
+ * Estimating Rifling Twist", *Precision Shooting*, June 2009, pp. 48–52).
+ * With `metalLength`, the factor (1 + l²) uses the length of the metal
+ * part: the form for plastic-tipped bullets of M. W. Courtney and D. G.
+ * Miller, "A Stability Formula for Plastic-Tipped Bullets"
+ * (arXiv:1410.5340, arXiv:1410.5737). Inputs here are in SI units.
+ *
+ * This is an empirical fit, not a physical model, and nothing else in the
+ * library calls it. Where a projectile has `spin` with an overturning
+ * moment table, the stability factor reported along its trajectory (or by
+ * {@link linearStability}) is the physical result and the one to use.
+ *
+ * Stated accuracy: over 40 measured cases of 14 bullets the estimated
+ * twist has a standard deviation of 2.8 % from the actual one, 95 % of
+ * the cases within 5.2 %; the percentage error of a stability factor is
+ * about double. The cases span lengths of 3.14 to 5.48 calibres and
+ * velocities of 1120 to 3696 ft/s; outside them the estimate is still
+ * returned, with a flag. The rule is for solid and solid-core bullets and
+ * gives the value at the muzzle only. The original form underestimates
+ * the stability of plastic-tipped and open-tip match bullets, and both
+ * forms that of bullets with a core much less dense than the jacket; the
+ * plastic-tip form was tested on three bullets in one barrel. The
+ * velocity correction is, in its author's words, very crude; below
+ * 1120 ft/s the value for 1120 ft/s is used, and above 3600 ft/s it may
+ * ask for a faster twist than needed. Courtney and Miller print the air
+ * correction with a reference pressure of 29.92 in Hg where Miller's is
+ * 750 mm Hg, a difference of 1.33 %; Miller's reference is used for both
+ * forms.
+ *
+ * @param rule - The bullet, the twist and optionally the metal length,
+ *   the muzzle velocity and the air density.
+ * @returns The estimate and its flags.
+ * @throws {@link InvalidInputError} if a value is not finite and positive,
+ *   or the metal length exceeds the length.
+ */
+export function millerStabilityFactor(rule: MillerStability): MillerEstimate {
+  return call(() => wasm.millerStabilityFactor(rule));
+}
+
+/**
+ * Estimates, by Miller's empirical twist rule, the rifling twist that
+ * gives a bullet a chosen gyroscopic stability factor at the muzzle, at
+ * the rule's muzzle velocity and air density. **Experimental.** See
+ * {@link millerStabilityFactor} for the formula, its sources, its stated
+ * accuracy and its limits. The twist given in `rule` enters only through
+ * its direction, which the result keeps.
+ *
+ * @param rule - The bullet, a twist and optionally the metal length, the
+ *   muzzle velocity and the air density.
+ * @param stabilityFactor - The stability factor wanted: finite and
+ *   positive.
+ * @returns The estimated twist and its flags.
+ * @throws {@link InvalidInputError} if a value is not finite and positive,
+ *   or the metal length exceeds the length.
+ */
+export function millerTwistFor(rule: MillerStability, stabilityFactor: number): MillerTwistEstimate {
+  return call(() => wasm.millerTwistFor(rule, stabilityFactor));
 }
 
 /**

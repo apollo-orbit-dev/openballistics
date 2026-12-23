@@ -1709,6 +1709,28 @@ fn main() -> Result<(), openballistics::Error> {
 }
 ```
 
+In JavaScript, `millerStabilityFactor(rule)` and
+`millerTwistFor(rule, stabilityFactor)` take the same inputs as a plain
+object in SI units and return the estimate with its flags
+(`lengthOutsideTestedRange`, `velocityOutsideTestedRange`,
+`plasticTipForm`); `MILLER_REFERENCE_MUZZLE_VELOCITY` and
+`MILLER_REFERENCE_AIR_DENSITY` are the defaults. Both are experimental.
+
+```ts
+import { init, millerStabilityFactor, millerTwistFor, units } from "openballistics";
+
+await init();
+const rule = {
+  mass: units.fromGrains(168),
+  diameter: units.fromInches(0.308),
+  length: units.fromInches(1.226),
+  twist: { length: units.fromInches(12), direction: "right" as const },
+  muzzleVelocity: units.fromFeetPerSecond(2600),
+};
+console.log(millerStabilityFactor(rule).value);
+console.log(units.toInches(millerTwistFor(rule, 2.0).twist.length));
+```
+
 ### Modified point-mass model
 
 `Shot::with_model(Model::ModifiedPointMass { yaw_of_repose })` selects the
@@ -1773,7 +1795,8 @@ projectile, atmosphere, wind, sight geometry and integrator, and
 `estimateSpin73`, `spin73CoefficientTable`,
 `estimateMoore72`, `moore72CoefficientsAt`, `moore72CoefficientTable`,
 `convertBallisticCoefficient`, `muzzleVelocityAt`, `linearStability`,
-`linearStabilityFromParameters`, `aerodynamicJump`, `fitTruing`,
+`linearStabilityFromParameters`, `aerodynamicJump`,
+`millerStabilityFactor`, `millerTwistFor`, `fitTruing`,
 `expectedTruingPrecision`, `correctedSpinProperties`,
 `truedCoefficientUncertainties`,
 `ballisticCoefficientFromVelocities`, `monteCarlo`, `sensitivities`,

@@ -42,9 +42,9 @@ use crate::analysis::{AnalysisInput, ConfigurationInput, TruingInput, VelocityAt
 use crate::error::{BindingError, ErrorObject};
 use crate::input::{
     AtmosphereInput, BodyInput, CoefficientTableInput, CoefficientsInput, DragInput,
-    EstimatedDragTableOptions, InterpolationInput, Moore72CoefficientInput, Moore72GeometryInput,
-    Moore72TableOptions, MuzzleConditionsInput, MuzzleVelocityInput, ProfileInput,
-    ProjectileGeometryInput, ProjectileInput, ShotInput, Spin73CoefficientInput,
+    EstimatedDragTableOptions, InterpolationInput, MillerStabilityInput, Moore72CoefficientInput,
+    Moore72GeometryInput, Moore72TableOptions, MuzzleConditionsInput, MuzzleVelocityInput,
+    ProfileInput, ProjectileGeometryInput, ProjectileInput, ShotInput, Spin73CoefficientInput,
     Spin73GeometryInput, Spin73TableOptions, SpinInput, StabilityParametersInput, ZeroOffsetInput,
     describe,
 };
@@ -463,6 +463,31 @@ pub fn aerodynamic_jump_js(spin: JsValue, conditions: JsValue) -> Result<JsValue
     let spin: SpinInput = from_js("spin", spin)?;
     let conditions: MuzzleConditionsInput = from_js("conditions", conditions)?;
     to_js(api::aerodynamic_jump(&spin, &conditions))
+}
+
+/// The gyroscopic stability factor at the muzzle estimated by Miller's
+/// empirical rule. See
+/// `openballistics::empirical::MillerStability::stability_factor`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = millerStabilityFactor)]
+pub fn miller_stability_factor_js(rule: JsValue) -> Result<JsValue, JsValue> {
+    let rule: MillerStabilityInput = from_js("rule", rule)?;
+    to_js(api::miller_stability_factor(&rule))
+}
+
+/// The twist that Miller's empirical rule estimates for a stability
+/// factor. See `openballistics::empirical::MillerStability::twist_for`.
+///
+/// # Errors
+///
+/// Throws an error object for invalid input or any core error.
+#[wasm_bindgen(js_name = millerTwistFor)]
+pub fn miller_twist_for_js(rule: JsValue, stability_factor: f64) -> Result<JsValue, JsValue> {
+    let rule: MillerStabilityInput = from_js("rule", rule)?;
+    to_js(api::miller_twist_for(&rule, stability_factor))
 }
 
 /// Fits muzzle velocity, ballistic-coefficient scale, drag corrections and

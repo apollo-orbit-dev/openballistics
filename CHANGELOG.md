@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the cases the rule was tested on (3.14 to 5.48 calibres, 1120 to
   3696 ft/s). It is a fit, not a physical model, and nothing else in the
   library calls it.
+- JavaScript and TypeScript package: `millerStabilityFactor` and
+  `millerTwistFor` (experimental), with the types `MillerStability`,
+  `MillerEstimate` and `MillerTwistEstimate` and the constants
+  `MILLER_REFERENCE_MUZZLE_VELOCITY` and `MILLER_REFERENCE_AIR_DENSITY`.
 
 ## [0.14.0] - 2026-12-22
 

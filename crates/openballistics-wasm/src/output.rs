@@ -9,6 +9,7 @@ use openballistics::atmosphere::Air;
 
 use openballistics::drag::Interpolation;
 use openballistics::effects::AerodynamicJump;
+use openballistics::empirical::{MillerEstimate, MillerTwistEstimate};
 use openballistics::estimation::moore72::{
     MACH_RANGE as MOORE72_MACH_RANGE, Moore72Estimate, Moore72Geometry, Moore72Node,
     Moore72Warning, SAMPLE_MACH_SPAN as MOORE72_SAMPLE_MACH_SPAN,
@@ -312,6 +313,74 @@ impl From<AerodynamicJump> for AerodynamicJumpOutput {
         Self {
             vertical: j.vertical.radians(),
             horizontal: j.horizontal.radians(),
+        }
+    }
+}
+
+/// A stability factor estimated by Miller's empirical rule.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MillerEstimateOutput {
+    /// The estimated gyroscopic stability factor at the muzzle.
+    pub value: f64,
+    /// Whether the bullet's length is outside the tested cases.
+    pub length_outside_tested_range: bool,
+    /// Whether the muzzle velocity is outside the tested cases.
+    pub velocity_outside_tested_range: bool,
+    /// Whether the form for plastic-tipped bullets was used.
+    pub plastic_tip_form: bool,
+}
+
+impl From<MillerEstimate> for MillerEstimateOutput {
+    fn from(e: MillerEstimate) -> Self {
+        Self {
+            value: e.value(),
+            length_outside_tested_range: e.length_outside_tested_range(),
+            velocity_outside_tested_range: e.velocity_outside_tested_range(),
+            plastic_tip_form: e.plastic_tip_form(),
+        }
+    }
+}
+
+/// A rifling twist as returned to JavaScript.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TwistOutput {
+    /// Length per turn, m.
+    pub length: f64,
+    /// `"right"` or `"left"`.
+    pub direction: &'static str,
+}
+
+/// A twist estimated by Miller's empirical rule.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MillerTwistEstimateOutput {
+    /// The estimated twist.
+    pub twist: TwistOutput,
+    /// Whether the bullet's length is outside the tested cases.
+    pub length_outside_tested_range: bool,
+    /// Whether the muzzle velocity is outside the tested cases.
+    pub velocity_outside_tested_range: bool,
+    /// Whether the form for plastic-tipped bullets was used.
+    pub plastic_tip_form: bool,
+}
+
+impl From<MillerTwistEstimate> for MillerTwistEstimateOutput {
+    fn from(e: MillerTwistEstimate) -> Self {
+        let twist = e.twist();
+        Self {
+            twist: TwistOutput {
+                length: twist.length().meters(),
+                direction: if twist.is_right_hand() {
+                    "right"
+                } else {
+                    "left"
+                },
+            },
+            length_outside_tested_range: e.length_outside_tested_range(),
+            velocity_outside_tested_range: e.velocity_outside_tested_range(),
+            plastic_tip_form: e.plastic_tip_form(),
         }
     }
 }

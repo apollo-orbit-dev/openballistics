@@ -23,6 +23,7 @@ use openballistics::drag::{
     Interpolation, SmallSphereDrag,
 };
 use openballistics::effects::{EarthRotation, MuzzleConditions};
+use openballistics::empirical::MillerStability;
 use openballistics::estimation::moore72::{Moore72Coefficient, Moore72Geometry};
 use openballistics::estimation::spin73::{Spin73Coefficient, Spin73Geometry};
 use openballistics::estimation::{Body, BoundaryLayer, Curvature, Profile, ProjectileGeometry};
@@ -384,6 +385,55 @@ impl TwistInput {
             TwistDirection::Right => Twist::right_hand(length)?,
             TwistDirection::Left => Twist::left_hand(length)?,
         })
+    }
+}
+
+/// The inputs of Miller's empirical stability rule (SI units).
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MillerStabilityInput {
+    /// Bullet mass, kg.
+    pub mass: f64,
+    /// Bullet diameter, m.
+    pub diameter: f64,
+    /// Total bullet length, m.
+    pub length: f64,
+    /// The twist.
+    pub twist: TwistInput,
+    /// Length of the metal part of a plastic-tipped bullet, m.
+    #[serde(default)]
+    pub metal_length: Option<f64>,
+    /// Muzzle velocity, m/s.
+    #[serde(default)]
+    pub muzzle_velocity: Option<f64>,
+    /// Air density, kg/m³.
+    #[serde(default)]
+    pub air_density: Option<f64>,
+}
+
+impl MillerStabilityInput {
+    /// Builds the core rule.
+    ///
+    /// # Errors
+    ///
+    /// Any error of the core constructors.
+    pub fn build(&self) -> Result<MillerStability, BindingError> {
+        let mut rule = MillerStability::new(
+            Mass::from_kilograms(self.mass),
+            Length::from_meters(self.diameter),
+            Length::from_meters(self.length),
+            self.twist.build()?,
+        )?;
+        if let Some(metal_length) = self.metal_length {
+            rule = rule.with_metal_length(Length::from_meters(metal_length))?;
+        }
+        if let Some(muzzle_velocity) = self.muzzle_velocity {
+            rule = rule.with_muzzle_velocity(Velocity::from_meters_per_second(muzzle_velocity))?;
+        }
+        if let Some(air_density) = self.air_density {
+            rule = rule.with_air_density(Density::from_kilograms_per_cubic_meter(air_density))?;
+        }
+        Ok(rule)
     }
 }
 

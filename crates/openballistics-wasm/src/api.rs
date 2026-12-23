@@ -32,16 +32,16 @@ use crate::analysis::CoefficientUncertaintyValue;
 use crate::error::BindingError;
 use crate::input::{
     AtmosphereInput, BodyInput, CoefficientTableInput, CoefficientsInput, DragInput,
-    EstimatedDragTableOptions, InterpolationInput, Moore72CoefficientInput, Moore72GeometryInput,
-    Moore72TableOptions, MuzzleConditionsInput, MuzzleVelocityInput, ProfileInput,
-    ProjectileGeometryInput, ProjectileInput, ShotInput, Spin73CoefficientInput,
+    EstimatedDragTableOptions, InterpolationInput, MillerStabilityInput, Moore72CoefficientInput,
+    Moore72GeometryInput, Moore72TableOptions, MuzzleConditionsInput, MuzzleVelocityInput,
+    ProfileInput, ProjectileGeometryInput, ProjectileInput, ShotInput, Spin73CoefficientInput,
     Spin73GeometryInput, Spin73TableOptions, SpinInput, StabilityParametersInput, ZeroOffsetInput,
 };
 use crate::output::{
     AerodynamicJumpOutput, AirOutput, DragEstimateOutput, DragTableOutput, LeadOutput,
-    LinearStabilityOutput, MassPropertiesOutput, Moore72EstimateOutput, Moore72NodeOutput,
-    ProfileOutput, Spin73CoefficientTableOutput, Spin73EstimateOutput, TrajectoryPointOutput,
-    ZeroSolutionOutput,
+    LinearStabilityOutput, MassPropertiesOutput, MillerEstimateOutput, MillerTwistEstimateOutput,
+    Moore72EstimateOutput, Moore72NodeOutput, ProfileOutput, Spin73CoefficientTableOutput,
+    Spin73EstimateOutput, TrajectoryPointOutput, ZeroSolutionOutput,
 };
 
 /// The trajectory at distances `ranges` (m) along the line of sight.
@@ -242,6 +242,31 @@ pub fn aerodynamic_jump(
     conditions: &MuzzleConditionsInput,
 ) -> Result<AerodynamicJumpOutput, BindingError> {
     Ok(core_jump(&spin.build()?, &conditions.build())?.into())
+}
+
+/// The gyroscopic stability factor at the muzzle estimated by Miller's
+/// empirical rule.
+///
+/// # Errors
+///
+/// Any error building the rule or of the core function.
+pub fn miller_stability_factor(
+    rule: &MillerStabilityInput,
+) -> Result<MillerEstimateOutput, BindingError> {
+    Ok(rule.build()?.stability_factor()?.into())
+}
+
+/// The twist that Miller's empirical rule estimates for a stability
+/// factor.
+///
+/// # Errors
+///
+/// Any error building the rule or of the core function.
+pub fn miller_twist_for(
+    rule: &MillerStabilityInput,
+    stability_factor: f64,
+) -> Result<MillerTwistEstimateOutput, BindingError> {
+    Ok(rule.build()?.twist_for(stability_factor)?.into())
 }
 
 /// The drag coefficient estimated from projectile geometry at each Mach

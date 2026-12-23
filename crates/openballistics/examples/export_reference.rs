@@ -27,6 +27,7 @@ use openballistics::drag::{
     IngallsDrag, Interpolation, SmallSphereDrag,
 };
 use openballistics::effects::{EarthRotation, MuzzleConditions, aerodynamic_jump};
+use openballistics::empirical::MillerStability;
 use openballistics::estimation::spin73::{
     MACH_NUMBERS, MAGNUS_MOMENT_PROBABLE_ERRORS, PITCH_DAMPING_PROBABLE_ERRORS, Spin73Coefficient,
     Spin73Estimate, Spin73Geometry, Spin73ProbableError, Spin73Warning, estimate_coefficients,
@@ -1103,6 +1104,57 @@ fn main() -> Result<(), Error> {
         json!({
             "linear": linear.at(Temperature::from_fahrenheit(90.0))?.meters_per_second(),
             "table": tabulated.at(Temperature::from_celsius(30.0))?.meters_per_second(),
+        }),
+    );
+
+    // Miller's empirical stability rule: the original form at its
+    // reference conditions, and the plastic-tip form with a velocity and
+    // an air density, each with the twist for a stability factor.
+    let miller = MillerStability::new(
+        Mass::from_grains(168.0),
+        Length::from_inches(0.308),
+        Length::from_inches(1.226),
+        Twist::right_hand(Length::from_inches(12.0))?,
+    )?;
+    let tipped = MillerStability::new(
+        Mass::from_grains(53.0),
+        Length::from_inches(0.224),
+        Length::from_inches(0.829),
+        Twist::left_hand(Length::from_inches(12.0))?,
+    )?
+    .with_metal_length(Length::from_inches(0.688))?
+    .with_muzzle_velocity(Velocity::from_feet_per_second(3900.0))?
+    .with_air_density(Density::from_kilograms_per_cubic_meter(1.31))?;
+    let miller_json = |rule: &MillerStability, wanted: f64| -> Result<Value, Error> {
+        let estimate = rule.stability_factor()?;
+        let twist = rule.twist_for(wanted)?;
+        Ok(json!({
+            "stabilityFactor": {
+                "value": estimate.value(),
+                "lengthOutsideTestedRange": estimate.length_outside_tested_range(),
+                "velocityOutsideTestedRange": estimate.velocity_outside_tested_range(),
+                "plasticTipForm": estimate.plastic_tip_form(),
+            },
+            "twist": {
+                "twist": {
+                    "length": twist.twist().length().meters(),
+                    "direction": if twist.twist().is_right_hand() { "right" } else { "left" },
+                },
+                "lengthOutsideTestedRange": twist.length_outside_tested_range(),
+                "velocityOutsideTestedRange": twist.velocity_outside_tested_range(),
+                "plasticTipForm": twist.plastic_tip_form(),
+            },
+        }))
+    };
+    out.insert(
+        "millerStability".into(),
+        json!({
+            "original": miller_json(&miller, 2.0)?,
+            "plasticTip": miller_json(&tipped, 1.4)?,
+            "referenceMuzzleVelocity":
+                MillerStability::reference_muzzle_velocity().meters_per_second(),
+            "referenceAirDensity":
+                MillerStability::reference_air_density().kilograms_per_cubic_meter(),
         }),
     );
 

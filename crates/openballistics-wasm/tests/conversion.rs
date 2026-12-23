@@ -1976,3 +1976,85 @@ fn spin_drift_truing_crosses_the_binding() {
     let error = analysis::fit_truing(&[flat_configuration], &without_rotation).unwrap_err();
     assert!(format!("{error:?}").contains("earth rotation"), "{error:?}");
 }
+
+#[test]
+fn miller_stability_equals_the_core_result() {
+    use openballistics::empirical::MillerStability;
+    use openballistics_wasm::input::MillerStabilityInput;
+
+    let plain: MillerStabilityInput = read(
+        r#"{ "mass": 0.0109, "diameter": 0.00782, "length": 0.0311,
+             "twist": { "length": 0.3048, "direction": "left" } }"#,
+    )
+    .unwrap();
+    let core = MillerStability::new(
+        Mass::from_kilograms(0.0109),
+        Length::from_meters(0.00782),
+        Length::from_meters(0.0311),
+        Twist::left_hand(Length::from_meters(0.3048)).unwrap(),
+    )
+    .unwrap();
+    let output = api::miller_stability_factor(&plain).unwrap();
+    let expected = core.stability_factor().unwrap();
+    assert_eq!(output.value, expected.value());
+    assert!(!output.plastic_tip_form);
+    let twist = api::miller_twist_for(&plain, 1.5).unwrap();
+    let expected = core.twist_for(1.5).unwrap();
+    assert_eq!(twist.twist.length, expected.twist().length().meters());
+    assert_eq!(twist.twist.direction, "left");
+
+    // Every optional input reaches the core.
+    let detailed: MillerStabilityInput = read(
+        r#"{ "mass": 0.0109, "diameter": 0.00782, "length": 0.0311,
+             "twist": { "length": 0.3048, "direction": "right" },
+             "metalLength": 0.027, "muzzleVelocity": 330, "airDensity": 1.3 }"#,
+    )
+    .unwrap();
+    let core = MillerStability::new(
+        Mass::from_kilograms(0.0109),
+        Length::from_meters(0.00782),
+        Length::from_meters(0.0311),
+        Twist::right_hand(Length::from_meters(0.3048)).unwrap(),
+    )
+    .unwrap()
+    .with_metal_length(Length::from_meters(0.027))
+    .unwrap()
+    .with_muzzle_velocity(Velocity::from_meters_per_second(330.0))
+    .unwrap()
+    .with_air_density(openballistics::units::Density::from_kilograms_per_cubic_meter(1.3))
+    .unwrap();
+    let output = api::miller_stability_factor(&detailed).unwrap();
+    let expected = core.stability_factor().unwrap();
+    assert_eq!(output.value, expected.value());
+    assert!(output.plastic_tip_form);
+    assert!(output.velocity_outside_tested_range);
+    assert_eq!(
+        output.length_outside_tested_range,
+        expected.length_outside_tested_range()
+    );
+    let twist = api::miller_twist_for(&detailed, 2.0).unwrap();
+    assert_eq!(
+        twist.twist.length,
+        core.twist_for(2.0).unwrap().twist().length().meters()
+    );
+    assert_eq!(twist.twist.direction, "right");
+    assert!(twist.plastic_tip_form && twist.velocity_outside_tested_range);
+
+    // Errors keep their kind; unknown fields are rejected.
+    let error = api::miller_twist_for(&plain, 0.0).unwrap_err();
+    assert_eq!(ErrorObject::from(&error).kind, "InvalidParameter");
+    let long_metal: MillerStabilityInput = read(
+        r#"{ "mass": 0.0109, "diameter": 0.00782, "length": 0.0311,
+             "twist": { "length": 0.3048, "direction": "right" }, "metalLength": 0.04 }"#,
+    )
+    .unwrap();
+    let error = api::miller_stability_factor(&long_metal).unwrap_err();
+    assert_eq!(ErrorObject::from(&error).kind, "InvalidParameter");
+    assert!(
+        read::<MillerStabilityInput>(
+            r#"{ "mass": 0.0109, "diameter": 0.00782, "length": 0.0311,
+                 "twist": { "length": 0.3048, "direction": "right" }, "tipLength": 0.004 }"#,
+        )
+        .is_err()
+    );
+}

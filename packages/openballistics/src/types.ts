@@ -902,6 +902,83 @@ export interface AerodynamicJump {
 }
 
 /**
+ * The inputs of Miller's empirical stability rule
+ * ({@link millerStabilityFactor}, {@link millerTwistFor}). **Experimental.**
+ */
+export interface MillerStability {
+  /** Bullet mass, kg. Finite and positive. */
+  readonly mass: number;
+  /** Bullet diameter, m. Finite and positive. */
+  readonly diameter: number;
+  /** Total bullet length, tip included, m. Finite and positive. */
+  readonly length: number;
+  /**
+   * The rifling twist. Its direction does not enter the stability factor;
+   * {@link millerTwistFor} returns a twist of the same direction.
+   */
+  readonly twist: Twist;
+  /**
+   * Length of the metal part of a plastic-tipped bullet, m: positive and
+   * at most `length`. When given, the form for plastic-tipped bullets is
+   * used. Equal to `length` it gives the original rule exactly.
+   */
+  readonly metalLength?: number;
+  /**
+   * Muzzle velocity, m/s. Default {@link MILLER_REFERENCE_MUZZLE_VELOCITY}
+   * (2800 ft/s). Below 1120 ft/s the correction for 1120 ft/s is used.
+   */
+  readonly muzzleVelocity?: number;
+  /**
+   * Air density at the muzzle, kg/m³. Default
+   * {@link MILLER_REFERENCE_AIR_DENSITY} (0.075126 lb/ft³).
+   */
+  readonly airDensity?: number;
+}
+
+/**
+ * A gyroscopic stability factor at the muzzle estimated by
+ * {@link millerStabilityFactor}. **Experimental.** An empirical estimate,
+ * given also outside the cases the rule was tested on, with flags.
+ */
+export interface MillerEstimate {
+  /** The estimated gyroscopic stability factor at the muzzle. */
+  readonly value: number;
+  /**
+   * Whether the bullet's length is outside the lengths of the cases the
+   * rule was tested on, 3.14 to 5.48 calibres inclusive.
+   */
+  readonly lengthOutsideTestedRange: boolean;
+  /**
+   * Whether the muzzle velocity is outside the velocities of the cases
+   * the rule was tested on, 1120 to 3696 ft/s inclusive.
+   */
+  readonly velocityOutsideTestedRange: boolean;
+  /** Whether the form for plastic-tipped bullets was used. */
+  readonly plasticTipForm: boolean;
+}
+
+/**
+ * A rifling twist estimated by {@link millerTwistFor}. **Experimental.**
+ * An empirical estimate, with the same flags as {@link MillerEstimate}.
+ */
+export interface MillerTwistEstimate {
+  /** The estimated twist, in the direction of the twist given. */
+  readonly twist: Twist;
+  /**
+   * Whether the bullet's length is outside the lengths of the cases the
+   * rule was tested on, 3.14 to 5.48 calibres inclusive.
+   */
+  readonly lengthOutsideTestedRange: boolean;
+  /**
+   * Whether the muzzle velocity is outside the velocities of the cases
+   * the rule was tested on, 1120 to 3696 ft/s inclusive.
+   */
+  readonly velocityOutsideTestedRange: boolean;
+  /** Whether the form for plastic-tipped bullets was used. */
+  readonly plasticTipForm: boolean;
+}
+
+/**
  * A measurement at a distance along the line of sight, with its standard
  * uncertainty in the same unit: `height` above the line of sight (m),
  * `windage` (m), `velocity` relative to the ground (m/s) or `timeOfFlight`

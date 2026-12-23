@@ -62,6 +62,10 @@ import {
   linearStability,
   linearStabilityFromParameters,
   massProperties,
+  MILLER_REFERENCE_AIR_DENSITY,
+  MILLER_REFERENCE_MUZZLE_VELOCITY,
+  millerStabilityFactor,
+  millerTwistFor,
   monteCarlo,
   muzzleVelocityAt,
   nominalImpact,
@@ -606,6 +610,30 @@ const scenarios: Record<string, () => unknown> = {
       coefficients,
     }),
   }),
+
+  millerStability: () => {
+    const original = {
+      mass: units.fromGrains(168),
+      diameter: units.fromInches(0.308),
+      length: units.fromInches(1.226),
+      twist: { length: units.fromInches(12), direction: "right" as const },
+    };
+    const plasticTip = {
+      mass: units.fromGrains(53),
+      diameter: units.fromInches(0.224),
+      length: units.fromInches(0.829),
+      twist: { length: units.fromInches(12), direction: "left" as const },
+      metalLength: units.fromInches(0.688),
+      muzzleVelocity: units.fromFeetPerSecond(3900),
+      airDensity: 1.31,
+    };
+    return {
+      original: { stabilityFactor: millerStabilityFactor(original), twist: millerTwistFor(original, 2.0) },
+      plasticTip: { stabilityFactor: millerStabilityFactor(plasticTip), twist: millerTwistFor(plasticTip, 1.4) },
+      referenceMuzzleVelocity: MILLER_REFERENCE_MUZZLE_VELOCITY,
+      referenceAirDensity: MILLER_REFERENCE_AIR_DENSITY,
+    };
+  },
 
   aerodynamicJump: () =>
     aerodynamicJump(spin, { muzzleVelocity: 800, mach: 2.3, density: 1.2, crosswind: 4, verticalWind: -1.5 }),
